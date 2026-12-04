@@ -106,7 +106,9 @@ export function runBand(options) {
         p90[d] = percentileSorted(sorted, 0.9);
     }
 
-    const band = { draws, lastDay, stopDay, supplementDays, values, tags, p10, p50, p90, individual: Boolean(options.individual), responseCv: cv };
+    // The dose of the last dosing segment, which sets where the curve would level off.
+    const finalDose = schedule.length ? schedule[schedule.length - 1][2] : 0;
+    const band = { draws, lastDay, stopDay, supplementDays, finalDose, values, tags, p10, p50, p90, individual: Boolean(options.individual), responseCv: cv };
     band.summary = summarize(band, options);
     return band;
 }
@@ -125,6 +127,7 @@ function summarize(band, options) {
     const toNormal = [];
     const grams = [];
     const maintain = [];
+    const levelOff = [];
     let neverTarget = 0;
     let neverNormal = 0;
     for (let i = 0; i < draws; i++) {
@@ -132,6 +135,8 @@ function summarize(band, options) {
         atStop.push(stopValue);
         const tag = band.tags[i];
         maintain.push(maintenanceDose(stopValue, tag.slope * tag.factor, kdFromHalfLife(tag.halfLife)));
+        // Steady state of the last dose taken for good: slope x D / kd.
+        if (band.finalDose > 0) levelOff.push((tag.slope * tag.factor * band.finalDose) / kdFromHalfLife(tag.halfLife));
         if (target !== null) {
             let hit = -1;
             for (let d = 0; d <= stopDay; d++) if (drawValue(band, i, d) >= target) { hit = d; break; }
@@ -160,8 +165,40 @@ function summarize(band, options) {
         daysToNormal: reachRange(toNormal),
         normalReachedShare: (draws - neverNormal) / draws,
         gramsGainAtStop: range(grams),
-        maintenanceAtStop: range(maintain)
+        maintenanceAtStop: range(maintain),
+        levelOff: range(levelOff)
     };
+}
+
+function rangeOf(arr) {
+    const s = Float64Array.from(arr).sort();
+    return { p10: percentileSorted(s, 0.1), p50: percentileSorted(s, 0.5), p90: percentileSorted(s, 0.9) };
+}
+
+/** Daily dose that holds each draw's rise on `day`, as a 10th / middle / 90th range. */
+export function maintenanceAt(band, day) {
+    const d = Math.max(0, Math.min(band.lastDay, Math.round(day)));
+    const out = [];
+    for (let i = 0; i < band.draws; i++) {
+        const tag = band.tags[i];
+        out.push(maintenanceDose(drawValue(band, i, d), tag.slope * tag.factor, kdFromHalfLife(tag.halfLife)));
+    }
+    return rangeOf(out);
+}
+
+/**
+ * Share of each draw's rise on `fromDay` still there on `toDay`. Slope and the
+ * person factor cancel, so the spread comes from the washout studies alone.
+ */
+export function retainedShare(band, fromDay, toDay) {
+    const a = Math.max(0, Math.min(band.lastDay, Math.round(fromDay)));
+    const b = Math.max(0, Math.min(band.lastDay, Math.round(toDay)));
+    const out = [];
+    for (let i = 0; i < band.draws; i++) {
+        const from = drawValue(band, i, a);
+        if (from > 0) out.push(drawValue(band, i, b) / from);
+    }
+    return out.length ? rangeOf(out) : null;
 }
 
 /**

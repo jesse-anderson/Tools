@@ -152,8 +152,8 @@ Last Updated: November 2026
             <summary>How to use</summary>
             <div class="usage-body">
                 <ol>
-                    <li><strong>Pick a protocol.</strong> Start from a study preset, or set up to four phases of daily dose, servings, form and length, then how long to follow the washout.</li>
-                    <li><strong>Read the chart.</strong> The line is the middle of the band; the band runs from the 10th to the 90th percentile of the draws. Hover, tap or focus the chart to see which papers make each edge on that day.</li>
+                    <li><strong>Pick an approach.</strong> Load, then hold takes a high dose for a few weeks and then a lower one to keep the gain. Build slowly takes one lower dose for longer. Change the doses and lengths in the phases, or start from a study's own protocol.</li>
+                    <li><strong>Read the answer under the chart.</strong> Each figure is the middle of the studies, with the 10th to 90th percentile of how far they disagree. The target defaults to the highest average rise any study measured.</li>
                     <li><strong>Check the shaded part.</strong> Where no study at a comparable dose ran that long, the band is shaded and the hover names the study it rests on.</li>
                     <li><strong>Add person-to-person variation</strong> to see the spread between individuals as well as between papers. It is off by default because it stretches one study's 4-week spread across the whole timeline.</li>
                 </ol>
@@ -163,13 +163,13 @@ Last Updated: November 2026
 
         <section class="panel" aria-labelledby="protocolHeading">
             <div class="panel-header">
-                <h2 id="protocolHeading">Protocol</h2>
-                <p>Daily dose in phases, then a washout with nothing taken.</p>
+                <h2 id="protocolHeading">Plan</h2>
+                <p>Load, then hold, or build slowly: a daily dose in phases, then a washout with nothing taken.</p>
             </div>
             <div class="protocol-layout">
                 <div>
                     <div class="input-group">
-                        <label for="protocolPreset">Preset</label>
+                        <label for="protocolPreset">Approach or study</label>
                         <select id="protocolPreset"></select>
                     </div>
                     <div id="presetReport" class="preset-report" aria-live="polite"></div>
@@ -183,9 +183,13 @@ Last Updated: November 2026
                             <input type="number" id="washoutWeeks" min="0" max="52" step="1" inputmode="numeric" value="16">
                         </div>
                         <div class="input-group">
-                            <label for="targetRise">Days to reach a rise of (mmol/kg dm)</label>
-                            <input type="number" id="targetRise" min="0" max="60" step="any" inputmode="decimal" value="10">
+                            <label for="targetRise">Target rise (mmol/kg dm)</label>
+                            <input type="number" id="targetRise" min="0" max="60" step="any" inputmode="decimal">
                         </div>
+                    </div>
+                    <p class="field-note" id="targetNote"></p>
+                    <div class="button-row">
+                        <button type="button" class="tool-btn small" id="targetHighest">Use the highest measured</button>
                     </div>
                 </div>
                 <div>
@@ -246,13 +250,18 @@ Last Updated: November 2026
                     </select>
                 </div>
             </div>
+            <div id="answer" class="answer" aria-live="polite"></div>
             <div id="flags" class="flags" aria-live="polite"></div>
             <div class="chart-wrap" id="chartWrap">
                 <svg id="chart" role="img" aria-labelledby="chartHeading chartCaption" tabindex="0"></svg>
                 <div id="chartTip" class="chart-tip" hidden></div>
             </div>
             <div id="legend" class="legend"></div>
-            <div id="cards" class="cards" aria-live="polite"></div>
+            <details class="fold" id="studyLinesFold">
+                <summary>Compare individual studies on the chart</summary>
+                <div id="studyLines" class="legend fold-body"></div>
+            </details>
+            <div id="cards" aria-live="polite"></div>
             <p class="disclaimer">A model of published study averages, not a measurement or a prediction for you, and not dosing advice. Provided as-is, without warranty, and used at your own risk; see the <a href="#scopeDisclaimer" class="disclaimer-link">full disclaimer</a> above.</p>
             <details class="fold" id="edgeFold">
                 <summary>What makes each edge, as a table</summary>
@@ -262,22 +271,18 @@ Last Updated: November 2026
 
         <section class="panel" aria-labelledby="goalHeading">
             <div class="panel-header">
-                <h2 id="goalHeading">Dose for a goal</h2>
-                <p>The daily dose, taken every day from the first day, that gives a chosen rise above baseline by a chosen week.</p>
+                <h2 id="goalHeading">Steady dose to reach the target</h2>
+                <p>The one daily dose, taken every day from the first day, that reaches the target rise set under Plan by a chosen week: the build-slowly approach, sized to a deadline.</p>
             </div>
             <div class="field-grid">
                 <div class="input-group">
-                    <label for="goalRise">Rise of (mmol/kg dm)</label>
-                    <input type="number" id="goalRise" min="0" max="60" step="any" inputmode="decimal" value="10">
-                </div>
-                <div class="input-group">
                     <label for="goalWeeks">By week</label>
-                    <input type="number" id="goalWeeks" min="1" max="24" step="1" inputmode="numeric" value="4">
+                    <input type="number" id="goalWeeks" min="1" max="24" step="1" inputmode="numeric" value="12">
                 </div>
             </div>
             <div id="goalResult" class="cards" aria-live="polite"></div>
             <div class="button-row">
-                <button type="button" class="tool-btn small" id="useGoalDose">Use this dose as the protocol</button>
+                <button type="button" class="tool-btn small" id="useGoalDose">Use this dose as the plan</button>
             </div>
         </section>
 
@@ -287,9 +292,14 @@ Last Updated: November 2026
                 <p>Comfort information for each serving, from the doses studied. Not a safety limit.</p>
             </div>
             <div class="table-scroll"><table id="servingTable" class="data-table"></table></div>
-            <p class="field-note" id="foodNote"></p>
-            <p class="field-note" id="mixNote"></p>
             <p class="field-note" id="safetySentence"></p>
+            <details class="fold" id="servingNotes">
+                <summary>Taking it with food, and mixing it</summary>
+                <div class="fold-body">
+                    <p class="field-note" id="foodNote"></p>
+                    <p class="field-note" id="mixNote"></p>
+                </div>
+            </details>
         </section>
 
         <section class="panel" aria-labelledby="fateHeading">
@@ -351,8 +361,10 @@ Last Updated: November 2026
         </section>
 
         <section class="panel sources" aria-labelledby="sourcesHeading">
-            <h2 id="sourcesHeading">Sources</h2>
-            <ul id="sourceList"></ul>
+            <details class="fold" id="sourcesFold">
+                <summary><h2 id="sourcesHeading">Sources</h2></summary>
+                <ul id="sourceList" class="fold-body"></ul>
+            </details>
         </section>
 
         <footer data-footer></footer>

@@ -52,6 +52,8 @@ export function linkList(sourceIds) {
 }
 
 export const fmt = (v, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : 'n/a');
+// Weeks from days, with no trailing .0: week 4, week 6.4.
+const wk = (days) => String(Number((days / 7).toFixed(1)));
 const TIER_NAMES = { 'budget powder': 'Budget powder', 'carnosyn powder': 'CarnoSyn powder', 'sustained-release tablets': 'Sustained-release tablets (CarnoSyn SR)' };
 const money = (v) => (v < 10 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`);
 
@@ -99,10 +101,16 @@ export function renderFlags(node, flags) {
     }
 }
 
-function card(title, value, range, sub) {
+/** A result card. With fold, the explanation sits in a closed "Why, and sources". */
+function card(title, value, range, sub, { fold = false, measured = null } = {}) {
+    const subNode = sub ? h('p', { class: 'sub' }, [].concat(sub)) : null;
     return h('div', { class: 'card' }, [h('h3', { text: title }), h('p', { class: 'value', text: value }),
-        range ? h('p', { class: 'range', text: range }) : null, sub ? h('p', { class: 'sub' }, [].concat(sub)) : null]);
+        range ? h('p', { class: 'range', text: range }) : null,
+        measured ? h('p', { class: 'measured' }, [].concat(measured)) : null,
+        fold && subNode ? h('details', { class: 'card-why' }, [h('summary', { text: 'Why, and sources' }), subNode]) : subNode]);
 }
+
+const pctOf = (v, base) => fmt((v / base) * 100, 0);
 
 // What the one maintenance study measured, shown beside or instead of the model.
 function measuredMaintenance(bodyMassKg) {
@@ -130,37 +138,157 @@ function maintenanceCard(m, bodyMassKg) {
     }
     const edge = m.p10 < FITTED_DOSE_MIN ? ` Its lower edge is below the lowest dose fitted, ${FITTED_DOSE_MIN} g/day.` : '';
     return card(title, `${fmt(m.p50, 1)} g/day`, `10th to 90th: ${fmt(m.p10, 1)} to ${fmt(m.p90, 1)} g/day`,
-        [`On the model this depends on the washout rate alone, not on how strongly you respond, so the band comes from the washout studies.${edge} The model holds low doses less well than the two studies of them found. ${measuredMaintenance(bodyMassKg)}`, ...cite, ...vegetarianLowDose()]);
+        [`On the model this depends on the washout rate alone, not on how strongly you respond, so the band comes from the washout studies.${edge} The model holds low doses less well than the two studies of them found. ${measuredMaintenance(bodyMassKg)}`, ...cite, ...vegetarianLowDose()], { fold: true });
 }
 
-export function renderCards(node, { summary, baseline, totalGrams, target, washoutDays, muscle, stopWeeks, bodyMassKg }) {
-    clear(node);
-    const r = summary.riseAtStop;
-    node.appendChild(card(`Rise at the end of dosing (week ${fmt(stopWeeks, 1)})`, `${fmt(r.p50)} mmol/kg dm`,
-        `10th to 90th: ${fmt(r.p10)} to ${fmt(r.p90)}; ${fmt((r.p50 / baseline) * 100, 0)}% of baseline (${fmt((r.p10 / baseline) * 100, 0)} to ${fmt((r.p90 / baseline) * 100, 0)}%)`));
-    node.appendChild(card('Beta-alanine taken', `${fmt(totalGrams, 1)} g`, null,
-        'The common reference protocol is 179.2 g (6.4 g/day for 4 weeks).'));
-    const m = summary.maintenanceAtStop;
-    if (m && r.p50 > 0) node.appendChild(maintenanceCard(m, bodyMassKg));
-    if (target > 0) {
-        const share = summary.targetReachedShare;
-        const [value, range] = reachText(summary.daysToTarget, (d) => fmt(d, 0), 'days', 'not reached while dosing',
-            `${fmt(share * 100, 0)}% of draws reach it while dosing`, share);
-        node.appendChild(card(`Days to a rise of ${fmt(target, 1)}`, value, range));
+/** "Saunders et al. 2017 measured +21.2 at week 20 of 6.4 g/day", from the data. */
+function highestPhrase(top) {
+    return [sourceLink(top.sourceId), ` measured +${fmt(top.rise, 1)} at week ${fmt(top.day / 7, 0)} of ${fmt(top.dose, 1)} g/day, after +${fmt(top.first.rise, 1)} at week ${fmt(top.first.day / 7, 0)}`];
+}
+
+function targetCard(summary, target, top) {
+    const share = summary.targetReachedShare;
+    const [value, range] = reachText(summary.daysToTarget, (d) => fmt(d / 7, 1), 'weeks', 'not reached while dosing',
+        `${fmt(share * 100, 0)}% of draws reach it while dosing`, share);
+    const isTop = top && Math.abs(target - top.rise) < 0.05;
+    const measured = !top ? null : isTop
+        ? ['The highest average rise in the studies here: ', ...highestPhrase(top), '.']
+        : ['For scale, the highest average rise in the studies here: ', ...highestPhrase(top), '.'];
+    return card(`Time to reach the target, +${fmt(target, 1)}`, value, range, null, { measured });
+}
+
+// Load, then hold: how much of the peak the holding dose keeps, or the measured
+// results when the holding dose is below the fitted doses.
+// The one study that stepped down to a fitted holding dose, from its anchor.
+function stepDownNote(anchors) {
+    const a = anchors && anchors.find((x) => x.id === 'stellingwerff_stepdown');
+    if (!a) return [];
+    return [' The one study that stepped down to a fitted dose, 3.2 then 1.6 g/day, kept less of the early gain than the model does: ',
+        `its week 8 rise was ${fmt(a.measured, 2)} times that of 1.6 g/day throughout, against ${fmt(a.model.p10, 2)} to ${fmt(a.model.p90, 2)} on the model (`,
+        sourceLink('stellingwerff2012'), '; weak, as the two arms were no longer significantly different).'];
+}
+
+function holdingCard({ plan, retained, holdPeak, stopWeeks, bodyMassKg, anchors }) {
+    const title = `Holding at ${fmt(plan.holdDose, 1)} g/day`;
+    const cite = [' (', sourceLink('stegen2014'), ')'];
+    if (plan.holdDose < FITTED_DOSE_MIN || plan.holdDose > FITTED_DOSE_MAX) {
+        const side = plan.holdDose < FITTED_DOSE_MIN ? 'below' : 'above';
+        return h('div', { class: 'card card-refused' }, [h('h3', { text: title }), h('p', { class: 'value', text: 'No estimate' }),
+            h('p', { class: 'range', text: `${fmt(plan.holdDose, 1)} g/day is ${side} the doses the model was fitted to (${FITTED_DOSE_MIN} to ${FITTED_DOSE_MAX}), so the model's figure is not shown. What was measured:` }),
+            h('p', { class: 'sub' }, [measuredMaintenance(bodyMassKg), ...cite, ...vegetarianLowDose()])]);
     }
+    const whole = holdPeak && holdPeak.p50 >= FITTED_DOSE_MIN && holdPeak.p50 <= FITTED_DOSE_MAX
+        ? ` Holding all of the peak takes about ${fmt(holdPeak.p50, 1)} g/day (${fmt(holdPeak.p10, 1)} to ${fmt(holdPeak.p90, 1)}).`
+        : ' The dose that would hold all of the peak is outside the doses fitted, so it is not given.';
+    return card(title, `keeps ${fmt(retained.p50 * 100, 0)}%`,
+        `of the peak by week ${wk(stopWeeks * 7)}; 10th to 90th: ${fmt(retained.p10 * 100, 0)} to ${fmt(retained.p90 * 100, 0)}%`,
+        [`On the model the share kept depends on the washout rate alone, not on how strongly you respond, so the band comes from the washout studies.${whole} The evidence points both ways.`, ...stepDownNote(anchors),
+            ` At doses below the fitted range the model holds less well than the two studies of them found. ${measuredMaintenance(bodyMassKg)}`, ...cite, ...vegetarianLowDose()],
+        { fold: true });
+}
+
+// Where the last dose would level off if taken for good: slope x D / kd.
+function levelOffCard({ summary, baseline, finalDose, anchors }) {
+    const lo = summary.levelOff;
+    if (!lo || !(finalDose > 0)) return null;
+    const title = `Where ${fmt(finalDose, 1)} g/day levels off`;
+    if (finalDose < FITTED_DOSE_MIN || finalDose > FITTED_DOSE_MAX) {
+        return h('div', { class: 'card card-refused' }, [h('h3', { text: title }), h('p', { class: 'value', text: 'No estimate' }),
+            h('p', { class: 'range', text: `Outside the doses the model was fitted to (${FITTED_DOSE_MIN} to ${FITTED_DOSE_MAX}), so no figure is given.` })]);
+    }
+    const halfLives = WASHOUT_RATES.map((w) => w.central);
+    const weeks90 = (hl) => fmt((Math.log(10) / Math.LN2) * hl / 7, 0);
+    const s24 = anchors && anchors.find((a) => a.id === 'saunders_wk24');
+    const compare = s24
+        ? [` No study ran long enough to see a level-off, and the model has no slowdown: at week 24 of 6.4 g/day its middle line is +${fmt(s24.model.p50, 1)}, where `,
+            sourceLink('saunders2017'), ` measured +${fmt(s24.measured, 2)}. Read this as an upper estimate.`]
+        : [' No study ran long enough to see a level-off. Read this as an upper estimate.'];
+    return card(title, `+${fmt(lo.p50, 1)} mmol/kg dm`,
+        `if taken for good; 10th to 90th: ${fmt(lo.p10, 1)} to ${fmt(lo.p90, 1)}; ${pctOf(lo.p50, baseline)}% of baseline`,
+        [`The rise at which the daily intake balances the loss. Getting 90% of the way takes about 3.3 washout half-lives, ${weeks90(Math.min(...halfLives))} to ${weeks90(Math.max(...halfLives))} weeks across the washout studies.`, ...compare],
+        { fold: true });
+}
+
+/**
+ * The result cards. The headline row answers the plan's question; the rest sit
+ * in a "More figures" fold. plan is planShape(); peak, retained and holdPeak
+ * are set for load, then hold.
+ */
+export function renderCards(node, { summary, baseline, totalGrams, target, top, washoutDays, muscle, stopWeeks, bodyMassKg, plan, peak, retained, holdPeak, finalDose, anchors }) {
+    clear(node);
+    const headline = h('div', { class: 'cards' });
+    const more = h('div', { class: 'cards' });
+    const r = summary.riseAtStop;
+    const loadHold = plan && plan.shape === 'load-hold' && peak;
+    const riseCard = card(`Rise at the end of dosing (week ${fmt(stopWeeks, 1)})`, `${fmt(r.p50)} mmol/kg dm`,
+        `10th to 90th: ${fmt(r.p10)} to ${fmt(r.p90)}; ${pctOf(r.p50, baseline)}% of baseline (${pctOf(r.p10, baseline)} to ${pctOf(r.p90, baseline)}%)`);
+    const m = summary.maintenanceAtStop;
+    const hold = m && r.p50 > 0 ? maintenanceCard(m, bodyMassKg) : null;
+    const tCard = target > 0 ? targetCard(summary, target, top) : null;
     const nShare = summary.normalReachedShare;
     const [nValue, nRange] = reachText(summary.daysToNormal, (d) => fmt(d / 7, 1), 'weeks', `not within the ${fmt(washoutDays / 7, 0)} weeks shown`,
         `${fmt(nShare * 100, 0)}% of draws get there within the ${fmt(washoutDays / 7, 0)} weeks shown`, nShare);
-    node.appendChild(card('Back within normal variation after stopping', nValue, nRange,
-        [`Normal month-to-month variation is ${CLAIMS.placebo_variation.value} mmol/kg dm (`, sourceLink(CLAIMS.placebo_variation.sourceId), ').']));
+    const normalCard = card('Back within normal variation after stopping', nValue, nRange,
+        [`Normal month-to-month variation is ${CLAIMS.placebo_variation.value} mmol/kg dm (`, sourceLink(CLAIMS.placebo_variation.sourceId), ').'], { fold: true });
+
+    if (loadHold) {
+        headline.append(card(`Peak, at the end of loading (week ${wk(plan.loadEndDay)})`, `${fmt(peak.p50)} mmol/kg dm`,
+            `10th to 90th: ${fmt(peak.p10)} to ${fmt(peak.p90)}; ${pctOf(peak.p50, baseline)}% of baseline (${pctOf(peak.p10, baseline)} to ${pctOf(peak.p90, baseline)}%)`),
+        holdingCard({ plan, retained, holdPeak, stopWeeks, bodyMassKg, anchors }));
+        for (const c of [tCard, normalCard]) if (c) headline.appendChild(c);
+        for (const c of [riseCard, hold]) if (c) more.appendChild(c);
+    } else {
+        for (const c of [riseCard, tCard, hold, normalCard]) if (c) headline.appendChild(c);
+    }
+    const level = levelOffCard({ summary, baseline, finalDose, anchors });
+    if (level) more.appendChild(level);
     if (summary.gramsGainAtStop && muscle) {
         const g = summary.gramsGainAtStop;
         const base = carnosineGrams(baseline, muscle.centerKg, WET_TO_DRY);
         const incorporated = incorporatedPercent(r.p50, muscle.centerKg, totalGrams);
-        node.appendChild(card('Carnosine in muscle, estimated', `+${fmt(g.p50, 1)} g`,
+        more.appendChild(card('Carnosine in muscle, estimated', `+${fmt(g.p50, 1)} g`,
             `10th to 90th: ${fmt(g.p10, 1)} to ${fmt(g.p90, 1)} g, on about ${fmt(base, 0)} g at baseline in ${fmt(muscle.centerKg, 1)} kg of skeletal muscle`,
-            [`About ${fmt(incorporated, 1)}% of the beta-alanine taken ends up in carnosine on the middle line; studies report about 3% (`, sourceLink('stegen2013'), ') and 4.4% (', sourceLink('yamaguchi2021'), ').']));
+            [`About ${fmt(incorporated, 1)}% of the beta-alanine taken ends up in carnosine on the middle line; studies report about 3% (`, sourceLink('stegen2013'), ') and 4.4% (', sourceLink('yamaguchi2021'), ').'], { fold: true }));
     }
+    more.appendChild(card('Beta-alanine taken', `${fmt(totalGrams, 1)} g`, null,
+        'The common reference protocol is 179.2 g (6.4 g/day for 4 weeks).'));
+    node.appendChild(headline);
+    node.appendChild(h('details', { class: 'fold', id: 'moreFigures' }, [h('summary', { text: 'More figures: where the dose levels off, grams in muscle, total taken' }), h('div', { class: 'fold-body' }, more)]));
+}
+
+/**
+ * One or two plain sentences that say what the plan gives, above the chart.
+ * Figures are the middle line; the cards carry the ranges.
+ */
+export function renderAnswer(node, { summary, baseline, target, plan, peak, retained, stopWeeks, phases }) {
+    clear(node);
+    if (!plan || plan.shape === 'none') {
+        node.appendChild(h('p', { class: 'answer-lead', text: 'No beta-alanine is taken in this plan.' }));
+        return;
+    }
+    const r = summary.riseAtStop;
+    const sentences = [];
+    const rise = (v) => `+${fmt(v, 1)} mmol/kg dm, ${pctOf(v, baseline)}% above your baseline`;
+    if (plan.shape === 'load-hold' && peak) {
+        sentences.push(`Loading at ${fmt(plan.loadDose, 1)} g/day to week ${wk(plan.loadEndDay)} raises muscle carnosine to about ${rise(peak.p50)}.`);
+        if (plan.holdDose < FITTED_DOSE_MIN || plan.holdDose > FITTED_DOSE_MAX) {
+            sentences.push(`Holding at ${fmt(plan.holdDose, 1)} g/day is outside the doses the model was fitted to, so the card below gives what studies measured instead.`);
+        } else if (retained) {
+            sentences.push(`Holding at ${fmt(plan.holdDose, 1)} g/day keeps about ${fmt(retained.p50 * 100, 0)}% of that by week ${wk(stopWeeks * 7)}.`);
+        }
+    } else {
+        const dosing = phases.filter((p) => p.days > 0 && p.doseGPerDay > 0);
+        const what = dosing.length === 1 ? `${fmt(dosing[0].doseGPerDay, 1)} g/day for ${wk(dosing[0].days)} weeks` : 'This plan';
+        sentences.push(`${what}: by the last dose, muscle carnosine is up about ${rise(r.p50)}.`);
+    }
+    if (target > 0) {
+        const d = summary.daysToTarget;
+        sentences.push(d && d.p50 !== null
+            ? `The middle line reaches the target of +${fmt(target, 1)} around week ${wk(d.p50)}.`
+            : `The middle line does not reach the target of +${fmt(target, 1)}.`);
+    }
+    node.appendChild(h('p', { class: 'answer-lead', text: sentences.join(' ') }));
+    node.appendChild(h('p', { class: 'answer-note', text: 'Figures are the middle of the studies; the band and the ranges below show how far the studies disagree.' }));
 }
 
 /**
@@ -356,11 +484,11 @@ export function renderFate(node, { summary, muscle, totalGrams, anchors, baselin
         cards.appendChild(card('Stored as muscle carnosine', `${fmt(inc, 1)}%`, `about ${grams(inc)} g of the ${fmt(totalGrams, 1)} g taken, at the end of dosing`,
             ['On the middle line at your muscle mass. Studies report 3 to 6% (', sourceLink('blancquaert2016'), '), about 3% (', sourceLink('stegen2013'), ') and 4.4% (', sourceLink('yamaguchi2021'), '). Training raises it: ',
                 `${fmt(CLAIMS.training_inactive.value * 100, 1)}% in men who stayed inactive against up to ${fmt(CLAIMS.training_trained.value * 100, 1)}% in men who trained (`, sourceLink('bex2015'),
-                '), and trained muscles loaded about 1.6 to 1.8 times as much as untrained ones (', sourceLink('bex2014'), ').']));
+                '), and trained muscles loaded about 1.6 to 1.8 times as much as untrained ones (', sourceLink('bex2014'), ').'], { fold: true }));
         cards.appendChild(card('Lost in urine', `${fmt(urineLo, 1)} to ${fmt(urineHi, 1)}%`, `about ${grams(urineLo)} to ${grams(urineHi)} g`,
-            [`Within 4 hours of 1.4 g: ${fmt(urineLo, 1)}% with the common AGXT2 gene variant, ${fmt(urineHi, 1)}% with the low-activity one (`, sourceLink('stautemas2020'), ').']));
+            [`Within 4 hours of 1.4 g: ${fmt(urineLo, 1)}% with the common AGXT2 gene variant, ${fmt(urineHi, 1)}% with the low-activity one (`, sourceLink('stautemas2020'), ').'], { fold: true }));
         cards.appendChild(card('Broken down', `about ${fmt(100 - inc - urineHi, 0)} to ${fmt(100 - inc - urineLo, 0)}%`, 'neither stored nor excreted',
-            ['Turned into malonate semialdehyde, mainly in the liver and kidney, by the enzymes GABA-T and AGXT2, and burned for energy (', sourceLink('blancquaert2016'), ' and ', sourceLink('stautemas2020'), ').']));
+            ['Turned into malonate semialdehyde, mainly in the liver and kidney, by the enzymes GABA-T and AGXT2, and burned for energy (', sourceLink('blancquaert2016'), ' and ', sourceLink('stautemas2020'), ').'], { fold: true }));
     } else {
         cards.appendChild(card('Where it goes', 'No beta-alanine taken', null, null));
     }
@@ -372,27 +500,29 @@ export function renderFate(node, { summary, muscle, totalGrams, anchors, baselin
         cards.appendChild(card('Normal daily turnover', `${fmt(t.carnosineGPerDay.low, 2)} to ${fmt(t.carnosineGPerDay.high, 2)} g/day`,
             `of carnosine made and lost at your baseline; ${fmt(t.betaAlanineGPerDay.low, 2)} to ${fmt(t.betaAlanineGPerDay.high, 2)} g of beta-alanine built in`,
             ['At a steady level synthesis equals loss: the loss rate from each washout study times your baseline and muscle. The authors of a vegetarian-diet trial put it at about ',
-                `${CLAIMS.turnover_blancquaert.value} g/day from the same washout data (`, sourceLink('blancquaert2018'), `).${adds}`]));
+                `${CLAIMS.turnover_blancquaert.value} g/day from the same washout data (`, sourceLink('blancquaert2018'), `).${adds}`], { fold: true }));
     }
     node.appendChild(cards);
+    const more = h('div', { class: 'fold-body' });
+    node.appendChild(h('details', { class: 'fold', id: 'fateMore' }, [h('summary', { text: 'Where your baseline comes from, the slowdown over months, and other effects' }), more]));
 
     if (t) {
-        node.appendChild(h('h3', { text: 'Where your baseline comes from' }));
-        node.appendChild(h('p', {}, [`On the model's arithmetic, holding a baseline of ${fmt(baseline, 1)} mmol/kg dm takes the equivalent of ${fmt(t.supply.p50, 1)} g/day of beta-alanine taken by mouth (${fmt(t.supply.p10, 1)} to ${fmt(t.supply.p90, 1)}). Spelnikov and Harris estimated the body makes about ${CLAIMS.endogenous_spelnikov.value} g/day, the amount their model needs to hold a vegetarian level of 14 (`,
+        more.appendChild(h('h3', { text: 'Where your baseline comes from' }));
+        more.appendChild(h('p', {}, [`On the model's arithmetic, holding a baseline of ${fmt(baseline, 1)} mmol/kg dm takes the equivalent of ${fmt(t.supply.p50, 1)} g/day of beta-alanine taken by mouth (${fmt(t.supply.p10, 1)} to ${fmt(t.supply.p90, 1)}). Spelnikov and Harris estimated the body makes about ${CLAIMS.endogenous_spelnikov.value} g/day, the amount their model needs to hold a vegetarian level of 14 (`,
             sourceLink('spelnikov2019'), '). Both are model figures, not measurements, and beta-alanine made in the liver is not broken down on the way in as a swallowed dose is. It is made from uracil in the liver (',
             sourceLink('decombaz2012'), ') and, in mice at least, from aspartate by the enzyme GADL1 (', sourceLink('mahootchi2020'), '). Meat and fish add about 0.3 to 0.5 g/day (',
             ...linkList(['baguet2009', 'solis2015']), ') and a vegetarian diet none, yet 6 months of a vegetarian diet did not lower muscle carnosine (', sourceLink('blancquaert2018'), ').']));
     }
 
-    node.appendChild(h('h3', { text: 'Breakdown is the bottleneck' }));
-    node.appendChild(h('p', {}, ['In mice, blocking both enzymes tripled blood beta-alanine and raised carnosine in muscle and heart; blocking GABA-T alone did not (',
+    more.appendChild(h('h3', { text: 'Breakdown is the bottleneck' }));
+    more.appendChild(h('p', {}, ['In mice, blocking both enzymes tripled blood beta-alanine and raised carnosine in muscle and heart; blocking GABA-T alone did not (',
         sourceLink('blancquaert2016'), '). People whose AGXT2 gene variant makes a less active enzyme lost twice as much in urine but had the same muscle carnosine (',
         sourceLink('stautemas2020'), '), so either enzyme can cover for the other. In blood, beta-alanine has a half-life of about 45 to 70 minutes (',
         ...linkList(['stautemas2019', 'stautemas2020', 'desalazar2021']), '), which is why it is taken several times a day.']));
 
     const s24 = anchors && anchors.find((a) => a.id === 'saunders_wk24');
-    node.appendChild(h('h3', { text: 'Uptake slows over months' }));
-    node.appendChild(h('p', {}, ['In the only 24-week study the average rise was +11.37 mmol/kg dm at week 4 and +20.15 at week 24, and it grew most in the first 4 weeks. TauT, the transporter that carries beta-alanine into muscle, was turned down over the 24 weeks, which the authors suggest plays a part in how much builds up (',
+    more.appendChild(h('h3', { text: 'Uptake slows over months' }));
+    more.appendChild(h('p', {}, ['In the only 24-week study the average rise was +11.37 mmol/kg dm at week 4 and +20.15 at week 24, and it grew most in the first 4 weeks. TauT, the transporter that carries beta-alanine into muscle, was turned down over the 24 weeks, which the authors suggest plays a part in how much builds up (',
         sourceLink('saunders2017'), '). That is a slowdown, not a proven ceiling: 5 of 15 people were at their highest at week 24, four of them still rising. It shows within weeks too: on 6 g/day carnosine rose ',
         `${Math.round((1 - CLAIMS.early_slowdown.value) * 100)}% less in days 12 to 23 than in days 0 to 12, and muscle histidine fell ${fmt(CLAIMS.histidine_drop.value * 100, 1)}% (`,
         sourceLink('blancquaert2017'), '), but a meta-analysis found no effect on muscle histidine (', sourceLink('dolan2019'),
@@ -406,14 +536,14 @@ export function renderFate(node, { summary, muscle, totalGrams, anchors, baselin
         `). Carnosine can also rise with none eaten: 12 weeks of interval training raised it from 15.8 to ${fmt(15.8 + CLAIMS.hiit_vegetarian.value, 1)} mmol/kg dm in vegetarian men, with the carnosine genes unchanged (`,
         sourceLink('painelli2018'), '). Where the extra beta-alanine came from was not measured.']));
 
-    node.appendChild(h('h3', { text: 'Other places it acts' }));
-    node.appendChild(h('p', {}, ['The tingling comes from MrgD, a receptor on nerve endings in the skin that responds to micromolar beta-alanine (', sourceLink('shinohara2004'),
+    more.appendChild(h('h3', { text: 'Other places it acts' }));
+    more.appendChild(h('p', {}, ['The tingling comes from MrgD, a receptor on nerve endings in the skin that responds to micromolar beta-alanine (', sourceLink('shinohara2004'),
         '). Injected into the skin of volunteers it caused itch with no wheal or flare, so histamine is not the route (', sourceLink('liu2012'),
         '). In the brain it acts at five receptor sites in animal and laboratory work (', sourceLink('tiedje2010'),
         '), but 6.4 g/day did not change brain carnosine or cognitive test results in people (', sourceLink('solis2015'), ').']));
 
-    node.appendChild(h('h3', { text: 'Taurine' }));
-    node.appendChild(h('p', {}, ['Beta-alanine shares TauT with taurine. Rodents lose muscle taurine on 3% beta-alanine in their water, 38 to 56 times the human dose. In people, 24 weeks at 6.4 g/day left muscle taurine unchanged (33.7 at the start, 35.4 at week 24, mmol/kg dm; ',
+    more.appendChild(h('h3', { text: 'Taurine' }));
+    more.appendChild(h('p', {}, ['Beta-alanine shares TauT with taurine. Rodents lose muscle taurine on 3% beta-alanine in their water, 38 to 56 times the human dose. In people, 24 weeks at 6.4 g/day left muscle taurine unchanged (33.7 at the start, 35.4 at week 24, mmol/kg dm; ',
         sourceLink('saunders2020'), '), and a meta-analysis of 63 people found no effect (', sourceLink('dolan2019'), '). Mice on beta-alanine in their water lost 18% (', sourceLink('everaert2013'), ').']));
 }
 

@@ -1,7 +1,7 @@
 // Beta-Alanine Lab controller: state, inputs, storage and wiring.
 
 import * as Engine from './beta-alanine-engine.js';
-import { runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, RESPONSE_PROTOCOL, DEFAULT_SEED } from './beta-alanine-monte-carlo.js';
+import { runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, maintenanceAt, retainedShare, RESPONSE_PROTOCOL, DEFAULT_SEED } from './beta-alanine-monte-carlo.js';
 import { SOURCES, CLAIMS, LOADING_OBSERVATIONS, WASHOUT_RATES, PRICE_TIERS, WET_TO_DRY, SOLUBILITY } from './beta-alanine-data.js';
 import { PROTOCOL_PRESETS, BASELINE_PRESETS } from './beta-alanine-presets.js';
 import { drawChart } from './beta-alanine-chart.js';
@@ -9,7 +9,7 @@ import { literatureAnchors } from './beta-alanine-anchors.js';
 import {
     h, clear, fmt, sourceLink, linkList, renderTip, renderFlags, renderCards, renderEdgeTable,
     renderServings, renderSafety, renderCosts, renderAudit, renderSources, renderGoal, computeChecks,
-    renderFoodNote, renderFate, renderMixNote, turnoverFigures
+    renderFoodNote, renderFate, renderMixNote, turnoverFigures, renderAnswer
 } from './beta-alanine-view.js';
 import { estimateSkeletalMuscleMass } from '../supplement_common/body-composition.js';
 import { createProjectStore, cleanTextState } from '../diagram_common/projects.js';
@@ -18,6 +18,8 @@ const LAST_KEY = 'toolsHub.betaAlanine.last';
 const LB_PER_KG = 2.20462;
 const NORMAL_VARIATION = CLAIMS.placebo_variation.value;
 const LOADING = loadingPapers(LOADING_OBSERVATIONS);
+// The default target: the highest average rise any study measured.
+const TOP = Engine.highestMeasured(LOADING_OBSERVATIONS);
 
 const store = createProjectStore({
     storageKey: 'toolsHub.betaAlanine.protocols',
@@ -37,9 +39,9 @@ let pending = 0;
 let goal = null;
 
 function defaultState() {
-    return fromPreset('reference', {
+    return fromPreset('load-hold', {
         massValue: 70, massUnit: 'kg', bodyFat: 20, muscleMass: '', baselinePreset: 'pooled', baselineValue: 22.9,
-        targetRise: 10, individual: false, view: 'rise', ownPrice: '', ownGrams: '', paperLines: [], goalRise: 10, goalWeeks: 4
+        targetRise: TOP.rise, individual: false, view: 'rise', ownPrice: '', ownGrams: '', paperLines: [], goalWeeks: 12
     });
 }
 
@@ -67,7 +69,7 @@ const num = (v, fallback) => {
 // at the limit and named in the flags, never changed in silence.
 const LIMITS = {
     dose: [0, 40], servings: [1, Engine.MAX_SERVINGS], length: [0, 520], washout: [0, 52], target: [0, 60],
-    massKg: [20, 300], bodyFat: [3, 60], muscle: [0, 80], baseline: [1, 60], goalRise: [0, 60], goalWeeks: [1, 24]
+    massKg: [20, 300], bodyFat: [3, 60], muscle: [0, 80], baseline: [1, 60], goalWeeks: [1, 24]
 };
 let rangeNotes = new Map();
 
@@ -137,7 +139,9 @@ const VIEWS = {
 function buildPresetSelect() {
     const sel = $('protocolPreset');
     clear(sel);
-    for (const p of PROTOCOL_PRESETS) sel.appendChild(h('option', { value: p.id, text: p.label }));
+    const group = (label, list) => h('optgroup', { label }, list.map((p) => h('option', { value: p.id, text: p.label })));
+    sel.appendChild(group('Approach', PROTOCOL_PRESETS.filter((p) => p.approach)));
+    sel.appendChild(group('A study\'s protocol', PROTOCOL_PRESETS.filter((p) => !p.approach)));
     sel.appendChild(h('option', { value: 'custom', text: 'Custom' }));
     const b = $('baselinePreset');
     clear(b);
@@ -167,8 +171,11 @@ function renderPresetReport() {
     if (preset.note) node.appendChild(h('p', { text: preset.note }));
 }
 
+const ROLE_NAMES = { loading: 'loading', holding: 'holding' };
+
 function renderPhases() {
     const list = clear($('phaseList'));
+    const { roles } = Engine.planShape(state.phases.map((p) => ({ doseGPerDay: num(p.doseGPerDay, 0), days: num(p.value, 0) * (p.unit === 'weeks' ? 7 : 1) })));
     state.phases.forEach((p, i) => {
         const id = (name) => `phase${i}${name}`;
         const field = (label, input) => h('div', { class: 'input-group' }, [h('label', { for: input.id, text: label }), input]);
@@ -179,18 +186,28 @@ function renderPhases() {
         const value = h('input', { id: id('Length'), type: 'number', min: 0, max: 520, step: 'any', inputmode: 'decimal', value: p.value });
         const unit = h('select', { id: id('Unit') }, [h('option', { value: 'weeks', text: 'weeks' }), h('option', { value: 'days', text: 'days' })]);
         unit.value = p.unit;
-        const bind = (input, key) => input.addEventListener('input', () => { state.phases[i][key] = input.value; markCustom(); schedule(); });
+        const bind = (input, key) => input.addEventListener('input', () => { state.phases[i][key] = input.value; markCustom(); relabelPhases(); schedule(); });
         bind(dose, 'doseGPerDay'); bind(servings, 'servings'); bind(value, 'value');
         form.addEventListener('change', () => { state.phases[i].form = form.value; markCustom(); schedule(); });
-        unit.addEventListener('change', () => { state.phases[i].unit = unit.value; markCustom(); schedule(); });
+        unit.addEventListener('change', () => { state.phases[i].unit = unit.value; markCustom(); relabelPhases(); schedule(); });
         const children = [field('g/day', dose), field('Servings a day', servings), field('Form', form), field('Length', value), field('Unit', unit)];
         const remove = state.phases.length > 1
             ? h('button', { type: 'button', class: 'tool-btn small remove', text: `Remove phase ${i + 1}` })
             : null;
         if (remove) remove.addEventListener('click', () => { state.phases.splice(i, 1); markCustom(); renderPhases(); schedule(); });
-        list.appendChild(h('fieldset', { class: 'phase' }, [h('legend', { text: `Phase ${i + 1}` }), h('div', { class: 'phase-grid' }, children), remove]));
+        const role = ROLE_NAMES[roles[i]];
+        list.appendChild(h('fieldset', { class: 'phase' }, [h('legend', { text: role ? `Phase ${i + 1}: ${role}` : `Phase ${i + 1}` }), h('div', { class: 'phase-grid' }, children), remove]));
     });
     $('addPhase').disabled = state.phases.length >= Engine.MAX_PHASES;
+}
+
+// Legends only, so typing in a field keeps its focus.
+function relabelPhases() {
+    const { roles } = Engine.planShape(state.phases.map((p) => ({ doseGPerDay: num(p.doseGPerDay, 0), days: num(p.value, 0) * (p.unit === 'weeks' ? 7 : 1) })));
+    $('phaseList').querySelectorAll('fieldset > legend').forEach((legend, i) => {
+        const role = ROLE_NAMES[roles[i]];
+        legend.textContent = role ? `Phase ${i + 1}: ${role}` : `Phase ${i + 1}`;
+    });
 }
 
 function markCustom() {
@@ -214,11 +231,17 @@ function syncInputs() {
     $('chartView').value = VIEWS[state.view] ? state.view : 'rise';
     $('ownPrice').value = state.ownPrice;
     $('ownGrams').value = state.ownGrams;
-    $('goalRise').value = state.goalRise;
     $('goalWeeks').value = state.goalWeeks;
     renderPresetReport();
     renderPhases();
     renderBaselineNote();
+    renderTargetNote();
+}
+
+function renderTargetNote() {
+    const node = clear($('targetNote'));
+    node.append(`The highest average rise in the studies here is +${fmt(TOP.rise, 1)}: `, sourceLink(TOP.sourceId),
+        `, week ${fmt(TOP.day / 7, 0)} of ${fmt(TOP.dose, 1)} g/day. The goal below uses the same target.`);
 }
 
 function setMassLimits() {
@@ -261,9 +284,9 @@ function wireInputs() {
     bindValue('muscleMass', 'muscleMass');
     bindValue('ownPrice', 'ownPrice');
     bindValue('ownGrams', 'ownGrams');
-    bindValue('goalRise', 'goalRise');
     bindValue('goalWeeks', 'goalWeeks');
     $('useGoalDose').addEventListener('click', useGoalDose);
+    $('targetHighest').addEventListener('click', () => { state.targetRise = TOP.rise; $('targetRise').value = TOP.rise; schedule(); });
     $('bodyMass').addEventListener('input', (e) => { state.massValue = e.target.value; schedule(); });
     $('massUnit').addEventListener('change', (e) => {
         const kg = bodyMassKg();
@@ -315,13 +338,20 @@ function compute() {
         wetToDry: WET_TO_DRY
     });
     band.phases = phases;
-    const goalRise = bounded('goalRise', state.goalRise, 0, LIMITS.goalRise, 'Goal rise', 'mmol/kg dm');
+    const goalRise = targetRise();
     const goalWeeks = Math.round(bounded('goalWeeks', state.goalWeeks, 4, LIMITS.goalWeeks, 'Goal week', 'weeks'));
     const result = doseForGoal({ goal: goalRise, days: goalWeeks * 7, loadingPapers: LOADING, washouts: WASHOUT_RATES,
         seed: DEFAULT_SEED, individual: Boolean(state.individual) });
     goal = { rise: goalRise, weeks: goalWeeks, result,
         horizon: result ? Engine.evidenceHorizon([{ doseGPerDay: result.p50, days: goalWeeks * 7 }], LOADING_OBSERVATIONS, WASHOUT_RATES) : null };
     band.horizon = Engine.evidenceHorizon(phases, LOADING_OBSERVATIONS, WASHOUT_RATES);
+    band.plan = Engine.planShape(phases);
+    if (band.plan.shape === 'load-hold') {
+        const end = band.plan.loadEndDay;
+        band.peak = { p10: band.p10[end], p50: band.p50[end], p90: band.p90[end] };
+        band.retained = retainedShare(band, end, band.stopDay);
+        band.holdPeak = maintenanceAt(band, end);
+    }
     window.BetaAlanine.lastBand = band;
 }
 
@@ -351,20 +381,25 @@ function render() {
     const markers = [];
     let t = 0;
     phases.forEach((p, i) => {
-        if (i > 0) markers.push({ startDay: t, label: `Phase ${i + 1}` });
+        // The step from loading to holding is named; other boundaries keep their number.
+        const holds = band.plan.roles[i] === 'holding' && band.plan.roles.slice(0, i).every((r) => r !== 'holding');
+        if (i > 0) markers.push({ startDay: t, label: holds ? 'Holding' : `Phase ${i + 1}` });
         t += p.days;
     });
     markers.push({ startDay: band.stopDay, label: 'Stop' });
     chartScale = drawChart($('chart'), {
         band, view: state.view, toView: view.to, normal: NORMAL_VARIATION, horizon: band.horizon,
-        phases: markers, paperLines: paperLineModels(), yTitle: view.title, points: studyPoints()
+        phases: markers, paperLines: paperLineModels(), yTitle: view.title, points: studyPoints(),
+        target: targetRise() > 0 ? { rise: targetRise(), label: `Target +${fmt(targetRise(), 1)}` } : null
     });
     renderLegend();
     renderFlags($('flags'), [...rangeNotes.values()].map((text) => ({ text, sourceIds: [] }))
         .concat(Engine.studiedRangeFlags(phases), horizonFlags()));
+    const plan = { plan: band.plan, peak: band.peak, retained: band.retained, stopWeeks: band.stopDay / 7 };
+    renderAnswer($('answer'), { summary: band.summary, baseline: base, target: targetRise(), phases, ...plan });
     renderCards($('cards'), {
-        summary: band.summary, baseline: base, totalGrams: Engine.totalGrams(phases), target: targetRise(),
-        washoutDays: band.lastDay - band.stopDay, muscle: muscle(), stopWeeks: band.stopDay / 7, bodyMassKg: bodyMassKg()
+        summary: band.summary, baseline: base, totalGrams: Engine.totalGrams(phases), target: targetRise(), top: TOP,
+        washoutDays: band.lastDay - band.stopDay, muscle: muscle(), bodyMassKg: bodyMassKg(), holdPeak: band.holdPeak, finalDose: band.finalDose, anchors, ...plan
     });
     renderEdgeTable($('edgeTable'), edgeRows(view), view.unit);
     renderServings($('servingTable'), phases, bodyMassKg());
@@ -393,6 +428,9 @@ function studyPoints() {
         .map((o) => ({ day: o.day, rise: o.rise, label: `${o.arm}, day ${o.day}: measured ${o.rise} mmol/kg dm (${o.method})` }));
 }
 
+// Past this day of steady dosing the model runs above Saunders 2017.
+const OVERSHOOT_DAY = 56;
+
 function horizonFlags() {
     const hz = band.horizon;
     const flags = [];
@@ -413,6 +451,10 @@ function horizonFlags() {
                 : 'No study used a comparable daily dose, so the whole dosing period is shaded.';
         }
         flags.push({ text, sourceIds: longest ? [longest.sourceId] : [] });
+    }
+    // The one long study rose less than the model from week 8 on; a step down is falling, not rising.
+    if (hz.runs.some((run) => run.end - run.start > OVERSHOOT_DAY && !(run.before > run.dose))) {
+        flags.push({ text: `Dosing runs past week ${OVERSHOOT_DAY / 7}. From there the model rises faster than the one 24-week study measured, so read the later part of the middle line as an upper estimate.`, sourceIds: ['saunders2017'] });
     }
     const followup = hz.washoutStudies[0];
     for (const [a, b] of hz.restGaps) {
@@ -466,7 +508,8 @@ function renderLegend() {
     node.appendChild(h('span', { class: 'legend-group' }, [
         item([h('span', { class: 'swatch median-swatch' }), 'Middle (median)']),
         item([h('span', { class: 'swatch band-swatch' }), '10th to 90th percentile']),
-        item([h('span', { class: 'swatch normal-swatch' }), 'Normal month-to-month variation (', sourceLink('rezende2020'), ')'])]));
+        item([h('span', { class: 'swatch normal-swatch' }), 'Normal month-to-month variation (', sourceLink('rezende2020'), ')']),
+        targetRise() > 0 ? item([h('span', { class: 'swatch target-swatch' }), 'Target rise']) : null]));
     const group = (title, items, role) => {
         const g = h('span', { class: 'legend-group' }, [h('span', { class: 'legend-title', text: title })]);
         items.forEach((sourceId, i) => {
@@ -487,8 +530,11 @@ function renderLegend() {
         const preset = PROTOCOL_PRESETS.find((p) => p.id === state.presetId);
         node.appendChild(h('span', { class: 'legend-group' }, [item([h('span', { class: 'swatch point-swatch' }), 'Measured means, ', ...linkList(preset.sourceIds)])]));
     }
-    node.appendChild(group('Loading study lines:', LOADING.map((p) => p.sourceId), 'loading'));
-    node.appendChild(group('Washout study lines (dashed):', WASHOUT_RATES.map((w) => w.sourceId), 'washout'));
+    const lines = clear($('studyLines'));
+    lines.appendChild(h('p', { class: 'field-note', text: 'Each line is one study\'s middle line, run on this plan. The band is the spread across all of them.' }));
+    lines.appendChild(group('Loading studies:', LOADING.map((p) => p.sourceId), 'loading'));
+    lines.appendChild(group('Washout studies (dashed):', WASHOUT_RATES.map((w) => w.sourceId), 'washout'));
+
 }
 
 function renderCostCards() {
@@ -559,7 +605,7 @@ function wireChart() {
 // ---- Storage ----------------------------------------------------------------
 
 const STATE_KEYS = ['presetId', 'washoutWeeks', 'targetRise', 'massValue', 'massUnit', 'bodyFat', 'muscleMass', 'baselinePreset',
-    'baselineValue', 'individual', 'view', 'ownPrice', 'ownGrams', 'goalRise', 'goalWeeks'];
+    'baselineValue', 'individual', 'view', 'ownPrice', 'ownGrams', 'goalWeeks'];
 
 function toFields() {
     const fields = {};
@@ -667,7 +713,7 @@ function wireSaved() {
 let anchors = [];
 
 window.BetaAlanine = {
-    ...Engine, runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, computeChecks, turnoverFigures,
+    ...Engine, runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, maintenanceAt, retainedShare, computeChecks, turnoverFigures,
     data: { SOURCES, CLAIMS, LOADING_OBSERVATIONS, WASHOUT_RATES, PRICE_TIERS, WET_TO_DRY, SOLUBILITY },
     presets: { PROTOCOL_PRESETS, BASELINE_PRESETS },
     getState: () => JSON.parse(JSON.stringify(state)),
@@ -690,6 +736,8 @@ function init() {
     buildPresetSelect();
     loadLast();
     syncInputs();
+    // A saved study line stays in view after a reload.
+    if (state.paperLines.length) $('studyLinesFold').open = true;
     wireInputs();
     wireChart();
     wireSaved();

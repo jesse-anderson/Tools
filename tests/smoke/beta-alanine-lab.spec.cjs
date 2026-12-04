@@ -12,9 +12,24 @@ const PAGE = '/tools/beta-alanine-lab.html';
 const DATA = path.resolve(__dirname, '..', '..', 'data', 'beta_alanine_lab');
 const WET_TO_DRY = 4.3;
 
-async function openTool(page) {
+// The first visit as it is now: load, then hold, with the highest measured rise as the target.
+async function openFresh(page) {
   await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
   await expect.poll(() => page.evaluate(() => Boolean(window.BetaAlanine && window.BetaAlanine.ready))).toBe(true);
+}
+
+// The fixture most page goldens were written on: 6.4 g/day for 4 weeks then 16 off,
+// a target of 10 and a goal at week 4. Waits for the debounced recompute to land.
+async function openTool(page) {
+  await openFresh(page);
+  await page.selectOption('#protocolPreset', 'reference');
+  await page.fill('#targetRise', '10');
+  await page.fill('#goalWeeks', '4');
+  await expect.poll(() => page.evaluate(() => {
+    const b = window.BetaAlanine.lastBand;
+    return b.stopDay === 28 && b.lastDay === 140 && document.querySelector('#cards').textContent.includes('target, +10.0')
+      && document.querySelector('#goalResult').textContent.includes('by week 4');
+  })).toBe(true);
 }
 
 function parseCsv(text) {
@@ -1113,9 +1128,18 @@ test.describe('page', () => {
   test('loads cleanly with the first-visit default', async ({ page, baseURL }) => {
     await expectPageToLoadCleanly(page, baseURL, PAGE);
     await expect.poll(() => page.evaluate(() => Boolean(window.BetaAlanine && window.BetaAlanine.ready))).toBe(true);
-    await expect(page.locator('#protocolPreset')).toHaveValue('reference');
-    await expect(page.locator('#cards')).toContainText('179.2 g');
-    await expect(page.locator('#cards')).toContainText('14.7 mmol/kg dm');
+    await expect(page.locator('#protocolPreset')).toHaveValue('load-hold');
+    // 6.4 g/day for 4 weeks then 1.6 g/day for 12: 179.2 + 134.4 g.
+    await expect(page.locator('#cards')).toContainText('313.6 g');
+    await expect(page.locator('#cards')).toContainText('Peak, at the end of loading (week 4)14.7 mmol/kg dm');
+    await expect(page.locator('#phaseList legend')).toHaveText(['Phase 1: loading', 'Phase 2: holding']);
+    // The target is the highest average measured, read from the data, never typed.
+    const top = await page.evaluate(() => window.BetaAlanine.highestMeasured(window.BetaAlanine.data.LOADING_OBSERVATIONS));
+    expect(top.sourceId).toBe('saunders2017');
+    await expect(page.locator('#targetRise')).toHaveValue(String(top.rise));
+    await expect(page.locator('#answer')).toContainText('Loading at 6.4 g/day to week 4 raises muscle carnosine to about +14.7 mmol/kg dm');
+    await expect(page.locator('#answer')).toContainText('does not reach the target of +21.2');
+    await expect(page.locator('#chart text.target-label')).toHaveText('Target +21.2');
     await expect(page.locator('#chart polygon.band').first()).toBeAttached();
     await expect(page.locator('details.disclaimer-card')).toHaveCount(1);
     await expect(page.locator('p.disclaimer')).toHaveCount(1);
@@ -1307,7 +1331,7 @@ test.describe('page', () => {
     await page.locator('#saveProtocol').click();
     await expect(page.locator('#saveStatus')).toContainText('Saved as "High dose test"');
     await page.locator('#resetAll').click();
-    await expect(page.locator('#protocolPreset')).toHaveValue('reference');
+    await expect(page.locator('#protocolPreset')).toHaveValue('load-hold');
     await page.locator('#openProtocol').click();
     await expect(page.locator('#protocolPreset')).toHaveValue('church2017');
     await expect(page.locator('#phase0Dose')).toHaveValue('12');
@@ -1341,11 +1365,14 @@ test.describe('page', () => {
     await openTool(page);
     // Paper lines and a study preset put links in the legend; the cards always carry some.
     await page.selectOption('#protocolPreset', 'stellingwerff-high');
+    // Folded text is measured too.
+    await page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
     await page.locator('.legend input').first().check();
     await expect(page.locator('#cards a').first()).toBeAttached();
     await expectContrastAA(page, [
       '.panel a', '.card h3', '.card .value', '.card .range', '.card .sub', '.flag', '.field-note',
-      '.legend-item', '.legend-title', '.legend label', '.preset-report', '.data-table th', '.data-table td', '.fate h3', '.fate > p'
+      '.legend-item', '.legend-title', '.legend label', '.preset-report', '.data-table th', '.data-table td', '.fate h3', '.fate p',
+      '.answer-lead', '.answer-note', '.card .measured', '.card-why > summary', '.fold > summary'
     ].join(', '));
     // SVG text paints with fill, which the shared helper does not read.
     for (const theme of ['dark', 'light']) {
@@ -1505,6 +1532,7 @@ test.describe('page', () => {
 
   test('paper lines draw that paper\'s own median, dashed for washout, and stay on after a reload', async ({ page }) => {
     await openTool(page);
+    await page.locator('#studyLinesFold > summary').click();
     await page.locator('#line-loading-saunders2017').check();
     await page.locator('#line-washout-baguet2009').check();
     const lines = page.locator('#chart polyline.paper-line');
@@ -1574,16 +1602,16 @@ test.describe('page', () => {
       const b = window.BetaAlanine.lastBand;
       const s = b.summary;
       return {
-        target: `${s.daysToTarget.p50.toFixed(0)} days`,
+        target: `${(s.daysToTarget.p50 / 7).toFixed(1)} weeks`,
         normal: `${(s.daysToNormal.p50 / 7).toFixed(1)} weeks`,
         stop: [b.p10[b.stopDay], b.p50[b.stopDay], b.p90[b.stopDay]].map((v) => v.toFixed(1))
       };
     });
-    await expect(page.locator('#cards')).toContainText(`Days to a rise of 10.0${want.target}`);
+    await expect(page.locator('#cards')).toContainText(`Time to reach the target, +10.0${want.target}`);
     await expect(page.locator('#cards')).toContainText(`Back within normal variation after stopping${want.normal}`);
     // Baseline grams: 22.9 mmol/kg dm over the muscle mass the card names, wet to dry 4.3.
     const grams = page.locator('#cards .card', { hasText: 'Carnosine in muscle' });
-    const kg = Number((await grams.innerText()).match(/in ([\d.]+) kg of skeletal muscle/)[1]);
+    const kg = Number((await grams.textContent()).match(/in ([\d.]+) kg of skeletal muscle/)[1]);
     await expect(grams).toContainText(`on about ${((22.9 * (kg / 4.3) * 226.23) / 1000).toFixed(0)} g at baseline`);
     await page.locator('#edgeFold > summary').click();
     const row = page.locator('#edgeTable tbody tr', { hasText: 'End of dosing' });
@@ -1593,9 +1621,9 @@ test.describe('page', () => {
     // Half the draws reach 14.5 and a third are back within 8 weeks: the middle is not a day.
     await page.fill('#targetRise', '14.5');
     await page.fill('#washoutWeeks', '8');
-    const target = page.locator('#cards .card', { hasText: 'Days to a rise of 14.5' });
+    const target = page.locator('#cards .card', { hasText: 'Time to reach the target, +14.5' });
     await expect(target).toContainText('Not reached while dosing');
-    await expect(target).toContainText('10th: 21 days; middle and 90th: not reached while dosing; 50% of draws reach it while dosing');
+    await expect(target).toContainText('10th: 3.0 weeks; middle and 90th: not reached while dosing; 50% of draws reach it while dosing');
     const normal = page.locator('#cards .card', { hasText: 'Back within normal variation' });
     await expect(normal).toContainText('Not within the 8 weeks shown');
     const back = await page.evaluate(() => Math.round(window.BetaAlanine.lastBand.summary.normalReachedShare * 100));
@@ -1683,7 +1711,7 @@ test.describe('page', () => {
     await expect(page.locator('#cards')).toContainText('Beta-alanine taken64.0 g');
   });
 
-  test('dose for a goal: a figure in range, none outside it, the long-study note, and use as protocol', async ({ page }) => {
+  test('dose for the target: a figure in range, none outside it, the long-study note, and use as the plan', async ({ page }) => {
     await openTool(page);
     const card = page.locator('#goalResult .card');
     const button = page.locator('#useGoalDose');
@@ -1691,20 +1719,20 @@ test.describe('page', () => {
     // 6.4 x 10 / 14.73, the 4-week middle line.
     await expect(card).toContainText('4.4 g/day');
     await expect(button).toBeEnabled();
-    await page.fill('#goalRise', '40');
+    await page.fill('#targetRise', '40');
     await expect(card).toContainText('No estimate');
     await expect(card).toContainText('more than 6.4 g/day');
     await expect(card).toHaveClass(/card-refused/);
     await expect(button).toBeDisabled();
-    await page.fill('#goalRise', '2');
+    await page.fill('#targetRise', '2');
     await page.fill('#goalWeeks', '12');
     await expect(card).toContainText('less than 1.6 g/day');
-    await page.fill('#goalRise', '20');
+    await page.fill('#targetRise', '20');
     await expect(card).toContainText('where Saunders measured +16.9 by week 12');
     await page.fill('#goalWeeks', '30');
     await expect(page.locator('#flags')).toContainText('Goal week of 30 weeks is outside the 1 to 24 weeks');
     await page.fill('#goalWeeks', '4');
-    await page.fill('#goalRise', '10');
+    await page.fill('#targetRise', '10');
     await expect(button).toBeEnabled();
     await button.click();
     await expect(page.locator('#protocolPreset')).toHaveValue('custom');
@@ -1720,11 +1748,11 @@ test.describe('page', () => {
     // The dose is rounded to 4.4 g/day, so the rise is 4.4 x 14.73 / 6.4, about 10.1.
     await expect(page.locator('#cards .card').first()).toContainText('10.1 mmol/kg dm');
     // The goal survives a reload.
-    await page.fill('#goalRise', '12');
-    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('toolsHub.betaAlanine.last') || '{}').goalRise)).toBe('12');
+    await page.fill('#targetRise', '12');
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('toolsHub.betaAlanine.last') || '{}').targetRise)).toBe('12');
     await page.reload();
     await expect.poll(() => page.evaluate(() => Boolean(window.BetaAlanine && window.BetaAlanine.ready))).toBe(true);
-    await expect(page.locator('#goalRise')).toHaveValue('12');
+    await expect(page.locator('#targetRise')).toHaveValue('12');
   });
 
   test('where it goes: stored, urine and broken down add to 100% and follow the protocol', async ({ page }) => {
@@ -1736,7 +1764,7 @@ test.describe('page', () => {
       return { rise: b.summary.riseAtStop.p50 };
     });
     const stored = page.locator('#fate .card', { hasText: 'Stored as muscle carnosine' });
-    const kg = Number((await page.locator('#cards .card', { hasText: 'Carnosine in muscle' }).innerText()).match(/in ([\d.]+) kg of skeletal muscle/)[1]);
+    const kg = Number((await page.locator('#cards .card', { hasText: 'Carnosine in muscle' }).textContent()).match(/in ([\d.]+) kg of skeletal muscle/)[1]);
     const inc = (want.rise * (kg / WET_TO_DRY)) / ((179.2 / 89.09) * 1000) * 100;
     await expect(stored).toContainText(`${inc.toFixed(1)}%`);
     await expect(stored).toContainText(`about ${(179.2 * inc / 100).toFixed(1)} g of the 179.2 g taken`);
@@ -1765,6 +1793,7 @@ test.describe('page', () => {
     const slowdown = fate.locator('p', { hasText: 'no effect on muscle histidine' });
     await expect(slowdown.locator('a[href*="advances/nmy115"]')).toHaveCount(1);
     await expect(slowdown.locator('a[href*="fnut.2019.00135"]')).toHaveCount(1);
+    await page.locator('#fateMore > summary').click();
     for (const doi of ['MSS.0000000000001213', 'fnut.2019.00135', 'S0021-9258(18)48228-2', 'jnsv.47.132', 'jcsm.13048', 'MSS.0000000000001697', 'advances/nmy115']) {
       await expect(fate.locator(`a[href*="${doi}"]`).first(), doi).toBeVisible();
     }
@@ -1814,7 +1843,7 @@ test.describe('page', () => {
   test('normal turnover, the supply behind a baseline and the mixing note follow the inputs', async ({ page }) => {
     await openTool(page);
     const fits = JSON.parse(fs.readFileSync(path.join(DATA, 'fits.json'), 'utf8')).fits;
-    const kg = Number((await page.locator('#cards .card', { hasText: 'Carnosine in muscle' }).innerText()).match(/in ([\d.]+) kg of skeletal muscle/)[1]);
+    const kg = Number((await page.locator('#cards .card', { hasText: 'Carnosine in muscle' }).textContent()).match(/in ([\d.]+) kg of skeletal muscle/)[1]);
     const work = (base, dose) => {
       const dry = kg / WET_TO_DRY;
       const pairs = [];
@@ -1872,5 +1901,134 @@ test.describe('page', () => {
     const ids = await page.evaluate(() => Object.keys(window.BetaAlanine.data.SOURCES));
     await expect(page.locator('#sourceList li')).toHaveCount(ids.length);
     await expect(page.locator('#howTo a[href="creatine-lab.html"]')).toHaveCount(1);
+  });
+});
+
+test.describe('plans: load, then hold and build slowly', () => {
+  test('plan shape names loading and holding from the doses, for any protocol', async ({ page }) => {
+    await openFresh(page);
+    const r = await page.evaluate(() => {
+      const B = window.BetaAlanine;
+      const shape = (phases) => B.planShape(phases);
+      return {
+        none: shape([{ doseGPerDay: 0, days: 28 }]),
+        ramp: shape([{ doseGPerDay: 4, days: 7 }, { doseGPerDay: 6.4, days: 21 }]),
+        stegen: shape(B.presets.PROTOCOL_PRESETS.find((p) => p.id === 'stegen2014').phases),
+        restThenHold: shape([{ doseGPerDay: 6.4, days: 28 }, { doseGPerDay: 0, days: 14 }, { doseGPerDay: 1.6, days: 28 }]),
+        twoLoads: shape([{ doseGPerDay: 4, days: 7 }, { doseGPerDay: 6.4, days: 21 }, { doseGPerDay: 2, days: 28 }])
+      };
+    });
+    expect(r.none.shape).toBe('none');
+    expect(r.ramp.shape).toBe('steady');
+    expect(r.ramp.roles).toEqual(['dosing', 'dosing']);
+    expect(r.stegen).toMatchObject({ shape: 'load-hold', loadEndDay: 46, loadDose: 3.2, holdDose: 1.2, roles: ['loading', 'holding'] });
+    // A rest phase has no role, and loading ends at the last loading dose, not after the rest.
+    expect(r.restThenHold).toMatchObject({ shape: 'load-hold', loadEndDay: 28, roles: ['loading', null, 'holding'] });
+    // A ramp up is all loading; the step down is what starts holding.
+    expect(r.twoLoads).toMatchObject({ loadEndDay: 28, loadDose: 6.4, holdDose: 2, roles: ['loading', 'loading', 'holding'] });
+  });
+
+  test('level-off, retained share and maintenance at a day agree with long runs and the stop summary', async ({ page }) => {
+    await openFresh(page);
+    const r = await page.evaluate(() => {
+      const B = window.BetaAlanine;
+      const L = B.loadingPapers(B.data.LOADING_OBSERVATIONS);
+      const run = (phases, washoutDays = 0, individual = false) => B.runBand({ phases, washoutDays, loadingPapers: L, washouts: B.data.WASHOUT_RATES, individual });
+      const short = run([{ doseGPerDay: 3.2, days: 168 }]);
+      // Ten years at the same dose is past 99.9% of the level-off for every half-life sampled.
+      const long = run([{ doseGPerDay: 3.2, days: 3650 }]);
+      // With the person factor on, so a level-off that dropped it would show.
+      const shortP = run([{ doseGPerDay: 3.2, days: 168 }], 0, true);
+      const longP = run([{ doseGPerDay: 3.2, days: 3650 }], 0, true);
+      const lh = run([{ doseGPerDay: 6.4, days: 28 }, { doseGPerDay: 1.6, days: 84 }], 112);
+      // Retained share recomputed draw by draw from the stored values.
+      const ratios = [];
+      for (let i = 0; i < lh.draws; i++) ratios.push(lh.values[i * (lh.lastDay + 1) + 112] / lh.values[i * (lh.lastDay + 1) + 28]);
+      ratios.sort((a, b) => a - b);
+      return {
+        levelP: shortP.summary.levelOff, longEndP: { p10: longP.p10[3650], p50: longP.p50[3650], p90: longP.p90[3650] },
+        level: short.summary.levelOff, longEnd: { p10: long.p10[3650], p50: long.p50[3650], p90: long.p90[3650] },
+        retained: B.retainedShare(lh, 28, 112), mid: B.percentileSorted(ratios, 0.5),
+        atStop: B.maintenanceAt(short, short.stopDay), stopSummary: short.summary.maintenanceAtStop,
+        finalDose: lh.finalDose
+      };
+    });
+    for (const k of ['p10', 'p50', 'p90']) expect(r.longEnd[k] / r.level[k]).toBeCloseTo(1, 3);
+    for (const k of ['p10', 'p50', 'p90']) expect(r.longEndP[k] / r.levelP[k]).toBeCloseTo(1, 3);
+    expect(r.retained.p50).toBeCloseTo(r.mid, 12);
+    expect(r.retained.p50).toBeGreaterThan(0.5);
+    expect(r.retained.p50).toBeLessThan(1);
+    for (const k of ['p10', 'p50', 'p90']) expect(r.atStop[k]).toBeCloseTo(r.stopSummary[k], 12);
+    expect(r.finalDose).toBe(1.6);
+  });
+
+  test('the first visit answers load, then hold, with the holding card and the folds closed', async ({ page }) => {
+    await openFresh(page);
+    const want = await page.evaluate(() => {
+      const b = window.BetaAlanine.lastBand;
+      return { peak: b.p50[28].toFixed(1), keeps: (b.retained.p50 * 100).toFixed(0) };
+    });
+    const hold = page.locator('#cards .card', { hasText: 'Holding at 1.6 g/day' });
+    await expect(hold).toContainText(`keeps ${want.keeps}%`);
+    await expect(hold).toContainText('of the peak by week 16');
+    await expect(page.locator('#answer')).toContainText(`Holding at 1.6 g/day keeps about ${want.keeps}% of that by week 16.`);
+    await expect(page.locator('#answer')).toContainText(`about +${want.peak} mmol/kg dm`);
+    // Four headline cards; the rest wait in a fold, as do the long explanations.
+    await expect(page.locator('#cards > .cards > .card')).toHaveCount(4);
+    for (const id of ['moreFigures', 'studyLinesFold', 'servingNotes', 'fateMore', 'sourcesFold', 'auditFold', 'edgeFold']) {
+      await expect(page.locator(`#${id}`), id).not.toHaveAttribute('open', '');
+    }
+    await expect(hold.locator('.card-why .sub')).toBeHidden();
+    await hold.locator('.card-why > summary').click();
+    await expect(hold.locator('.card-why .sub')).toBeVisible();
+    const step = await page.evaluate(() => {
+      const a = window.BetaAlanine.anchors.find((x) => x.id === 'stellingwerff_stepdown');
+      return [a.measured, a.model.p10, a.model.p90].map((v) => v.toFixed(2));
+    });
+    await expect(hold).toContainText(`its week 8 rise was ${step[0]} times that of 1.6 g/day throughout, against ${step[1]} to ${step[2]} on the model`);
+    await expect(hold.locator('a[href*="stellingwerff"], a', { hasText: 'Stellingwerff' })).toHaveCount(1);
+    // The chart names the step down, and a falling hold gets no rising-overshoot flag.
+    await expect(page.locator('#chart text.phase-label').first()).toHaveText('Holding');
+    await expect(page.locator('#flags')).not.toContainText('rises faster');
+    // Below the fitted doses the holding card gives what was measured instead.
+    await page.fill('#phase1Dose', '1.2');
+    await expect(page.locator('#phaseList legend')).toHaveText(['Phase 1: loading', 'Phase 2: holding']);
+    const low = page.locator('#cards .card', { hasText: 'Holding at 1.2 g/day' });
+    await expect(low).toHaveClass(/card-refused/);
+    await expect(low).toContainText('No estimate');
+    await expect(low).toContainText('1.2 g/day kept 103% of the gain');
+    await expect(low.locator('.sub')).toBeVisible();
+    await expect(page.locator('#answer')).toContainText('outside the doses the model was fitted to');
+  });
+
+  test('build slowly: where the dose levels off, the measured highest and the long-run flag', async ({ page }) => {
+    await openFresh(page);
+    await page.selectOption('#protocolPreset', 'build');
+    await expect(page.locator('#phaseList legend')).toHaveText(['Phase 1']);
+    const want = await page.evaluate(() => {
+      const B = window.BetaAlanine;
+      const b = B.lastBand;
+      const lv = b.tags.map((t) => (t.slope * t.factor * 3.2) / B.kdFromHalfLife(t.halfLife)).sort((x, y) => x - y);
+      const s24 = B.anchors.find((a) => a.id === 'saunders_wk24');
+      return { level: B.percentileSorted(lv, 0.5).toFixed(1), s24: s24.model.p50.toFixed(1) };
+    });
+    const level = page.locator('#cards .card', { hasText: 'Where 3.2 g/day levels off' });
+    await expect(level).toContainText(`+${want.level} mmol/kg dm`);
+    // Like for like: the model's week 24 against Saunders' week 24, both from the anchor (20.15 prints with two decimals).
+    await expect(level).toContainText(`at week 24 of 6.4 g/day its middle line is +${want.s24}, where Saunders et al. 2017 measured +20.15. Read this as an upper estimate.`);
+    const target = page.locator('#cards .card', { hasText: 'Time to reach the target, +21.2' });
+    await expect(target.locator('.measured')).toHaveText('The highest average rise in the studies here: Saunders et al. 2017 measured +21.2 at week 20 of 6.4 g/day, after +11.4 at week 4.');
+    await expect(page.locator('#flags')).toContainText('Dosing runs past week 8. From there the model rises faster than the one 24-week study measured');
+    await expect(page.locator('#answer')).toContainText('3.2 g/day for 24 weeks: by the last dose, muscle carnosine is up about');
+    // A target of your own says the highest for scale, and the button puts it back.
+    await page.fill('#targetRise', '12');
+    await expect(page.locator('#cards .card', { hasText: 'Time to reach the target, +12.0' }).locator('.measured')).toContainText('For scale, the highest average rise in the studies here');
+    await expect(page.locator('#goalResult')).toContainText('Daily dose for a rise of 12.0');
+    await page.locator('#targetHighest').click();
+    await expect(page.locator('#targetRise')).toHaveValue('21.2');
+    await expect(page.locator('#chart text.target-label')).toHaveText('Target +21.2');
+    // Outside the fitted doses there is no level-off figure.
+    await page.fill('#phase0Dose', '8');
+    await expect(page.locator('#cards .card', { hasText: 'Where 8.0 g/day levels off' })).toContainText('No estimate');
   });
 });

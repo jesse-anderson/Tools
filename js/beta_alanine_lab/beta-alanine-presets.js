@@ -3,6 +3,29 @@
 
 export const PROTOCOL_PRESETS = Object.freeze([
     {
+        id: 'load-hold',
+        approach: true,
+        label: 'Load, then hold: 6.4 g/day for 4 weeks, then 1.6 g/day for 12',
+        phases: [
+            { doseGPerDay: 6.4, servings: 5, form: 'plain', days: 28 },
+            { doseGPerDay: 1.6, servings: 2, form: 'plain', days: 84 }
+        ],
+        washoutDays: 112,
+        sourceIds: ['rezende2020', 'stellingwerff2012', 'stegen2014'],
+        reported: null,
+        note: 'Four weeks at 6.4 g/day is the load most studies used. 1.6 g/day is the lowest dose the model was fitted to and the dose Stellingwerff 2012 stepped down to; Stegen 2014 held with 1.2 g/day. Servings are examples that keep each under 20 mg/kg at 70 kg.'
+    },
+    {
+        id: 'build',
+        approach: true,
+        label: 'Build slowly: 3.2 g/day for 24 weeks',
+        phases: [{ doseGPerDay: 3.2, servings: 3, form: 'plain', days: 168 }],
+        washoutDays: 112,
+        sourceIds: ['harris2006', 'stellingwerff2012'],
+        reported: null,
+        note: 'Among the loading studies fitted here, 3.2 g/day ran 4 weeks (Harris 2006, Stellingwerff 2012), so most of this curve is beyond them. Stegen 2014 gave it for 46 days, measured by MRS in other muscles and not among the fits. Three servings of about 1.07 g keep each under 20 mg/kg at 70 kg.'
+    },
+    {
         id: 'reference',
         label: '6.4 g/day for 4 weeks, then 16 weeks off',
         phases: [{ doseGPerDay: 6.4, servings: 5, form: 'plain', days: 28 }],

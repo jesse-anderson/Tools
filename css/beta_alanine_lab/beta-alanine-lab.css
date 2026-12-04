@@ -478,6 +478,22 @@
     background: var(--ba-normal);
 }
 
+.legend .swatch.target-swatch {
+    border-top: 2px dashed var(--text-secondary);
+}
+
+#chart .target-line {
+    stroke: var(--text-secondary);
+    stroke-width: 1.5;
+    stroke-dasharray: 6 4;
+}
+
+#chart .target-label {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 11px;
+    fill: var(--text-secondary);
+}
+
 /* Cards */
 .cards {
     display: grid;
@@ -513,11 +529,52 @@
 }
 
 .card .range,
+.card .measured,
 .card .sub {
     margin: 4px 0 0;
     font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--text-secondary);
+}
+
+.card .measured {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border-color);
+}
+
+.card-why {
+    margin-top: 8px;
+}
+
+.card-why > summary {
+    padding: 4px 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+/* The plain-language answer above the chart. */
+.answer {
+    margin: 0 0 12px;
+}
+
+.answer-lead {
+    margin: 0 0 4px;
+    font-size: 1.0625rem;
+    line-height: 1.55;
+    color: var(--text-primary);
+}
+
+.answer-note {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+#moreFigures .cards {
+    margin: 0;
 }
 
 /* Tables */
@@ -614,6 +671,7 @@
 }
 
 .fold > .table-scroll,
+.fold-body,
 .audit {
     padding: 12px 14px;
 }
@@ -631,12 +689,16 @@
     margin-top: 0;
 }
 
+.fate .fold-body h3:first-child {
+    margin-top: 0;
+}
+
 .fate h3 {
     margin: 18px 0 6px;
     font-size: 1rem;
 }
 
-.fate > p {
+.fate .fold-body > p {
     margin: 0;
     font-size: 0.875rem;
     line-height: 1.6;
@@ -699,7 +761,8 @@
 }
 
 .sources ul {
-    margin: 0 0 0 18px;
+    margin: 0;
+    padding-left: 32px;
     font-size: 0.875rem;
     line-height: 1.7;
 }

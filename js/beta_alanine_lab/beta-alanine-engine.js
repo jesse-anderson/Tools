@@ -477,6 +477,50 @@ export function totalGrams(phases) {
     return phases.reduce((s, p) => s + Math.max(0, Number(p.doseGPerDay) || 0) * Math.max(0, Number(p.days) || 0), 0);
 }
 
+/**
+ * The shape of a plan. 'load-hold' when a dosing phase is lower than the
+ * highest dose before it: the phases before that step are loading, the rest
+ * holding, and loadEndDay is where loading stops. 'steady' otherwise, a ramp up
+ * included. Phases with no dose get no role.
+ */
+export function planShape(phases) {
+    const roles = phases.map(() => null);
+    const dosing = [];
+    let t = 0;
+    phases.forEach((p, i) => {
+        const days = Math.max(0, Number(p.days) || 0);
+        const dose = Math.max(0, Number(p.doseGPerDay) || 0);
+        if (days > 0 && dose > 0) dosing.push({ index: i, start: t, end: t + days, dose });
+        t += days;
+    });
+    if (!dosing.length) return { shape: 'none', roles, loadEndDay: null, loadDose: 0, holdDose: 0 };
+    let highest = dosing[0].dose;
+    let step = -1;
+    for (let k = 1; k < dosing.length; k++) {
+        if (dosing[k].dose < highest - 1e-9) { step = k; break; }
+        highest = Math.max(highest, dosing[k].dose);
+    }
+    const last = dosing[dosing.length - 1];
+    if (step < 0) {
+        for (const d of dosing) roles[d.index] = 'dosing';
+        return { shape: 'steady', roles, loadEndDay: null, loadDose: highest, holdDose: last.dose };
+    }
+    dosing.forEach((d, k) => { roles[d.index] = k < step ? 'loading' : 'holding'; });
+    return { shape: 'load-hold', roles, loadEndDay: dosing[step - 1].end, loadDose: highest, holdDose: last.dose };
+}
+
+/**
+ * The highest group-average rise any study measured, with the dose it took and
+ * the same arm's first and last measurements, for the default target.
+ */
+export function highestMeasured(observations) {
+    let top = null;
+    for (const o of observations) if (!top || o.rise > top.rise) top = o;
+    if (!top) return null;
+    const arm = observations.filter((o) => o.sourceId === top.sourceId && o.arm === top.arm).sort((a, b) => a.day - b.day);
+    return { ...top, dose: Math.max(...top.schedule.map((s) => s[2])), first: arm[0], last: arm[arm.length - 1] };
+}
+
 function fmt(value) {
     return Number(value.toFixed(2)).toString();
 }

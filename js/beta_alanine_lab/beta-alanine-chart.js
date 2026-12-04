@@ -23,7 +23,8 @@ function niceStep(span, target) {
 
 /**
  * Draw the chart. model: { band, view, toView(rise), normal (rise), horizon,
- * phases [{ startDay, label }], paperLines [{ values, className, dashed }] }.
+ * phases [{ startDay, label }], paperLines [{ values, className, dashed }],
+ * target { rise, label } or null }.
  * Returns the scale so the controller can map a pointer to a day.
  */
 export function drawChart(svg, model) {
@@ -41,6 +42,7 @@ export function drawChart(svg, model) {
     let yMax = toView(model.normal);
     for (let d = 0; d <= last; d++) yMax = Math.max(yMax, toView(band.p90[d]));
     for (const line of lines) for (let d = 0; d <= last; d++) yMax = Math.max(yMax, toView(line.values[d]));
+    if (model.target) yMax = Math.max(yMax, toView(model.target.rise));
     const yMin = 0;
     const yStep = niceStep(yMax - yMin, W < 600 ? 4 : 5);
     yMax = Math.ceil((yMax * 1.05) / yStep) * yStep || yStep;
@@ -107,6 +109,14 @@ export function drawChart(svg, model) {
             'stroke-dasharray': line.dashed ? '5 3' : 'none',
             points: Array.from({ length: last + 1 }, (_, d) => `${x(d).toFixed(1)},${y(toView(line.values[d])).toFixed(1)}`).join(' ')
         }, svg);
+    }
+
+    // The target rise, labeled at the right end above the line.
+    if (model.target) {
+        const ty = y(toView(model.target.rise));
+        el('line', { class: 'target-line', x1: M.left, x2: W - M.right, y1: ty, y2: ty }, svg);
+        const t = el('text', { class: 'target-label', x: W - M.right - 4, y: ty - 5, 'text-anchor': 'end' }, svg);
+        t.textContent = model.target.label;
     }
 
     // Labels need about 64 units of room; a crowded boundary keeps its line only.
