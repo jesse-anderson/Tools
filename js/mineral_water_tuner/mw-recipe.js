@@ -176,7 +176,7 @@ export function evaluate(recipe) {
     const bicarbonate = Math.max(0, open.molality['HCO3-'] || 0) * HCO3_GFW * 1000 * rho;
     const tds = Object.values(mgL).reduce((a, b) => a + b, 0) + bicarbonate
         + citricMgL * (189.102 / 192.124) + organicAnionMgL(recipe.items || [], recipe.liters);
-    return { totals, added, adjust, kg, tempC, sealed, open, mgL, addedMgL, citricMgL,
+    return { items: recipe.items || [], liters: recipe.liters, totals, added, adjust, kg, tempC, sealed, open, mgL, addedMgL, citricMgL,
         alkalinityCaCO3: { sealed: alkSealed, open: alkOpen }, hardnessCaCO3: hardness, bicarbonateMgL: bicarbonate, tdsMgL: tds };
 }
 
@@ -202,10 +202,23 @@ export function dailyLoad(result, litersPerDay) {
     };
 }
 
+// mg/L of one ion contributed by one ingredient in the recipe.
+function ionFromSalt(result, saltId, ion) {
+    const ing = findIngredient(saltId);
+    const n = ing.adds[ion] || 0;
+    let grams = 0;
+    for (const it of result.items) if (it.id === saltId) grams += it.grams;
+    return (grams / ing.fw) * n * ION_GFW[ion] * 1000 / result.liters;
+}
+
 // Taste notes: which sourced levels the water passes.
 export function tasteFlags(result) {
     const value = { ...result.mgL, TDS: result.tdsMgL };
-    const flags = TASTE.filter((t) => value[t.ion] >= t.mgL).map((t) => ({ ...t, value: value[t.ion] }));
+    const flags = [];
+    for (const t of TASTE) {
+        const v = t.salt ? ionFromSalt(result, t.salt, t.ion) : value[t.ion];
+        if (v > 0 && v >= t.mgL) flags.push({ ...t, value: v });
+    }
     if (result.citricMgL >= SOUR_CITRIC_MG_L.detect && result.open.pH < 6) {
         flags.push({ ion: 'citric', level: 'notice', value: result.citricMgL, mgL: SOUR_CITRIC_MG_L.detect,
             when: 'citric acid not neutralized by bicarbonate, tastes sour', src: SOUR_CITRIC_MG_L.src });

@@ -9,6 +9,7 @@ export const SOURCES = {
     otcK: '21 CFR 201.72',
     whoNa: 'WHO 2003, Sodium in Drinking-water (WHO/SDE/WSH/03.04/15)',
     whoCl: 'WHO Guidelines for Drinking-water Quality, acceptability chapter',
+    whoGdwq: 'WHO Guidelines for Drinking-water Quality, acceptability chapter (sodium)',
     whoSO4: 'WHO, Sulfate in Drinking-water background document',
     epa143: 'EPA secondary drinking water standards, 40 CFR 143',
     schiffman1995: 'Schiffman et al. 1995, Brain Res Bull 37:623 (doi 10.1016/0361-9230(95)00054-i)',
@@ -32,16 +33,25 @@ export const DAILY = {
 export const ANTACID_NA_MEQ = { under60: 200, from60: 100, src: 'otcAntacid' };
 export const OTC_K_WARNING_MG = { mg: 975, src: 'otcK' };
 
-// Taste flags, mg/L of the named ion unless stated. level: 'notice' means many
-// people can tell the water apart; 'object' means people dislike it.
+// Taste flags, mg/L of the named ion. level: 'notice' means many people can
+// tell the water apart; 'object' means people dislike it. A flag with a salt
+// is measured for that salt only and is compared with the ion that salt adds;
+// one without a salt is compared with the whole water.
+// Schiffman 1995 gives molarity of the salt: KCl 2.42 mM is 94.6 mg/L K,
+// K2CO3 2.86 mM is 223.6 mg/L K, K citrate 0.300 mM is 35.2 mg/L K.
 export const TASTE = [
-    { ion: 'Na', mgL: 20, level: 'notice', when: 'as sodium carbonate', src: 'whoNa' },
-    { ion: 'Na', mgL: 150, level: 'notice', when: 'as sodium chloride', src: 'whoNa' },
-    { ion: 'Na', mgL: 420, level: 'notice', when: 'as sodium bicarbonate', src: 'whoNa' },
-    { ion: 'K', mgL: 94.6, level: 'notice', when: 'as potassium chloride (2.42 mM)', src: 'schiffman1995' },
-    { ion: 'Ca', mgL: 291, level: 'notice', when: 'as calcium chloride; 676 as lactate, 587 as gluconate', src: 'cormick2022' },
+    { ion: 'Na', mgL: 200, level: 'notice', when: 'average taste threshold for sodium', src: 'whoGdwq' },
+    { ion: 'Na', salt: 'na2co3', mgL: 20, level: 'notice', when: 'as sodium carbonate', src: 'whoNa' },
+    { ion: 'Na', salt: 'nacl', mgL: 150, level: 'notice', when: 'as sodium chloride', src: 'whoNa' },
+    { ion: 'Na', salt: 'nahco3', mgL: 420, level: 'notice', when: 'as sodium bicarbonate', src: 'whoNa' },
+    { ion: 'K', salt: 'kcl', mgL: 94.6, level: 'notice', when: 'as potassium chloride', src: 'schiffman1995' },
+    { ion: 'K', salt: 'k2co3', mgL: 223.6, level: 'notice', when: 'as potassium carbonate', src: 'schiffman1995' },
+    { ion: 'K', salt: 'kcit', mgL: 35.2, level: 'notice', when: 'as potassium citrate', src: 'schiffman1995' },
+    { ion: 'Ca', salt: 'cacl2', mgL: 291, level: 'notice', when: 'as calcium chloride', src: 'cormick2022' },
+    { ion: 'Ca', salt: 'calac', mgL: 676, level: 'notice', when: 'as calcium lactate', src: 'cormick2022' },
+    { ion: 'Ca', salt: 'cagluc', mgL: 587, level: 'notice', when: 'as calcium gluconate, 25% of tasters', src: 'cormick2022' },
     { ion: 'Mg', mgL: 10, level: 'notice', when: 'many people, bitter', src: 'dietrich2013' },
-    { ion: 'Mg', mgL: 47, level: 'object', when: 'as magnesium chloride', src: 'honig2020' },
+    { ion: 'Mg', salt: 'mgcl2', mgL: 47, level: 'object', when: 'as magnesium chloride', src: 'honig2020' },
     { ion: 'Cl', mgL: 200, level: 'notice', when: 'salty, with sodium or calcium', src: 'whoCl' },
     { ion: 'Cl', mgL: 250, level: 'object', when: 'EPA secondary standard', src: 'epa143' },
     { ion: 'SO4', mgL: 250, level: 'object', when: 'EPA secondary standard', src: 'epa143' },

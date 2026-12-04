@@ -29,11 +29,11 @@ test.describe('engine against PHREEQC', () => {
     goldens.cases.forEach((c, i) => {
       const r = results[i];
       const p = c.phreeqc;
-      expect(Math.abs(r.pH - p.pH), `${c.id} pH`).toBeLessThan(1e-3);
-      expect(Math.abs(r.mu - p.mu) / p.mu, `${c.id} ionic strength`).toBeLessThan(1e-3);
+      expect(Math.abs(r.pH - p.pH), `${c.id} pH`).toBeLessThan(2e-4);
+      expect(Math.abs(r.mu - p.mu) / p.mu, `${c.id} ionic strength`).toBeLessThan(5e-4);
       if (Math.abs(p.alk) > 1e-6) expect(Math.abs(r.alk - p.alk) / Math.abs(p.alk), `${c.id} alkalinity`).toBeLessThan(5e-3);
       for (const [name, v] of Object.entries(p.species)) {
-        if (v > 1e-7) expect(Math.abs((r.m[name] ?? 0) - v) / v, `${c.id} ${name}`).toBeLessThan(0.01);
+        if (v > 1e-7) expect(Math.abs((r.m[name] ?? 0) - v) / v, `${c.id} ${name}`).toBeLessThan(2e-3);
       }
       for (const [name, v] of Object.entries(p.si)) {
         if (v !== null && name in r.si && r.si[name] !== null) expect(Math.abs(r.si[name] - v), `${c.id} SI ${name}`).toBeLessThan(0.01);
@@ -68,14 +68,16 @@ test.describe('recipe arithmetic', () => {
   });
 
   test('50 mg/L baking soda: 13.68 mg/L sodium and 29.8 mg/L alkalinity as CaCO3', async ({ page }) => {
-    const r = await page.evaluate(() => {
+    const out = await page.evaluate(() => {
       const res = window.MineralWater.Recipe.evaluate({ liters: 1, tempC: 25, start: { kind: 'pure' }, items: [{ id: 'nahco3', grams: 0.05 }] });
-      return { na: res.mgL.Na, alk: res.alkalinityCaCO3.open, sealed: res.sealed.pH };
+      return { na: res.mgL.Na, alk: res.alkalinityCaCO3.open, sealed: res.sealed.pH, molal: res.totals.Na };
     });
+    // Per kg of water: 1 L of pure water at 25 C weighs 0.997047 kg (Wagner and Pruss).
+    expect(out.molal / (0.05 / 84.00687 / 0.997047)).toBeCloseTo(1, 4);
     // 50 mg x 22.98977 / 84.007, scaled by water density at 25 C (0.99705).
-    expect(r.na).toBeCloseTo(50 * 22.98977 / 84.00687, 1);
-    expect(r.alk).toBeCloseTo(29.8, 0);
-    expect(r.sealed).toBeCloseTo(8.25, 1);
+    expect(out.na).toBeCloseTo(50 * 22.98977 / 84.00687, 2);
+    expect(out.alk).toBeCloseTo(29.8, 0);
+    expect(out.sealed).toBeCloseTo(8.25, 1);
   });
 
   test('dose for a target pH round trips, and the sealed bicarbonate ceiling is reported', async ({ page }) => {
@@ -112,6 +114,18 @@ test.describe('recipe arithmetic', () => {
     expect(g.kcl).toBeLessThan(1e-4);
   });
 
+  test('profile match uses alkalinity to choose bicarbonate over citrate', async ({ page }) => {
+    const out = await page.evaluate(() => {
+      const R = window.MineralWater.Recipe;
+      const base = { liters: 1, tempC: 25, start: { kind: 'pure' }, items: [] };
+      const r = R.evaluate({ ...base, items: [{ id: 'khco3', grams: 0.1 }] });
+      return R.matchProfile(base, { mgL: r.mgL, alkCaCO3: r.alkalinityCaCO3.open }, ['kcit', 'khco3']).items;
+    });
+    const g = Object.fromEntries(out.map((x) => [x.id, x.grams]));
+    expect(g.khco3).toBeCloseTo(0.1, 3);
+    expect(g.kcit).toBeLessThan(1e-4);
+  });
+
   test('tap report: carbon from alkalinity and pH, imbalance closed and reported', async ({ page }) => {
     const out = await page.evaluate(() => window.MineralWater.Recipe.startingTotals(
       { kind: 'tap', mgL: { Ca: 40, Mg: 10, Na: 20, K: 2, Cl: 30, SO4: 20 }, alkCaCO3: 120, pH: 7.8 }, 25));
@@ -135,6 +149,9 @@ test.describe('recipe arithmetic', () => {
     expect(out.tooMuch.rows[0].limitGrams).toBeCloseTo(9.57, 2);
     expect(out.tooMuch.allDissolve).toBe(false);
     expect(out.mixed.calciumWithCarbonate).toBe(true);
+    // Epsom salt: 33.5 g anhydrous MgSO4 per 100 g water is 33.5 x 246.47 / 120.37 g of heptahydrate.
+    const epsom = await page.evaluate(() => window.MineralWater.Recipe.concentrate([{ id: 'mgso4', grams: 1 }], 1, 100, 1).rows[0]);
+    expect(epsom.limitGrams).toBeCloseTo(33.5 * 246.466 / 120.363, 0);
   });
 
   test('daily load and limits', async ({ page }) => {
@@ -147,6 +164,27 @@ test.describe('recipe arithmetic', () => {
     expect(mg.addedMg).toBeGreaterThan(350);
     expect(mg.overUl).toBe(true);
     expect(out.potassiumOverOtc).toBe(true);
+  });
+
+  test('taste levels apply to the salt they were measured for', async ({ page }) => {
+    const out = await page.evaluate(() => {
+      const R = window.MineralWater.Recipe;
+      const f = (items) => R.tasteFlags(R.evaluate({ liters: 1, tempC: 20, start: { kind: 'pure' }, items }))
+        .map((x) => `${x.ion}/${x.salt || ''}`);
+      return {
+        bicarb: f([{ id: 'nahco3', grams: 0.084 }]),
+        sodaAsh: f([{ id: 'na2co3', grams: 0.06 }]),
+        kcl: f([{ id: 'kcl', grams: 0.2 }]),
+        khco3: f([{ id: 'khco3', grams: 0.2 }]),
+      };
+    });
+    // 23 mg/L sodium from baking soda is far under its 420 mg/L level.
+    expect(out.bicarb).toEqual([]);
+    expect(out.sodaAsh).toContain('Na/na2co3');
+    // 0.2 g KCl is 104.9 mg/L K, past Schiffman's 2.42 mM (94.6 mg/L K).
+    expect(out.kcl).toContain('K/kcl');
+    // No measured level for potassium bicarbonate, so no potassium flag.
+    expect(out.khco3.some((x) => x.startsWith('K/'))).toBe(false);
   });
 
   test('generic profiles name no brand and are charge balanced', async ({ page }) => {

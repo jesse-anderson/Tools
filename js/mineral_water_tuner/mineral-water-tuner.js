@@ -143,13 +143,14 @@ function resultView(recipe, r) {
     if (r.citricMgL > 0) rows.push(['Citric acid (as added)', fmt(r.citricMgL), fmt(r.citricMgL)]);
     const left = el('div', {},
         el('h3', { text: 'Minerals, mg/L' }),
-        table(['Mineral', 'In the water', 'From added salts'], rows, 'Minerals in the finished water'),
+        table(['Mineral', 'In water', 'Added'], rows, 'Minerals in the finished water'),
         el('dl', { class: 'stats' },
             el('dt', { text: 'Alkalinity, sealed' }), el('dd', { text: `${fmt(r.alkalinityCaCO3.sealed)} mg/L as CaCO3` }),
             el('dt', { text: 'Alkalinity, open' }), el('dd', { text: `${fmt(r.alkalinityCaCO3.open)} mg/L as CaCO3` }),
             el('dt', { text: 'Hardness' }), el('dd', { text: `${fmt(r.hardnessCaCO3)} mg/L as CaCO3` }),
             el('dt', { text: 'Dissolved ions' }), el('dd', { text: `${fmt(r.tdsMgL)} mg/L (sum, open)` }),
-            el('dt', { text: 'Calcite saturation' }), el('dd', { text: `${fmt(r.sealed.saturationIndex.Calcite, 2)} sealed, ${fmt(r.open.saturationIndex.Calcite, 2)} open` })));
+            ...(r.sealed.saturationIndex.Calcite === null ? [] : [el('dt', { text: 'Calcite saturation' }),
+                el('dd', { text: `${fmt(r.sealed.saturationIndex.Calcite, 2)} sealed, ${fmt(r.open.saturationIndex.Calcite, 2)} open` })])));
     const flags = el('ul', { class: 'flags' });
     const si = r.open.saturationIndex;
     if (si.Calcite !== null && si.Calcite > 0) {
@@ -224,7 +225,7 @@ function workingsView(recipe, r) {
     body.push(el('h3', { text: '4. Solution, sealed' }),
         el('p', { text: `Debye-Huckel A ${fmt(r.sealed.A, 5)}, B ${fmt(r.sealed.B, 5)} per Angstrom; ionic strength ${fmt(r.sealed.ionicStrength, 4)} mol/kg; water activity log ${fmt(r.sealed.logActivityWater, 3)}. Charged species use log gamma = -A z² √I / (1 + a B √I) + b I with phreeqc.dat’s a and b, or the Davies form without them; neutral species use b I.` }),
         show(r.sealed),
-        el('p', { text: `Mass and charge balances closed to ${fmt(r.sealed.residual, 2)} (log ratio) in ${r.sealed.iterations} Newton steps. pH = -log a(H+) = ${fmt(r.sealed.pH, 5)}.` }));
+        el('p', { text: `Mass and charge balances closed to ${fmt(r.sealed.residual, 2)} (log ratio) in ${r.sealed.iterations} Newton steps (across the activity-coefficient updates). pH = -log a(H+) = ${fmt(r.sealed.pH, 5)}.` }));
     body.push(el('h3', { text: '5. Open to air' }),
         el('p', { text: `CO2(aq) activity is held at K(CO2 gas) × ${Recipe.ATM_CO2_PPM}e-6 atm and carbon is no longer conserved. pH ${fmt(r.open.pH, 5)}, ionic strength ${fmt(r.open.ionicStrength, 4)}.` }),
         show(r.open));
