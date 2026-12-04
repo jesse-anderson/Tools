@@ -51,3 +51,6 @@
 !beta_alanine_lab/README.md
 !beta_alanine_lab/*.csv
 !beta_alanine_lab/*.json
+!mineral_water_tuner/
+!mineral_water_tuner/README.md
+!mineral_water_tuner/*.json

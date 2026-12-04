@@ -63,6 +63,7 @@ const TOOLS_WITH_DISCLAIMER_HEADINGS = [
   'wfh-calculator',
   'dataset-diff',
   'milk-fat-calculator',
+  'mineral-water-tuner',
   'fishbone-diagram',
   'oral-multidose',
   'pid-playground',

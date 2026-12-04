@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<!--
+============================================
+MINERAL WATER TUNER v0.1.0
+============================================
+Description: Make your own mineral water from distilled, RO or tap water and
+food-grade salts. Shows the pH sealed and open to air, the minerals, the
+taste risk and the daily mineral load, and works backward from a target pH
+or a mineral profile.
+
+Dependencies: None (Vanilla JavaScript)
+Google Fonts (JetBrains Mono, Space Grotesk) loaded from CDN.
+
+Data: equilibrium constants and activity model follow PHREEQC 3.9.0-17591
+(Parkhurst and Appelo, U.S. Geological Survey, public domain) and its
+phreeqc.dat; citrate from its minteq.v4.dat; brucite and portlandite from
+its wateq4f.dat. No PHREEQC code ships with this page.
+https://www.usgs.gov/software/phreeqc-version-3
+
+Project: Tools Hub by Jesse Anderson
+Repository: https://github.com/jesse-anderson/Tools
+License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
+
+Features:
+- pH sealed and open to air, alkalinity, hardness and each mineral in mg/L
+- Carbonated water from volumes of CO2
+- Daily mineral load against FDA Daily Values and sourced upper limits
+- Sourced taste notes for sodium, potassium, calcium, magnesium and acid
+- Dose for a target pH, and a salt mix that matches a mineral profile
+- Concentrate bottles with solubility checks
+- Every step shown, and a PHREEQC input file to check the result
+
+Last Updated: December 2026
+============================================
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="DIY mineral water calculator: pH, alkalinity and minerals from baking soda, potassium bicarbonate, Epsom salt and more, checked against PHREEQC.">
+    <link rel="canonical" href="https://tools.jesse-anderson.net/tools/mineral-water-tuner.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Tools Hub">
+    <meta property="og:title" content="Mineral Water Tuner">
+    <meta property="og:description" content="DIY mineral water calculator: pH, alkalinity and minerals from baking soda, potassium bicarbonate, Epsom salt and more, checked against PHREEQC.">
+    <meta property="og:url" content="https://tools.jesse-anderson.net/tools/mineral-water-tuner.html">
+    <meta name="twitter:card" content="summary">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Mineral Water Tuner | Tools Hub</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/shared.css">
+    <link rel="stylesheet" href="../css/mineral_water_tuner/mineral-water-tuner.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-content">
+                <div class="header-left">
+                    <a href="../tools.html" class="back-link">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <line x1="19" y1="12" x2="5" y2="12"/>
+                            <polyline points="12 19 5 12 12 5"/>
+                        </svg>
+                        Back to Tools
+                    </a>
+                </div>
+                <div class="header-right">
+                    <div class="theme-toggle">
+                        <button data-theme-toggle="light" aria-pressed="false" title="Light mode" aria-label="Light mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <circle cx="12" cy="12" r="5"/>
+                                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+                            </svg>
+                        </button>
+                        <button data-theme-toggle="dark" aria-pressed="false" title="Dark mode" aria-label="Dark mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="tool-title-row">
+                <div class="tool-icon-header biochemical" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2.7c-3 4.3-6 7.6-6 11.3a6 6 0 0 0 12 0c0-3.7-3-7-6-11.3z"/>
+                        <path d="M9 15a3 3 0 0 0 3 3"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Mineral Water Tuner</h1>
+                    <p class="tagline">// pH • ALKALINITY • MINERALS • TASTE • DAILY LOAD</p>
+                </div>
+            </div>
+        </header>
+
+        <details class="disclaimer-card" id="scopeDisclaimer" aria-label="Scope and liability disclaimer">
+            <summary>
+                <span class="disclaimer-icon" aria-hidden="true">&#9888;</span>
+                <span class="disclaimer-summary-text">
+                    <span class="disclaimer-title">Water chemistry from equilibrium constants. Not medical or dietary advice.</span>
+                    <span class="disclaimer-lead">Added potassium can be dangerous with kidney disease or some blood pressure and heart medicines. Never drink a concentrate. The tool cannot test your water or your salts. Used at your own risk. Open for the full scope limits.</span>
+                </span>
+                <span class="disclaimer-chevron" aria-hidden="true">&#9662;</span>
+            </summary>
+
+            <div class="disclaimer-body">
+                <div class="disclaimer-section">
+                    <h3>What this tool actually does</h3>
+                    <ul>
+                        <li><strong>It solves the water's chemical equilibrium.</strong> Mass balance for each element, charge balance, and the equilibrium constants and activity model of PHREEQC 3.9.0 with its phreeqc.dat. The tool's results were checked against PHREEQC itself, and the page offers the PHREEQC input file for your recipe.</li>
+                        <li><strong>It shows two ends of one glass.</strong> "Sealed" is the water just mixed, keeping its CO2. "Open" is the water after it has traded CO2 with room air for hours. A fresh glass sits between them.</li>
+                        <li><strong>It adds up minerals and compares them with sourced levels.</strong> Daily Values from FDA, upper limits from the National Academies, taste levels from the studies named beside each note.</li>
+                    </ul>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>Not checked, at all</h3>
+                    <ul>
+                        <li><strong>Your health.</strong> Potassium salts can raise blood potassium to dangerous levels in people with kidney disease or who take ACE inhibitors, ARBs, potassium-sparing diuretics or similar medicines. Sodium adds to blood pressure risk. Magnesium salts cause diarrhea above modest amounts. Ask a clinician before adding any of them to daily drinking water.</li>
+                        <li><strong>Your ingredients.</strong> Purity, hydrate form and grade are what you enter. Use food-grade salts only. Spoon measures are approximate and listed only where a source gives a weight.</li>
+                        <li><strong>Kinetics.</strong> How fast salts dissolve, how fast CO2 leaves, and whether chalk actually forms are not modeled; the tool reports when the water is past saturation.</li>
+                        <li><strong>Anything else in the water.</strong> Chlorine, lead, nitrate, microbes and silica are outside the model.</li>
+                    </ul>
+                    <p class="disclaimer-note">No health benefit is claimed for alkaline or mineral water. Reviews of the evidence find none beyond drinking water.</p>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>Never use this for</h3>
+                    <ul>
+                        <li>Treating a medical condition, replacing a prescribed electrolyte or antacid, or dosing a child or infant.</li>
+                        <li>Water for dialysis, aquariums, laboratories or anything that needs a measured composition.</li>
+                        <li>Products for sale, labels or regulatory claims.</li>
+                        <li>Drinking a concentrate, or leaving one where someone could mistake it for drinking water.</li>
+                    </ul>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>Before you rely on a result</h3>
+                    <p>Weigh salts on a scale that reads milligrams or use a concentrate, label every bottle, and check with your clinician before drinking added potassium or magnesium daily. A pH strip or hobby meter can read a whole unit off in low-mineral water, so a measured pH that disagrees with the tool is expected.</p>
+                </div>
+
+                <div class="disclaimer-footer">
+                    <p><strong>No warranty. No liability. You assume all risk.</strong> This page and everything it computes are provided as-is and as-available, without warranty of any kind, express or implied, including accuracy, completeness, timeliness, reliability, fitness for a particular purpose, merchantability, regulatory or professional suitability, or non-infringement. To the maximum extent permitted by law, the author accepts no liability for any loss, damage, cost or claim arising from use of or reliance on this page.</p>
+                    <p><strong>Independent verification required.</strong> Verify every figure against your ingredients' labels, a water analysis and qualified medical advice before acting on it. Where this page disagrees with them, this page is wrong.</p>
+                    <p><strong>Consequential damages excluded.</strong> To the maximum extent permitted by law, in no event will the author or maintainers be liable for any direct, indirect, incidental, special, exemplary, punitive or consequential damages, including injury, illness, spoiled product, or loss of use, data, profits or business interruption, however caused and on any theory of liability, whether in contract, strict liability or tort including negligence, arising out of or in connection with this page, even if advised of the possibility of such damage.</p>
+                    <p><strong>Indemnity.</strong> By using this page you agree to indemnify and hold harmless the author and maintainers against any claim, demand, loss or expense arising out of your use of it or of anything derived from it.</p>
+                    <p><strong>Severability.</strong> If any part of this notice is held unenforceable, the remainder continues to apply, and the unenforceable part is limited to the least extent necessary rather than struck out.</p>
+                </div>
+            </div>
+        </details>
+
+        <details class="usage-note" id="howTo">
+            <summary>How to use</summary>
+            <div class="usage-body">
+                <ol>
+                    <li><strong>Water.</strong> Say how much water and what it is. Distilled or RO water starts empty; for tap water, copy the numbers from your utility's water quality report.</li>
+                    <li><strong>Add.</strong> Pick salts and amounts. Weigh in mg or g; teaspoons are offered only for salts with a sourced spoon weight.</li>
+                    <li><strong>Read.</strong> pH sealed and open, minerals, taste notes and the daily load at the intake you set.</li>
+                    <li><strong>Reach a target.</strong> Ask for the dose that reaches a pH, or the salts that best match a mineral profile, then make a concentrate so small doses are measurable.</li>
+                </ol>
+                <p>Baking soda alone holds a sealed bottle near pH 8.3 almost regardless of dose: the dose sets how strongly the water resists pH change (alkalinity), not the pH. Open to air, the pH rises with dose. Acid plus bicarbonate cancel once the CO2 they make escapes.</p>
+            </div>
+        </details>
+
+        <section class="panel" aria-labelledby="waterHeading">
+            <div class="panel-header">
+                <h2 id="waterHeading">Water</h2>
+                <p>What you start with and how much.</p>
+            </div>
+            <div class="field-grid three">
+                <div class="input-group">
+                    <label for="startKind">Starting water</label>
+                    <select id="startKind">
+                        <option value="pure">Distilled or RO</option>
+                        <option value="tap">Tap water (from a report)</option>
+                    </select>
+                </div>
+                <div class="input-group">
+                    <label for="waterAmount">Amount</label>
+                    <input type="number" id="waterAmount" min="0" step="any" inputmode="decimal" value="1">
+                </div>
+                <div class="input-group">
+                    <label for="waterUnit">Unit</label>
+                    <select id="waterUnit"></select>
+                </div>
+                <div class="input-group">
+                    <label for="tempC">Temperature, &deg;C</label>
+                    <input type="number" id="tempC" min="0" max="50" step="any" inputmode="decimal" value="20">
+                </div>
+                <div class="input-group">
+                    <label for="co2Volumes">Carbonation, volumes of CO2</label>
+                    <input type="number" id="co2Volumes" min="0" max="8" step="any" inputmode="decimal" value="0">
+                </div>
+                <div class="input-group">
+                    <label for="litersPerDay">You drink, liters per day</label>
+                    <input type="number" id="litersPerDay" min="0" step="any" inputmode="decimal" value="2">
+                </div>
+            </div>
+            <p class="hint">Club soda is about 2.5 to 3.5 volumes of CO2 (UF/IFAS FS379). Zero means still water.</p>
+            <fieldset class="tap-fields" id="tapFields" hidden>
+                <legend>Tap water report, mg/L</legend>
+                <div class="field-grid four">
+                    <div class="input-group"><label for="tapCa">Calcium</label><input type="number" id="tapCa" min="0" step="any" value="0"></div>
+                    <div class="input-group"><label for="tapMg">Magnesium</label><input type="number" id="tapMg" min="0" step="any" value="0"></div>
+                    <div class="input-group"><label for="tapNa">Sodium</label><input type="number" id="tapNa" min="0" step="any" value="0"></div>
+                    <div class="input-group"><label for="tapK">Potassium</label><input type="number" id="tapK" min="0" step="any" value="0"></div>
+                    <div class="input-group"><label for="tapCl">Chloride</label><input type="number" id="tapCl" min="0" step="any" value="0"></div>
+                    <div class="input-group"><label for="tapSO4">Sulfate</label><input type="number" id="tapSO4" min="0" step="any" value="0"></div>
+                    <div class="input-group"><label for="tapAlk">Alkalinity as CaCO3</label><input type="number" id="tapAlk" min="0" step="any" value="0"></div>
+                    <div class="input-group"><label for="tapPH">pH</label><input type="number" id="tapPH" min="4" max="11" step="any" value="7.5"></div>
+                </div>
+            </fieldset>
+        </section>
+
+        <section class="panel" aria-labelledby="addHeading">
+            <div class="panel-header">
+                <h2 id="addHeading">Add</h2>
+                <p>Salts and acids for the water above.</p>
+            </div>
+            <div class="button-row">
+                <button type="button" class="tool-btn small" data-example="bicarb">Example: baking soda water</button>
+                <button type="button" class="tool-btn small" data-example="coffee">Example: coffee water</button>
+                <button type="button" class="tool-btn small" data-example="electrolyte">Example: electrolyte drink</button>
+                <button type="button" class="tool-btn small" data-example="sparkling">Example: hard sparkling</button>
+            </div>
+            <div id="itemList" class="ingredient-list"></div>
+            <button type="button" class="tool-btn" id="addItem">Add ingredient</button>
+        </section>
+
+        <section class="panel" aria-labelledby="resultHeading">
+            <div class="panel-header">
+                <h2 id="resultHeading">Result</h2>
+                <p>The finished water, and what drinking it adds up to.</p>
+            </div>
+            <div id="result" aria-live="polite"></div>
+            <p class="disclaimer">Computed from equilibrium constants, not measured, and not health advice; added potassium is unsafe for some people. Provided as-is, without warranty, and used at your own risk; see the <a href="#scopeDisclaimer" class="disclaimer-link">full disclaimer</a> above.</p>
+            <details class="usage-note work" id="workings">
+                <summary>How this was calculated</summary>
+                <div class="usage-body" id="workingsBody"></div>
+            </details>
+        </section>
+
+        <section class="panel" aria-labelledby="targetHeading">
+            <div class="panel-header">
+                <h2 id="targetHeading">Reach a target</h2>
+                <p>Work backward from a pH or a mineral profile, on top of the water and ingredients above.</p>
+            </div>
+            <div class="mix-layout">
+                <div>
+                    <h3 class="sub">Target pH</h3>
+                    <div class="field-grid">
+                        <div class="input-group">
+                            <label for="phIngredient">Using</label>
+                            <select id="phIngredient"></select>
+                        </div>
+                        <div class="input-group">
+                            <label for="phTarget">Target pH</label>
+                            <input type="number" id="phTarget" min="3" max="12" step="any" inputmode="decimal" value="8">
+                        </div>
+                        <div class="input-group">
+                            <label for="phMode">Measured</label>
+                            <select id="phMode">
+                                <option value="open">open to air</option>
+                                <option value="sealed">sealed</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="phResult" aria-live="polite"></div>
+                </div>
+                <div>
+                    <h3 class="sub">Match a profile</h3>
+                    <div class="input-group">
+                        <label for="profileSelect">Profile</label>
+                        <select id="profileSelect"></select>
+                    </div>
+                    <fieldset class="checks" id="matchSalts">
+                        <legend>Salts to use</legend>
+                    </fieldset>
+                    <div id="matchResult" aria-live="polite"></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="panel" aria-labelledby="concHeading">
+            <div class="panel-header">
+                <h2 id="concHeading">Concentrate</h2>
+                <p>Dissolve the recipe above in a bottle, then dose a little per liter. Milligram amounts become measurable.</p>
+            </div>
+            <div class="field-grid">
+                <div class="input-group">
+                    <label for="bottleMl">Bottle, mL</label>
+                    <input type="number" id="bottleMl" min="0" step="any" inputmode="decimal" value="500">
+                </div>
+                <div class="input-group">
+                    <label for="doseMl">Dose, mL per liter of water</label>
+                    <input type="number" id="doseMl" min="0" step="any" inputmode="decimal" value="5">
+                </div>
+            </div>
+            <div id="concResult" aria-live="polite"></div>
+        </section>
+
+        <section class="panel sources" aria-labelledby="sourcesHeading">
+            <h2 id="sourcesHeading">Sources</h2>
+            <ul id="sourceList"></ul>
+        </section>
+
+        <footer data-footer></footer>
+    </div>
+
+    <script src="../js/shared.js"></script>
+    <script type="module" src="../js/footer.js"></script>
+    <script type="module" src="../js/mineral_water_tuner/mineral-water-tuner.js"></script>
+</body>
+</html>

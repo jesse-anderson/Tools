@@ -52,6 +52,7 @@ const CLAUSE_PAGES = [
   '/tools/wfh-calculator.html',
   '/tools/dataset-diff.html',
   '/tools/milk-fat-calculator.html',
+  '/tools/mineral-water-tuner.html',
   '/tools/fishbone-diagram.html',
 ];
 
