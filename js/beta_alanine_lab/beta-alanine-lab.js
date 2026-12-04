@@ -1,7 +1,7 @@
 // Beta-Alanine Lab controller: state, inputs, storage and wiring.
 
 import * as Engine from './beta-alanine-engine.js';
-import { runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, maintenanceAt, retainedShare, RESPONSE_PROTOCOL, DEFAULT_SEED } from './beta-alanine-monte-carlo.js';
+import { runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, maintenanceAt, retainedShare, routesToTarget, RESPONSE_PROTOCOL, DEFAULT_SEED } from './beta-alanine-monte-carlo.js';
 import { SOURCES, CLAIMS, LOADING_OBSERVATIONS, WASHOUT_RATES, PRICE_TIERS, WET_TO_DRY, SOLUBILITY } from './beta-alanine-data.js';
 import { PROTOCOL_PRESETS, BASELINE_PRESETS } from './beta-alanine-presets.js';
 import { drawChart } from './beta-alanine-chart.js';
@@ -9,7 +9,7 @@ import { literatureAnchors } from './beta-alanine-anchors.js';
 import {
     h, clear, fmt, sourceLink, linkList, renderTip, renderFlags, renderCards, renderEdgeTable,
     renderServings, renderSafety, renderCosts, renderAudit, renderSources, renderGoal, computeChecks,
-    renderFoodNote, renderFate, renderMixNote, turnoverFigures, renderAnswer
+    renderFoodNote, renderFate, renderMixNote, turnoverFigures, renderAnswer, renderRoutes
 } from './beta-alanine-view.js';
 import { estimateSkeletalMuscleMass } from '../supplement_common/body-composition.js';
 import { createProjectStore, cleanTextState } from '../diagram_common/projects.js';
@@ -37,6 +37,9 @@ let chartScale = null;
 let tipDay = null;
 let pending = 0;
 let goal = null;
+// The routes panel runs a year at three doses, so it recomputes only when the target or the person layer changes.
+let routes = null;
+let routesKey = '';
 
 function defaultState() {
     return fromPreset('load-hold', {
@@ -345,6 +348,11 @@ function compute() {
     goal = { rise: goalRise, weeks: goalWeeks, result,
         horizon: result ? Engine.evidenceHorizon([{ doseGPerDay: result.p50, days: goalWeeks * 7 }], LOADING_OBSERVATIONS, WASHOUT_RATES) : null };
     band.horizon = Engine.evidenceHorizon(phases, LOADING_OBSERVATIONS, WASHOUT_RATES);
+    const key = `${goalRise}|${Boolean(state.individual)}`;
+    if (key !== routesKey) {
+        routes = routesToTarget({ target: goalRise, loadingPapers: LOADING, washouts: WASHOUT_RATES, seed: DEFAULT_SEED, individual: Boolean(state.individual) });
+        routesKey = key;
+    }
     band.plan = Engine.planShape(phases);
     if (band.plan.shape === 'load-hold') {
         const end = band.plan.loadEndDay;
@@ -353,6 +361,7 @@ function compute() {
         band.holdPeak = maintenanceAt(band, end);
     }
     window.BetaAlanine.lastBand = band;
+    window.BetaAlanine.lastRoutes = routes;
 }
 
 function paperLineModels() {
@@ -408,6 +417,7 @@ function render() {
     renderMixNote($('mixNote'), phases);
     renderCostCards();
     renderGoal($('goalResult'), { ...goal, observations: LOADING_OBSERVATIONS });
+    renderRoutes($('routesTable'), $('routesNotes'), { result: routes, budget: Engine.tierPerGram(PRICE_TIERS['budget powder']), bodyMassKg: bodyMassKg(), top: TOP });
     $('useGoalDose').disabled = !Engine.goalDoseUsable(goal.result);
     if (tipDay !== null) showTip(tipDay);
 }
@@ -724,7 +734,7 @@ function wireSaved() {
 let anchors = [];
 
 window.BetaAlanine = {
-    ...Engine, runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, maintenanceAt, retainedShare, computeChecks, turnoverFigures,
+    ...Engine, runBand, attributeEdge, paperMedian, loadingPapers, doseForGoal, personCv, maintenanceAt, retainedShare, routesToTarget, computeChecks, turnoverFigures,
     data: { SOURCES, CLAIMS, LOADING_OBSERVATIONS, WASHOUT_RATES, PRICE_TIERS, WET_TO_DRY, SOLUBILITY },
     presets: { PROTOCOL_PRESETS, BASELINE_PRESETS },
     getState: () => JSON.parse(JSON.stringify(state)),

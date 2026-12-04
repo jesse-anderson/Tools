@@ -521,6 +521,17 @@ export function highestMeasured(observations) {
     return { ...top, dose: Math.max(...top.schedule.map((s) => s[2])), first: arm[0], last: arm[arm.length - 1] };
 }
 
+/**
+ * The earliest group mean at or above a rise, among arms given one steady dose
+ * from day 0. Measurements are sparse, so this is when a study first saw it,
+ * not when it happened. Ties on day go to the lower dose. Null if none did.
+ */
+export function earliestMeasuredAtOrAbove(observations, rise) {
+    const steady = observations.filter((o) => o.schedule.length === 1 && o.schedule[0][0] === 0 && o.rise >= rise);
+    steady.sort((x, y) => x.day - y.day || x.schedule[0][2] - y.schedule[0][2]);
+    return steady.length ? { ...steady[0], dose: steady[0].schedule[0][2] } : null;
+}
+
 function fmt(value) {
     return Number(value.toFixed(2)).toString();
 }

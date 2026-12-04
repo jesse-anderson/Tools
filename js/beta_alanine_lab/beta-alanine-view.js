@@ -5,7 +5,8 @@ import { SOURCES, CLAIMS, WASHOUT_RATES, LOADING_OBSERVATIONS, WET_TO_DRY, SOLUB
 import {
     fitSlope, kdFromHalfLife, unitRise, tinglingBand, lowerTinglingSplit, BETA_ALANINE_G_PER_MOL,
     FITTED_DOSE_MIN, FITTED_DOSE_MAX, TINGLING_LIKELY_MG_PER_KG, MAX_SERVINGS,
-    CARNOSINE_G_PER_MOL, steadyTurnover, maintenanceDose, waterForGrams, percentileSorted, sampledHalfLifeRange, carnosineGrams
+    CARNOSINE_G_PER_MOL, steadyTurnover, maintenanceDose, waterForGrams, percentileSorted, sampledHalfLifeRange, carnosineGrams,
+    evidenceHorizon, earliestMeasuredAtOrAbove
 } from './beta-alanine-engine.js';
 import { loadingPapers, NAME_SHARE_MIN, EDGE_WINDOW, DEFAULT_DRAWS } from './beta-alanine-monte-carlo.js';
 
@@ -342,6 +343,66 @@ export function renderGoal(node, { rise, weeks, result, horizon, observations })
             sourceLink('saunders2017'), '). A long goal may need more than this.');
     }
     node.appendChild(card(title, `${fmt(result.p50, 1)} g/day`, `10th to 90th: ${fmt(result.p10, 1)} to ${fmt(result.p90, 1)} g/day`, notes));
+}
+
+/**
+ * Ways to reach the target: one steady dose each, when it gets there, the grams
+ * and budget cost by then, and how far the studies at that dose ran. Then the
+ * dose that holds the target, and the earliest measurement at or above it.
+ */
+export function renderRoutes(table, notes, { result, budget, bodyMassKg, top }) {
+    clear(table);
+    clear(notes);
+    if (!result) {
+        notes.appendChild(h('p', { class: 'field-note', text: 'Set a target rise above 0 under Plan to compare ways of reaching it.' }));
+        return;
+    }
+    const T = result.target;
+    const year = `a year`;
+    table.appendChild(h('caption', { class: 'visually-hidden', text: `Steady daily doses and when each reaches a rise of ${fmt(T, 1)}` }));
+    table.appendChild(h('thead', {}, h('tr', {}, ['Daily dose', `Reaches +${fmt(T, 1)}`, 'Taken by then', 'Budget powder, by then', 'Studies at this dose ran']
+        .map((t) => h('th', { scope: 'col', text: t })))));
+    const body = h('tbody');
+    for (const r of result.routes) {
+        const [value, range] = reachText(r.days, (d) => fmt(d / 7, 1), 'weeks', `not within ${year}`, `${fmt(r.share * 100, 0)}% of draws reach it within ${year}`, r.share);
+        const reach = [h('p', { text: value.startsWith('Not') ? value : `week ${value.replace(' weeks', '')}` }), h('p', { class: 'cell-note', text: range })];
+        if (r.levelOff && r.levelOff.p50 < T) reach.push(h('p', { class: 'cell-note', text: `On the middle line it levels off near +${fmt(r.levelOff.p50, 1)}, below the target.` }));
+        const mid = r.days && r.days.p50 !== null ? r.days.p50 : null;
+        const grams = mid !== null ? r.dose * mid : null;
+        const gramText = grams === null ? 'not reached' : `${fmt(grams, 0)} g`;
+        const costText = grams === null || !budget ? 'n/a' : `${money(grams * budget.low)} to ${money(grams * budget.high)}`;
+        // Over the whole horizon, so coverage is how far the studies ran, not capped at this route's length.
+        const hz = evidenceHorizon([{ doseGPerDay: r.dose, days: result.horizonDays }], LOADING_OBSERVATIONS, WASHOUT_RATES);
+        const run = hz.runs[0];
+        const longest = run && run.studies[0];
+        const studied = longest
+            ? [`to week ${fmt(run.coveredUntil / 7, 0)} (`, sourceLink(longest.sourceId), ')', mid !== null && mid > run.coveredUntil ? '; the time to the target is past them' : '']
+            : ['no study at a comparable dose'];
+        body.appendChild(h('tr', { 'data-dose': r.dose }, [
+            h('th', { scope: 'row', class: 'num', text: `${fmt(r.dose, 1)} g/day` }),
+            h('td', {}, reach),
+            h('td', { class: 'num', text: gramText }),
+            h('td', { class: 'num', text: costText }),
+            h('td', {}, studied)
+        ]));
+    }
+    table.appendChild(body);
+
+    const hold = result.hold;
+    if (hold.p50 >= FITTED_DOSE_MIN && hold.p50 <= FITTED_DOSE_MAX) {
+        notes.appendChild(h('p', { class: 'routes-hold' }, [`Then to hold +${fmt(T, 1)}: about ${fmt(hold.p50, 1)} g/day (10th to 90th: ${fmt(hold.p10, 1)} to ${fmt(hold.p90, 1)}), whichever way you got there. A strong responder needs less.`]));
+    } else {
+        const side = hold.p50 < FITTED_DOSE_MIN ? `below ${FITTED_DOSE_MIN}` : `above ${FITTED_DOSE_MAX}`;
+        notes.appendChild(h('p', { class: 'routes-hold' }, [`Then to hold +${fmt(T, 1)}: the model's dose is ${side} g/day, outside the doses it was fitted to, so it is not given. ${measuredMaintenance(bodyMassKg)} (`, sourceLink('stegen2014'), ')']));
+    }
+    const m = earliestMeasuredAtOrAbove(LOADING_OBSERVATIONS, T);
+    notes.appendChild(h('p', { class: 'routes-measured' }, m
+        ? ['Measured: the earliest group average at or above the target was +', `${fmt(m.rise, 2)} at week ${fmt(m.day / 7, 0)} of ${fmt(m.dose, 1)} g/day, after ${fmt(m.dose * m.day, 0)} g (`, sourceLink(m.sourceId),
+            '). Studies measure every few weeks, so that is when one first looked, not when it happened.']
+        : ['Measured: no study saw a group average this high. ', ...(top ? ['The highest was ', ...highestPhrase(top), '.'] : [])]));
+    notes.appendChild(h('p', { class: 'field-note' }, ['Times past week 8 are likely early: the model has no slowdown, and at 6.4 g/day the one 24-week study rose more slowly than it does (',
+        sourceLink('saunders2017'), `). On the model a higher daily dose also gets there on fewer grams, because carnosine is lost the whole time. Over the 8 weeks it ran, Stellingwerff 2012 found the rise followed the grams taken at 1.6 or 3.2 g/day alike, ${CLAIMS.stell_linear.value} mmol/kg wet muscle per 100 g (`,
+        sourceLink('stellingwerff2012'), '), and the model reproduces that figure in the audit trail. The saving shows up only on routes of many months, past the studies.']));
 }
 
 export function renderEdgeTable(table, rows, unit) {

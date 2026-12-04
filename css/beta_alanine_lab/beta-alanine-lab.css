@@ -393,6 +393,8 @@
 .flag a,
 .card a,
 .field-note a,
+.routes-notes a,
+.answer a,
 .data-table a {
     color: var(--text-primary);
 }
@@ -578,6 +580,22 @@
 
 #moreFigures .cards {
     margin: 0;
+}
+
+.data-table .cell-note {
+    margin-top: 2px;
+    color: var(--text-secondary);
+}
+
+.routes-notes p {
+    margin: 8px 0 0;
+    font-size: 0.875rem;
+    line-height: 1.55;
+}
+
+.routes-notes .routes-hold,
+.routes-notes .routes-measured {
+    color: var(--text-primary);
 }
 
 /* Tables */

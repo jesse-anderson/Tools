@@ -56,7 +56,8 @@ export function personCv(loading, washouts, key = loading) {
 /**
  * Run the band. options: phases, washoutDays, observations, washouts,
  * draws, seed, individual (bool), responseCv (overrides the computed one), muscle { centerKg, uncertainty }, wetToDry,
- * target (mmol/kg dm rise for days-to-target), normalVariation (mmol/kg dm).
+ * target (mmol/kg dm rise for days-to-target), normalVariation (mmol/kg dm),
+ * percentiles (default true; false skips the per-day band, for summary-only use).
  */
 export function runBand(options) {
     const loading = options.loadingPapers || loadingPapers(options.observations);
@@ -98,7 +99,8 @@ export function runBand(options) {
     const p50 = new Float64Array(lastDay + 1);
     const p90 = new Float64Array(lastDay + 1);
     const column = new Float64Array(draws);
-    for (let d = 0; d <= lastDay; d++) {
+    // The per-day band is most of the cost; the summary reads the draws themselves.
+    for (let d = 0; d <= (options.percentiles === false ? -1 : lastDay); d++) {
         for (let i = 0; i < draws; i++) column[i] = values[i * (lastDay + 1) + d];
         const sorted = Float64Array.from(column).sort();
         p10[d] = percentileSorted(sorted, 0.1);
@@ -267,4 +269,27 @@ export function doseForGoal({ goal, days, observations, loadingPapers: loading, 
     for (let i = 0; i < band.draws; i++) doses[i] = goal / drawValue(band, i, d);
     doses.sort();
     return { days: d, p10: percentileSorted(doses, 0.1), p50: percentileSorted(doses, 0.5), p90: percentileSorted(doses, 0.9) };
+}
+
+// The steady doses compared in the routes panel: the three studied steady doses.
+export const ROUTE_DOSES = Object.freeze([1.6, 3.2, 6.4]);
+// How far the routes panel looks, a year of daily dosing.
+export const ROUTE_HORIZON_DAYS = 364;
+
+/**
+ * Steady daily doses taken from day 0 until a target rise: days to reach it per
+ * draw (null among the misses, as in the summary), and the dose that then holds
+ * the target, kd x target / (slope x factor) per draw. Unlike the hold at a
+ * reached level, this depends on the slope: a strong responder needs less.
+ */
+export function routesToTarget({ target, doses = ROUTE_DOSES, horizonDays = ROUTE_HORIZON_DAYS, loadingPapers: loading, washouts, seed, individual }) {
+    if (!(target > 0)) return null;
+    const routes = doses.map((dose) => {
+        const band = runBand({ phases: [{ doseGPerDay: dose, days: horizonDays }], washoutDays: 0, loadingPapers: loading, washouts, seed, individual, target, percentiles: false });
+        return { dose, days: band.summary.daysToTarget, share: band.summary.targetReachedShare, levelOff: band.summary.levelOff, band };
+    });
+    const tags = routes[0].band.tags;
+    const hold = tags.map((t) => maintenanceDose(target, t.slope * t.factor, kdFromHalfLife(t.halfLife)));
+    for (const r of routes) delete r.band;
+    return { target, horizonDays, routes, hold: rangeOf(hold) };
 }

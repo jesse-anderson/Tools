@@ -2080,3 +2080,78 @@ test.describe('plans: stored state and print', () => {
     await expect(page.locator('#sourcesFold')).not.toHaveAttribute('open', '');
   });
 });
+
+test.describe('plans: ways to reach the target', () => {
+  test('the lean run gives the same summary, and each draw reaches the target on the closed-form day', async ({ page }) => {
+    await openFresh(page);
+    const r = await page.evaluate(() => {
+      const B = window.BetaAlanine;
+      const L = B.loadingPapers(B.data.LOADING_OBSERVATIONS);
+      const W = B.data.WASHOUT_RATES;
+      const T = 21.2;
+      const opts = { phases: [{ doseGPerDay: 6.4, days: 364 }], washoutDays: 0, loadingPapers: L, washouts: W, target: T };
+      const full = B.runBand(opts);
+      const lean = B.runBand({ ...opts, percentiles: false });
+      // dR/dt = slope D - kd R from zero: R(t) = slope D (1 - e^(-kd t)) / kd, first whole day at or above T.
+      const days = full.tags.map((t) => {
+        const kd = B.kdFromHalfLife(t.halfLife);
+        const plateau = (t.slope * t.factor * 6.4) / kd;
+        if (plateau <= T) return Infinity;
+        const d = Math.ceil(-Math.log(1 - T / plateau) / kd - 1e-9);
+        return d <= 364 ? d : Infinity;
+      }).sort((a, b) => a - b);
+      const at = (p) => { const v = B.percentileSorted(Float64Array.from(days), p); return Number.isFinite(v) ? v : null; };
+      const routes = B.routesToTarget({ target: T, loadingPapers: L, washouts: W });
+      const hold = full.tags.map((t) => (B.kdFromHalfLife(t.halfLife) * T) / (t.slope * t.factor)).sort((a, b) => a - b);
+      // With the person factor on, the hold divides by it too.
+      const pFull = B.runBand({ ...opts, individual: true });
+      const pHold = pFull.tags.map((t) => (B.kdFromHalfLife(t.halfLife) * T) / (t.slope * t.factor)).sort((a, b) => a - b);
+      const pRoutes = B.routesToTarget({ target: T, loadingPapers: L, washouts: W, individual: true });
+      return { full: full.summary.daysToTarget, lean: lean.summary.daysToTarget, closed: { p10: at(0.1), p50: at(0.5), p90: at(0.9) },
+        route64: routes.routes.find((x) => x.dose === 6.4).days, hold: routes.hold.p50, holdWant: B.percentileSorted(hold, 0.5),
+        pHold: [pRoutes.hold.p10, pRoutes.hold.p90], pHoldWant: [B.percentileSorted(pHold, 0.1), B.percentileSorted(pHold, 0.9)],
+        r16: routes.routes.find((x) => x.dose === 1.6) };
+    });
+    expect(r.lean).toEqual(r.full);
+    expect(r.route64).toEqual(r.full);
+    for (const k of ['p10', 'p50', 'p90']) expect(Math.abs(r.full[k] - r.closed[k]), k).toBeLessThanOrEqual(1);
+    expect(r.hold).toBeCloseTo(r.holdWant, 10);
+    expect(r.pHold[0]).toBeCloseTo(r.pHoldWant[0], 10);
+    expect(r.pHold[1]).toBeCloseTo(r.pHoldWant[1], 10);
+    // 1.6 g/day levels off below +21.2 on every draw.
+    expect(r.r16.share).toBe(0);
+    expect(r.r16.levelOff.p90).toBeLessThan(21.2);
+  });
+
+  test('the panel prints the routes, how far the studies ran, the hold and the earliest measurement', async ({ page }) => {
+    await openFresh(page);
+    const rows = page.locator('#routesTable tbody tr');
+    await expect(rows).toHaveCount(3);
+    const want = await page.evaluate(() => {
+      const r = window.BetaAlanine.lastRoutes.routes.find((x) => x.dose === 6.4);
+      return { week: (r.days.p50 / 7).toFixed(1), grams: (6.4 * r.days.p50).toFixed(0) };
+    });
+    const r64 = page.locator('#routesTable tr[data-dose="6.4"]');
+    await expect(r64).toContainText(`week ${want.week}`);
+    await expect(r64).toContainText(`${want.grams} g`);
+    // Coverage is how far the studies ran at that dose, not capped at the route's own length.
+    await expect(r64).toContainText('to week 24 (Saunders et al. 2017)');
+    await expect(page.locator('#routesTable tr[data-dose="1.6"]')).toContainText('Not within a year');
+    await expect(page.locator('#routesTable tr[data-dose="1.6"]')).toContainText('levels off near');
+    await expect(page.locator('#routesTable tr[data-dose="1.6"]')).toContainText('to week 8 (Stellingwerff et al. 2012)');
+    const notes = page.locator('#routesNotes');
+    await expect(notes).toContainText('Measured: the earliest group average at or above the target was +21.20 at week 20 of 6.4 g/day, after 896 g');
+    await expect(notes).toContainText('2.01 mmol/kg wet muscle per 100 g');
+    await expect(notes).toContainText('The saving shows up only on routes of many months, past the studies.');
+    // A lower target: the earliest measurement is Church's 12 g/day at day 14; the hold falls below the fitted doses.
+    await page.fill('#targetRise', '3');
+    await expect(notes).toContainText('outside the doses it was fitted to, so it is not given');
+    await expect(notes).toContainText('1.2 g/day kept 103% of the gain');
+    await page.fill('#targetRise', '10');
+    await expect(notes).toContainText('+12.10 at week 2 of 12.0 g/day, after 168 g');
+    await expect(notes).toContainText('Church et al. 2017');
+    // Above anything measured, it says so and names the highest.
+    await page.fill('#targetRise', '30');
+    await expect(notes).toContainText('Measured: no study saw a group average this high. The highest was Saunders et al. 2017 measured +21.2');
+  });
+});
