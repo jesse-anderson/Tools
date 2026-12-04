@@ -2032,3 +2032,51 @@ test.describe('plans: load, then hold and build slowly', () => {
     await expect(page.locator('#cards .card', { hasText: 'Where 8.0 g/day levels off' })).toContainText('No estimate');
   });
 });
+
+test.describe('plans: stored state and print', () => {
+  test('a state saved before plans moves off the old defaults only, and a chosen value stays', async ({ page }) => {
+    await openFresh(page);
+    const legacy = (target, weeks) => JSON.stringify({ presetId: 'reference', washoutWeeks: '16', targetRise: target, massValue: '70', massUnit: 'kg', bodyFat: '20',
+      muscleMass: '', baselinePreset: 'pooled', baselineValue: '22.9', individual: false, view: 'rise', ownPrice: '', ownGrams: '', goalRise: '10', goalWeeks: weeks,
+      phases: '6.4|5|p|4|w', paperLines: '' });
+    const ready = () => expect.poll(() => page.evaluate(() => Boolean(window.BetaAlanine && window.BetaAlanine.ready))).toBe(true);
+    await page.evaluate((v) => localStorage.setItem('toolsHub.betaAlanine.last', v), legacy('10', '4'));
+    await page.reload();
+    await ready();
+    await expect(page.locator('#protocolPreset')).toHaveValue('reference');
+    await expect(page.locator('#targetRise')).toHaveValue('21.2');
+    await expect(page.locator('#goalWeeks')).toHaveValue('12');
+    await page.evaluate((v) => localStorage.setItem('toolsHub.betaAlanine.last', v), legacy('15', '6'));
+    await page.reload();
+    await ready();
+    await expect(page.locator('#targetRise')).toHaveValue('15');
+    await expect(page.locator('#goalWeeks')).toHaveValue('6');
+    // A state saved now carries its version, so a target of 10 chosen today stays 10.
+    await page.fill('#targetRise', '10');
+    await page.fill('#goalWeeks', '4');
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('toolsHub.betaAlanine.last') || '{}'))).toMatchObject({ version: '2', targetRise: '10', goalWeeks: '4' });
+    await page.reload();
+    await ready();
+    await expect(page.locator('#targetRise')).toHaveValue('10');
+    await expect(page.locator('#goalWeeks')).toHaveValue('4');
+  });
+
+  test('printing opens the folds this page added and leaves the older ones as they were', async ({ page }) => {
+    await openFresh(page);
+    const open = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('details[id], .card-why')].map((d, i) => [d.id || `why${i}`, d.open])));
+    const before = await open();
+    expect(Object.values(before).every((v) => v === false)).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    const during = await open();
+    for (const id of ['moreFigures', 'studyLinesFold', 'servingNotes', 'fateMore', 'sourcesFold']) expect(during[id], id).toBe(true);
+    for (const id of ['auditFold', 'edgeFold', 'howTo', 'scopeDisclaimer']) expect(during[id], id).toBe(false);
+    expect(Object.entries(during).filter(([k]) => k.startsWith('why')).every(([, v]) => v)).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    expect(await open()).toEqual(before);
+    // A fold the reader opened stays open after printing.
+    await page.locator('#fateMore > summary').click();
+    await page.evaluate(() => { window.dispatchEvent(new Event('beforeprint')); window.dispatchEvent(new Event('afterprint')); });
+    await expect(page.locator('#fateMore')).toHaveAttribute('open', '');
+    await expect(page.locator('#sourcesFold')).not.toHaveAttribute('open', '');
+  });
+});

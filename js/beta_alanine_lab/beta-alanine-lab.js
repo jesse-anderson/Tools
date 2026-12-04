@@ -607,8 +607,14 @@ function wireChart() {
 const STATE_KEYS = ['presetId', 'washoutWeeks', 'targetRise', 'massValue', 'massUnit', 'bodyFat', 'muscleMass', 'baselinePreset',
     'baselineValue', 'individual', 'view', 'ownPrice', 'ownGrams', 'goalWeeks'];
 
+// Version 2 has the plans and the highest-measured target. A state without a
+// version was saved before them.
+const STATE_VERSION = '2';
+// The defaults before version 2, which an old state may hold without anyone having chosen them.
+const LEGACY_DEFAULTS = { targetRise: '10', goalWeeks: '4' };
+
 function toFields() {
-    const fields = {};
+    const fields = { version: STATE_VERSION };
     for (const k of STATE_KEYS) fields[k] = typeof state[k] === 'boolean' ? state[k] : String(state[k] ?? '');
     // Compact, so four phases fit the store's 200-character field limit: dose|servings|form|length|unit;...
     fields.phases = state.phases.map((p) => [p.doseGPerDay, p.servings, p.form === 'sustained' ? 's' : 'p', p.value, p.unit === 'days' ? 'd' : 'w']
@@ -634,6 +640,11 @@ function fromFields(fields) {
     next.paperLines = typeof fields.paperLines === 'string' && fields.paperLines ? fields.paperLines.split(',') : [];
     if (!VIEWS[next.view]) next.view = 'rise';
     if (next.massUnit !== 'lb') next.massUnit = 'kg';
+    // An old state still on the old defaults takes the new ones; a value someone chose stays.
+    if (fields.version === undefined) {
+        if (next.targetRise === LEGACY_DEFAULTS.targetRise) next.targetRise = TOP.rise;
+        if (next.goalWeeks === LEGACY_DEFAULTS.goalWeeks) next.goalWeeks = 12;
+    }
     return next;
 }
 
@@ -732,12 +743,29 @@ function personFigures() {
     return { mean, sd, cv, off: at(false), on: at(true) };
 }
 
+// The folds this page added print open, as their text printed before it had folds.
+// Folds that were already closed (audit, edge table, how to use) print as before.
+const PRINT_OPEN = '#moreFigures, .card-why, #studyLinesFold, #servingNotes, #fateMore, #sourcesFold';
+
+function wirePrint() {
+    let opened = [];
+    window.addEventListener('beforeprint', () => {
+        opened = [...document.querySelectorAll(PRINT_OPEN)].filter((d) => !d.open);
+        for (const d of opened) d.open = true;
+    });
+    window.addEventListener('afterprint', () => {
+        for (const d of opened) d.open = false;
+        opened = [];
+    });
+}
+
 function init() {
     buildPresetSelect();
     loadLast();
     syncInputs();
     // A saved study line stays in view after a reload.
     if (state.paperLines.length) $('studyLinesFold').open = true;
+    wirePrint();
     wireInputs();
     wireChart();
     wireSaved();
