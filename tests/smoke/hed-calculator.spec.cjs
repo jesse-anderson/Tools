@@ -616,6 +616,39 @@ test.describe('hed-calculator page', () => {
     await expect(page.locator('#calcValLinear')).toHaveText('12');
   });
 
+  test('the child row warns it is reference only, on either side', async ({ page }) => {
+    await openTool(page);
+    const note = page.locator('#childNote');
+    await expect(note).toBeHidden();
+
+    // As the target.
+    await page.selectOption('#tgtSpecies', 'child');
+    await expect(note).toBeVisible();
+    await expect(note).toContainText('Do not use this figure to dose a child');
+    await expect(note).toContainText('provided for reference only since healthy children will rarely be volunteers');
+    await expect(note).toContainText('do not apply allometric scaling to convert adult doses to children');
+    await expect(note).toContainText('Pediatric dose selection is its own discipline');
+
+    // The figure is still produced, so the warning is the only thing standing
+    // between a reader and it. It must not depend on a dose being entered.
+    await page.fill('#inputDose', '50');
+    await expect(page.locator('#resHED')).toHaveText('12');
+    await expect(note).toBeVisible();
+
+    // And as the source, where the old page said nothing at all.
+    await page.selectOption('#tgtSpecies', 'human');
+    await expect(note).toBeHidden();
+    await page.selectOption('#srcSpecies', 'child');
+    await expect(note).toBeVisible();
+
+    await page.selectOption('#srcSpecies', 'rat');
+    await expect(note).toBeHidden();
+
+    // The methodology fold carries the same point for a reader who prints it.
+    await page.locator('#eduFold').evaluate((el) => { el.open = true; });
+    await expect(page.locator('#eduFold')).toContainText('Nothing this page produces is usable for dosing a child');
+  });
+
   test('the methodology and sources print open, and a reader-opened fold stays open', async ({ page }) => {
     await openTool(page);
     const state = () => page.evaluate(() => Object.fromEntries(
@@ -659,8 +692,15 @@ test.describe('hed-calculator page', () => {
     await page.click('#srcLock');
     await page.click('#srcLock');
     await page.locator('#kmCalcFold').evaluate((el) => { el.open = true; });
+    await page.locator('#sourcesFold').evaluate((el) => { el.open = true; });
     await expectContrastAA(page, '#alertText p, .field-note, .res-label, .res-value, .res-sub, .ledger-title, ' +
-      '.ledger-row, .safety-text, .ack-text, .sidebar-notes p, .precision-bar label');
+      '.ledger-row, .safety-text, .ack-text, .sidebar-notes p, .precision-bar label, ' +
+      '.source-citation, .source-state, .source-backs li, .source-footnote');
+
+    // The child warning is the only thing standing between a reader and a
+    // figure they must not use, so it is measured too.
+    await page.selectOption('#tgtSpecies', 'child');
+    await expectContrastAA(page, '#childNote strong, #childNote p');
     await page.fill('#inputDose', '-1');
     await expectContrastAA(page, '#formError');
   });

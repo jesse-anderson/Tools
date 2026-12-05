@@ -287,6 +287,24 @@
 
 .convention-group { margin-bottom: 16px; }
 
+/* Shown only while the reference-only child row is selected. */
+.child-warning {
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    border: 1px solid rgba(239, 68, 68, 0.6);
+    border-left: 4px solid rgba(239, 68, 68, 0.9);
+    border-radius: 8px;
+    background: rgba(239, 68, 68, 0.06);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+
+.child-warning[hidden] { display: none; }
+.child-warning strong { display: block; margin-bottom: 8px; }
+.child-warning p { margin: 0 0 8px; color: var(--text-secondary); }
+.child-warning p:last-child { margin-bottom: 0; }
+
 /* Sources, rendered from the engine registry */
 .source-list { padding-left: 20px; margin: 12px 0; }
 .source-entry { margin-bottom: 16px; }

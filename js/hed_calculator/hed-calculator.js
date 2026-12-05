@@ -170,6 +170,9 @@ function onSpeciesChange(side) {
 function refreshNotes() {
     for (const side of ['src', 'tgt']) weightNote(side);
     conventionNote();
+    // The guidance prints the child km "for reference only", so say so whenever
+    // either side is the child, not just the target.
+    $('childNote').hidden = !['src', 'tgt'].some((side) => speciesOf(side).id === 'child');
 }
 
 function setLock(side, open) {

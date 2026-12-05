@@ -198,6 +198,12 @@ Last Updated: December 2026
                         </div>
                     </div>
 
+                    <div class="child-warning" id="childNote" role="note" hidden>
+                        <strong>The child row is for reference only. Do not use this figure to dose a child.</strong>
+                        <p>The FDA guidance prints the 20 kg child K<sub>m</sub> of 25 with the footnote that it "is provided for reference only since healthy children will rarely be volunteers for phase 1 trials". It is not part of the conversion the guidance recommends.</p>
+                        <p>Nair and Jacob (2016) state it more flatly still: do not apply allometric scaling to convert adult doses to children. Pediatric dose selection is its own discipline, using pediatric pharmacokinetic data, maturation of clearance pathways and a separate regulatory pathway. Surface area alone does not capture any of it.</p>
+                    </div>
+
                     <div class="input-group convention-group">
                         <label for="humanWeight">Human weight in the scaling</label>
                         <select id="humanWeight" class="main-select" aria-describedby="conventionNote"></select>
@@ -365,6 +371,9 @@ Last Updated: December 2026
                     <h4>3. K<sub>m</sub> and body weight</h4>
                     <div class="formula">K<sub>m</sub> = weight (kg) / BSA (m<sup>2</sup>)</div>
                     <p>K<sub>m</sub> is not constant within a species. The guidance gives K<sub>m</sub> = 100/K &times; W<sup>0.33</sup>: a rat's K<sub>m</sub> is 5.2 at 100 g and 7.0 at 250 g, against the standard 6 at 150 g.</p>
+
+                    <h4>3b. The child row</h4>
+                    <p>The guidance lists a 20 kg child at K<sub>m</sub> 25, footnoted as "provided for reference only since healthy children will rarely be volunteers for phase 1 trials". It is not part of the recommended conversion, and Nair and Jacob (2016) say directly that allometric scaling must not be used to turn an adult dose into a child's. The option exists here because the guidance prints the number, and the page warns whenever it is selected. <strong>Nothing this page produces is usable for dosing a child.</strong></p>
 
                     <h4>4. Reference values (Table 3)</h4>
                     <div class="table-scroll">
