@@ -126,14 +126,26 @@ test.describe('recipe arithmetic', () => {
     expect(g.kcit).toBeLessThan(1e-4);
   });
 
-  test('tap report: carbon from alkalinity and pH, imbalance closed and reported', async ({ page }) => {
-    const out = await page.evaluate(() => window.MineralWater.Recipe.startingTotals(
-      { kind: 'tap', mgL: { Ca: 40, Mg: 10, Na: 20, K: 2, Cl: 30, SO4: 20 }, alkCaCO3: 120, pH: 7.8 }, 25));
+  test('tap report: carbon reproduces the reported pH at its reading temperature, imbalance closed', async ({ page }) => {
+    const out = await page.evaluate(() => {
+      const { Recipe, Engine, Thermo } = window.MineralWater;
+      const start = { kind: 'tap', mgL: { Ca: 40, Mg: 10, Na: 20, K: 2, Cl: 30, SO4: 20 }, alkCaCO3: 120, pH: 7.8 };
+      const at25 = Recipe.startingTotals(start, 25);
+      const r25 = Engine.speciate(at25.totals, { tempC: 25 });
+      const cold = Recipe.startingTotals({ ...start, pHTempC: 5 }, 25);
+      return {
+        adjust: at25.adjust, pH25: r25.pH,
+        alkMgL: r25.alkalinity * 50.04 * 1000 * Thermo.waterDensity(25),
+        coldAt5: Engine.speciate(cold.totals, { tempC: 5 }).pH, coldAt25: Engine.speciate(cold.totals, { tempC: 25 }).pH,
+      };
+    });
     expect(out.adjust).not.toBeNull();
-    expect(out.totals.C).toBeGreaterThan(120 / 1000 / 50.04 * 0.98);
-    const r = await page.evaluate((t) => window.MineralWater.Engine.speciate(t, { tempC: 25 }).pH, out.totals);
-    expect(r).toBeGreaterThan(7.6);
-    expect(r).toBeLessThan(8.0);
+    expect(Math.abs(out.pH25 - 7.8)).toBeLessThan(1e-6);
+    expect(Math.abs(out.alkMgL - 120) / 120).toBeLessThan(0.005);
+    // Read cold, the same water is more acid when warm: about 0.15 over 5 to 25 C.
+    expect(Math.abs(out.coldAt5 - 7.8)).toBeLessThan(1e-6);
+    expect(out.coldAt5 - out.coldAt25).toBeGreaterThan(0.1);
+    expect(out.coldAt5 - out.coldAt25).toBeLessThan(0.3);
   });
 
   test('concentrate checks solubility and keeps calcium apart from bicarbonate', async ({ page }) => {
@@ -260,5 +272,111 @@ test.describe('page', () => {
     await expect(page.locator('#resultHeading').locator('xpath=ancestor::section').locator('p.disclaimer a')).toHaveAttribute('href', '#scopeDisclaimer');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+});
+
+// City water presets. The CSVs are transcribed from the archived reports;
+// mw-taps.js is generated from them, and these tests recompute from the CSVs
+// rather than trusting the generator.
+test.describe('city water reports', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { spawnSync } = require('child_process');
+  const repoRoot = path.join(__dirname, '..', '..');
+  const csv = (name) => {
+    const [head, ...lines] = fs.readFileSync(path.join(repoRoot, 'data', 'mineral_water_tuner', name), 'utf8').trim().split(/\r?\n/);
+    const keys = head.split(',');
+    return lines.map((l) => Object.fromEntries(l.split(',').map((v, i) => [keys[i], v])));
+  };
+
+  test('mw-taps.js is in step with the CSVs and the engine', () => {
+    const run = spawnSync(process.execPath, ['scripts/build-mineral-water-taps.mjs', '--check'], { cwd: repoRoot, encoding: 'utf8' });
+    expect(run.status, `${run.stdout}${run.stderr}`).toBe(0);
+  });
+
+  test('Jardine 2025 preset is the mean of its eight CSV rows', async ({ page }) => {
+    await openTool(page);
+    const rows = csv('chicago_compchem.csv').filter((r) => r.year === '2025' && (r.site === 'J6' || r.site === 'J7'));
+    expect(rows).toHaveLength(8);
+    const mean = (k) => rows.reduce((a, r) => a + Number(r[k]), 0) / rows.length;
+    const p = await page.evaluate(() => window.MineralWater.Taps.TAP_PRESETS.find((x) => x.id === 'chicago-jardine'));
+    const cases = { Ca: 'ca', Mg: 'mg', Na: 'na', K: 'k', Cl: 'cl', SO4: 'so4' };
+    for (const [ion, k] of Object.entries(cases)) expect(Math.abs(p.mgL[ion] - mean(k)) / mean(k), ion).toBeLessThan(0.005);
+    expect(Math.abs(p.alkCaCO3 - mean('alk_caco3'))).toBeLessThan(0.5);
+    expect(Math.abs(p.pH - mean('ph'))).toBeLessThan(0.005);
+    expect(Math.abs(p.pHTempC - mean('temp_c'))).toBeLessThan(0.05);
+    // Calcium by hand: 34.6 34.5 35.5 34.8 34.0 34.3 33.8 32.6.
+    expect(p.mgL.Ca).toBeCloseTo(34.3, 1);
+  });
+
+  test('every row cites an archived file and page; trace elements below the limit get no mean', async ({ page }) => {
+    await openTool(page);
+    const t = await page.evaluate(() => window.MineralWater.Taps);
+    for (const [name, f] of Object.entries(t.TAP_FILES)) {
+      expect(f.sha256, name).toMatch(/^[0-9a-f]{64}$/);
+      expect(f.url, name).toMatch(/^https:\/\//);
+    }
+    expect(t.TAP_QUARTERS).toHaveLength(66);
+    for (const q of t.TAP_QUARTERS) {
+      expect(t.TAP_FILES[q.file], `${q.year} Q${q.quarter} ${q.site}`).toBeTruthy();
+      expect(q.page).toBeGreaterThanOrEqual(1);
+    }
+    for (const p of t.TAP_PRESETS) {
+      for (const e of p.expanded) {
+        expect(t.TAP_FILES[e.src.file], `${p.id} ${e.name}`).toBeTruthy();
+        if (e.below) expect(e.mean, `${p.id} ${e.name}`).toBeNull();
+      }
+    }
+    const nickel = t.TAP_PRESETS[0].expanded.find((e) => e.name === 'Nickel');
+    expect(nickel.below).toBe(6);
+    expect(nickel.max).toBe(1.59);
+    const oak = t.TAP_PRESETS.find((p) => p.id === 'oak-park');
+    expect(oak.village.find((v) => v.key === 'pb_tap').level).toBe('5.08');
+  });
+
+  test('each quarter reproduces its measured pH; stored season table matches a live run', async ({ page }) => {
+    test.setTimeout(60000);
+    await openTool(page);
+    const out = await page.evaluate(() => {
+      const { Taps, Seasons } = window.MineralWater;
+      const p = Taps.TAP_PRESETS.find((x) => x.id === 'chicago-south');
+      const live = Seasons.seasonTable(p, Taps.TAP_QUARTERS);
+      const own = Seasons.quarterWaters(p, Taps.TAP_QUARTERS).slice(0, 4).map((w) => [Seasons.pHAt(w, p, [w.tempC])[0], w.pH]);
+      return { live, stored: Taps.TAP_SEASONS['chicago-south'], own };
+    });
+    for (const [got, want] of out.own) expect(Math.abs(got - want)).toBeLessThan(1e-6);
+    expect(out.live.rows).toHaveLength(22);
+    out.live.rows.forEach((r, i) => {
+      expect(Math.abs(r.atRoom - out.stored.rows[i].atRoom)).toBeLessThan(1e-4);
+      expect(Math.abs(r.atCold - out.stored.rows[i].atCold)).toBeLessThan(1e-4);
+    });
+    // Warmer water is more acid; held at 20 C the quarters still differ.
+    expect(out.live.coldToWarm).toBeLessThan(-0.1);
+    expect(out.live.held[1] - out.live.held[0]).toBeGreaterThan(0.2);
+  });
+
+  test('page: a report fills the fields, opens both folds, and a quarter can be used', async ({ page }) => {
+    await openTool(page);
+    await page.selectOption('#startKind', 'tap');
+    await page.selectOption('#tapPreset', 'oak-park');
+    await expect(page.locator('#tapCa')).toHaveValue('34.3');
+    await expect(page.locator('#tapExpanded')).toBeVisible();
+    await expect(page.locator('#tapSeasons')).toBeVisible();
+    await page.locator('#tapExpanded summary').click();
+    await expect(page.locator('#tapExpandedBody')).toContainText('Lead at home taps');
+    await expect(page.locator('#tapExpandedBody')).toContainText('Orthophosphate');
+    await page.locator('#tapSeasons summary').click();
+    await expect(page.locator('#tapSeasonsBody button[data-use]')).toHaveCount(22);
+    await page.locator('#tapSeasonsBody button[data-use="2024-1"]').click();
+    await expect(page.locator('#tapPH')).toHaveValue('7.5');
+    await expect(page.locator('#tapPHTemp')).toHaveValue('7');
+    // No chloride that quarter: the 2025 mean fills it, not zero.
+    await expect(page.locator('#tapCl')).toHaveValue('16.1');
+    await expect(page.locator('#tapCa')).toHaveValue('34.8');
+    await expect(page.locator('#workingsBody')).toContainText('gives pH 7.5 at 7 C');
+    await expect(page.locator('#tapPresetNote')).toContainText('No chloride or sulfate result');
+    await expect(page.locator('.ph-card .value').first()).toHaveText(/^\d\.\d+$/);
+    await page.selectOption('#tapPreset', '');
+    await expect(page.locator('#tapExpanded')).toBeHidden();
   });
 });

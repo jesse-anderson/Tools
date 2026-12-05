@@ -8,9 +8,12 @@ import * as Recipe from './mw-recipe.js';
 import * as Limits from './mw-limits.js';
 import { PROFILES } from './mw-profiles.js';
 import { phreeqcDeck } from './mw-deck.js';
+import { $, fmt, el, table, fillSelect } from './mw-dom.js';
+import * as Taps from './mw-taps.js';
+import * as Seasons from './mw-seasons.js';
+import { initTapView } from './mw-tap-view.js';
 
 const { INGREDIENTS, findIngredient } = Catalog;
-const $ = (id) => document.getElementById(id);
 
 const SCA_PROFILE = {
     id: 'sca-coffee', name: 'Coffee brewing (SCA: alkalinity 40, calcium hardness 68 as CaCO3)',
@@ -29,48 +32,6 @@ const EXAMPLES = {
 const ION_LABEL = { Ca: 'Calcium', Mg: 'Magnesium', Na: 'Sodium', K: 'Potassium', Cl: 'Chloride', SO4: 'Sulfate' };
 
 let items = [{ id: 'nahco3', amount: 84, unit: 'mg' }];
-
-function fmt(v, digits = 3) {
-    if (v === null || v === undefined || !Number.isFinite(v)) return 'n/a';
-    if (v === 0) return '0';
-    const a = Math.abs(v);
-    if (a >= 1000) return Math.round(v).toLocaleString('en-US');
-    if (a >= 0.01) return Number(v.toPrecision(digits)).toString();
-    return v.toExponential(2);
-}
-
-function el(tag, props = {}, ...children) {
-    const node = document.createElement(tag);
-    for (const [k, v] of Object.entries(props)) {
-        if (k === 'class') node.className = v;
-        else if (k === 'text') node.textContent = v;
-        else node.setAttribute(k, v);
-    }
-    for (const c of children) if (c !== null && c !== undefined) node.append(c);
-    return node;
-}
-
-function table(headers, rows, caption) {
-    const t = el('table');
-    if (caption) t.append(el('caption', { class: 'visually-hidden', text: caption }));
-    const thead = el('thead');
-    const hr = el('tr');
-    headers.forEach((h) => hr.append(el('th', { scope: 'col', text: h })));
-    thead.append(hr);
-    const tbody = el('tbody');
-    for (const r of rows) {
-        const tr = el('tr');
-        r.forEach((c, i) => tr.append(i === 0 ? el('th', { scope: 'row', text: c }) : el('td', { text: c })));
-        tbody.append(tr);
-    }
-    t.append(thead, tbody);
-    return el('div', { class: 'table-scroll' }, t);
-}
-
-function fillSelect(select, options, value) {
-    select.replaceChildren(...options.map((o) => el('option', { value: o.value, text: o.label })));
-    if (value !== undefined) select.value = value;
-}
 
 // Ingredient rows
 function renderItems() {
@@ -116,7 +77,7 @@ function readRecipe() {
     const tempC = readNumber('tempC');
     const start = $('startKind').value === 'tap'
         ? { kind: 'tap', mgL: { Ca: readNumber('tapCa'), Mg: readNumber('tapMg'), Na: readNumber('tapNa'), K: readNumber('tapK'),
-            Cl: readNumber('tapCl'), SO4: readNumber('tapSO4') }, alkCaCO3: readNumber('tapAlk'), pH: readNumber('tapPH') }
+            Cl: readNumber('tapCl'), SO4: readNumber('tapSO4') }, alkCaCO3: readNumber('tapAlk'), pH: readNumber('tapPH'), pHTempC: readNumber('tapPHTemp') }
         : { kind: 'pure' };
     return {
         liters, tempC, start,
@@ -209,6 +170,9 @@ function workingsView(recipe, r) {
     });
     body.push(el('h3', { text: '1. Ingredients to moles' }),
         table(['Formula', 'Amount', 'g/mol', 'mol/kg water', 'Adds per mole'], ingRows, 'Ingredients converted to moles'));
+    if (recipe.start.kind === 'tap' && r.totals.C > 0) {
+        body.push(el('p', { text: `Tap water: the report's ions become mol/kg, any charge gap is closed with sodium or chloride, then total carbon is solved (secant on log C) so this engine gives pH ${fmt(recipe.start.pH, 3)} at ${fmt(recipe.start.pHTempC, 3)} C, the reading the report gives. Alkalinity then follows from the charge balance.` }));
+    }
     body.push(el('h3', { text: '2. Totals' }),
         table(['Component', 'mol/kg water'], Object.entries(r.totals).filter(([, v]) => v > 0).map(([c, v]) => [c, fmt(v, 5)]), 'Component totals'));
     const tk = recipe.tempC + 273.15;
@@ -355,6 +319,7 @@ function sources() {
         ['Atmospheric CO2: NOAA Global Monitoring Laboratory, Mauna Loa 2025 annual mean', 'https://gml.noaa.gov/ccgg/trends/'],
         ['Carbonation volumes: UF/IFAS FS379', 'https://edis.ifas.ufl.edu/publication/FS379'],
         ...Object.values(Limits.SOURCES).map((s) => [s, null]),
+        ...Object.values(Taps.TAP_FILES).map((f) => [f.title, f.url]),
         ['Generic profiles: bottlers’ published water quality reports (2025 and 2026), each figure moved 1 to 5% and charge-balanced; not any product', null],
     ];
     $('sourceList').replaceChildren(...list.map(([t, href]) => el('li', {}, href ? el('a', { href, rel: 'noopener', target: '_blank', text: t }) : t)));
@@ -372,6 +337,7 @@ function init() {
     }
     renderItems();
     sources();
+    initTapView(update);
     $('itemList').addEventListener('input', (e) => {
         const i = Number(e.target.dataset.i);
         const f = e.target.dataset.field;
@@ -403,12 +369,12 @@ function init() {
         update();
     }));
     for (const id of ['startKind', 'waterAmount', 'waterUnit', 'tempC', 'co2Volumes', 'litersPerDay', 'phIngredient', 'phTarget', 'phMode',
-        'profileSelect', 'bottleMl', 'doseMl', 'tapCa', 'tapMg', 'tapNa', 'tapK', 'tapCl', 'tapSO4', 'tapAlk', 'tapPH']) {
+        'profileSelect', 'bottleMl', 'doseMl', 'tapCa', 'tapMg', 'tapNa', 'tapK', 'tapCl', 'tapSO4', 'tapAlk', 'tapPH', 'tapPHTemp']) {
         $(id).addEventListener('input', update);
     }
     $('matchSalts').addEventListener('change', update);
     run();
 }
 
-window.MineralWater = { Thermo, Engine, Catalog, Recipe, Limits, PROFILES, phreeqcDeck, run };
+window.MineralWater = { Thermo, Engine, Catalog, Recipe, Limits, PROFILES, Taps, Seasons, phreeqcDeck, run };
 init();

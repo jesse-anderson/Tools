@@ -81,11 +81,41 @@ function carbonateK(tempC) {
     return { pK1, pK2 };
 }
 
+// Total carbon at which the engine gives the reported pH at the temperature
+// the pH was read. The ideal-equilibria estimate starts Newton on log C.
+const carbonCache = new Map();
+function carbonForPH(t, guess, pH, tempC) {
+    const key = JSON.stringify([t, pH, tempC]);
+    if (carbonCache.has(key)) return carbonCache.get(key);
+    const c = fitCarbon(t, guess, pH, tempC);
+    if (carbonCache.size > 50) carbonCache.clear();
+    carbonCache.set(key, c);
+    return c;
+}
+
+// Secant on log C; pH falls as carbon rises, so a slope that is not negative
+// means the step left the useful range and the last point is kept.
+function fitCarbon(t, guess, pH, tempC) {
+    const miss = (lc) => speciate({ ...t, C: 10 ** lc }, { tempC }).pH - pH;
+    let x0 = Math.log10(guess);
+    let f0 = miss(x0);
+    let x1 = x0 + 0.01;
+    for (let i = 0; i < 40 && Math.abs(f0) >= 1e-9; i++) {
+        const f1 = miss(x1);
+        const slope = (f1 - f0) / (x1 - x0);
+        [x0, f0] = [x1, f1];
+        if (Math.abs(f1) < 1e-9 || !(slope < 0)) break;
+        x1 = x1 - Math.max(-0.5, Math.min(0.5, f1 / slope));
+    }
+    return 10 ** x0;
+}
+
 /**
  * Starting water as mol per kg of water. kind 'pure' or 'tap'. A tap report
- * gives mg/L of Ca, Mg, Na, K, Cl, SO4, alkalinity as CaCO3 and pH. Carbon
- * comes from alkalinity and pH (ideal carbonate equilibria); any charge
- * imbalance in the report is closed with Na or Cl and reported.
+ * gives mg/L of Ca, Mg, Na, K, Cl, SO4, alkalinity as CaCO3, pH and the
+ * temperature the pH was read at (pHTempC, default tempC). Any charge
+ * imbalance is closed with Na or Cl and reported; then total carbon is set
+ * so the engine reproduces the reported pH at pHTempC.
  */
 export function startingTotals(start, tempC) {
     if (!start || start.kind === 'pure') return { totals: {}, adjust: null };
@@ -98,10 +128,12 @@ export function startingTotals(start, tempC) {
     }
     const alkEq = Number(start.alkCaCO3 ?? 0) / 1000 / (CACO3 / 2) / rho;
     if (!(alkEq >= 0)) throw new RangeError('Alkalinity must be zero or more.');
+    const pH = Number(start.pH ?? 7.5);
+    const pHTempC = Number(start.pHTempC ?? tempC);
     if (alkEq > 0) {
-        const pH = Number(start.pH ?? 7.5);
         if (!(pH >= 4 && pH <= 11)) throw new RangeError('Starting pH must be 4 to 11.');
-        const { pK1, pK2 } = carbonateK(tempC);
+        if (!(pHTempC >= 0 && pHTempC <= 50)) throw new RangeError('The pH reading temperature must be 0 to 50 C.');
+        const { pK1, pK2 } = carbonateK(pHTempC);
         const h = 10 ** -pH;
         const k1 = 10 ** -pK1;
         const k2 = 10 ** -pK2;
@@ -118,6 +150,7 @@ export function startingTotals(start, tempC) {
         t[ion] = (t[ion] || 0) + Math.abs(gap);
         adjust = { ion, meqPerKg: Math.abs(gap) * 1000, percent: plus + minus > 0 ? (100 * Math.abs(gap)) / ((plus + minus) / 2) : 0 };
     }
+    if (t.C > 0) t.C = carbonForPH(t, t.C, pH, pHTempC);
     return { totals: t, adjust };
 }
 

@@ -23,3 +23,55 @@ Constants in `js/mineral_water_tuner/mw-thermo.js` are copied from the same
 release's `phreeqc.dat`, `minteq.v4.dat` (citrate) and `wateq4f.dat` (brucite,
 portlandite). Source PDFs, the database files and the brand-named profile
 generator are kept locally, outside the repository.
+
+## City water reports
+
+`chicago_compchem.csv`, `chicago_compchem_trace.csv` and `oakpark_wqr.csv` are
+transcribed by hand from the reports below and are the only source of the
+city presets. `js/mineral_water_tuner/mw-taps.js` is generated from them:
+
+    node scripts/build-mineral-water-taps.mjs           write mw-taps.js
+    node scripts/build-mineral-water-taps.mjs --check   fail if it is stale
+
+The script also runs the engine to store each quarter's season figures, so a
+change to the engine that moves them makes `--check` fail too. The spec runs
+`--check`.
+
+Chicago's Comprehensive Chemical Analysis is published quarterly by the
+Department of Water Management, Water Purification Laboratories
+(https://www.chicago.gov/city/en/depts/water/supp_info/water_quality_resultsandreports/comprehensive_chemicalanalysis.html).
+The PDFs are scans with no text layer; values were read from the page images.
+Three of the nine columns are kept, the distribution samples, which are
+closest to a tap: site 3 (South plant, South), 6 (Jardine plant, Central) and
+7 (Jardine plant, North). Page 1 of each quarter gives the major ions; page 2,
+kept for 2025 only, the trace elements.
+
+Cells are copied as printed. `<x` is below the reporting limit x, `O/S` is
+out of service, `R` is rejected by the lab, `ND` is not detected. The
+generator gives no mean for a constituent with any sample below its limit,
+and leaves `O/S` and `R` out of the count.
+
+Transcription checks run on 2026-12-05: the cation and anion sums agree
+within about 3% on every row with all ions present, with cations high by the
+same amount throughout (phosphate and organic anions are not counted), and no
+value differs from the other sites in its quarter by more than the plants
+differ. Each flagged value was reread against the page.
+
+`oakpark_wqr.csv` is from the Village of Oak Park's Annual Water Quality
+Report for 2025 testing, pages 4 and 5. Oak Park buys treated water from
+Chicago's Jardine plant (page 2), so its preset takes the Jardine minerals.
+
+SHA-256 of the archived copies (kept in `sources/`, not committed):
+
+    31361b3c5746013c07fe5a6256fcf1f6cf0c4bfcceea73815c97eab21d2d74eb  chicago_compchem_2021.pdf
+    4ea6bf6e73e8600f8046758051ecfc4d2bcb5935d0b623d771c1a013dac286f2  chicago_compchem_2022.pdf
+    328ccf7391f3bc466131bd16af65085c8d82e5187937182684583229073e2737  chicago_compchem_2023.pdf
+    ff33e9b82dfcff95f1d79367724db810a91fcfc88185926713d853fe535e8a4d  chicago_compchem_2024.pdf
+    f7c87fe85264fb0622fc5fe5cdecd9fbec777ad8eedf80b1c9a135c034cb6454  chicago_compchem_2025.pdf
+    73e55503c32130e32a0e35a612a097345bcbd63e6e7502a3a9e54e59c82c5587  chicago_compchem_2026_q1q2.pdf
+    2e1a4ae5ed8c6f4da1d8d82b25ca0158660ec9d9b7aabe13dc298129804dd116  oakpark_2026_wqr.pdf
+    b3170de5f009d575e8f99b2bdc034dcaef45f9eda39efddc95ce4ba21de5d553  chicago_ccr_2024.pdf (archived, not used)
+
+To add a year: transcribe its quarters into the CSVs, add the file and its
+hash to `FILES` in the generator, move `PRESET_YEAR` if the year is complete,
+rerun the script, and run the spec.

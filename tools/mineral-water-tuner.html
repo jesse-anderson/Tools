@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
 ============================================
-MINERAL WATER TUNER v0.1.0
+MINERAL WATER TUNER v0.2.0
 ============================================
 Description: Make your own mineral water from distilled, RO or tap water and
 food-grade salts. Shows the pH sealed and open to air, the minerals, the
@@ -16,6 +16,9 @@ Data: equilibrium constants and activity model follow PHREEQC 3.9.0-17591
 phreeqc.dat; citrate from its minteq.v4.dat; brucite and portlandite from
 its wateq4f.dat. No PHREEQC code ships with this page.
 https://www.usgs.gov/software/phreeqc-version-3
+City presets: City of Chicago Department of Water Management, Comprehensive
+Chemical Analysis 2021 to 2026, and the Village of Oak Park Annual Water
+Quality Report (2025 testing), transcribed in data/mineral_water_tuner/.
 
 Project: Tools Hub by Jesse Anderson
 Repository: https://github.com/jesse-anderson/Tools
@@ -29,6 +32,8 @@ Features:
 - Dose for a target pH, and a salt mix that matches a mineral profile
 - Concentrate bottles with solubility checks
 - Every step shown, and a PHREEQC input file to check the result
+- Chicago and Oak Park tap water from published reports, with every other
+  reported constituent and the quarterly pH through the seasons
 
 Last Updated: December 2026
 ============================================
@@ -123,6 +128,7 @@ Last Updated: December 2026
                         <li><strong>Your ingredients.</strong> Purity, hydrate form and grade are what you enter. Use food-grade salts only. Spoon measures are approximate and listed only where a source gives a weight.</li>
                         <li><strong>Kinetics.</strong> How fast salts dissolve, how fast CO2 leaves, and whether chalk actually forms are not modeled; the tool reports when the water is past saturation.</li>
                         <li><strong>Anything else in the water.</strong> Chlorine, lead, nitrate, microbes and silica are outside the model.</li>
+                        <li><strong>Your own tap.</strong> City presets are averages of the city's samples, copied by hand from its reports. Your water varies by season and by street, and your plumbing can add lead and copper that no city figure shows. Only a test of your own tap tells you what is in it.</li>
                     </ul>
                     <p class="disclaimer-note">No health benefit is claimed for alkaline or mineral water. Reviews of the evidence find none beyond drinking water.</p>
                 </div>
@@ -202,6 +208,11 @@ Last Updated: December 2026
             <p class="hint">Club soda is about 2.5 to 3.5 volumes of CO2 (UF/IFAS FS379). Zero means still water.</p>
             <fieldset class="tap-fields" id="tapFields" hidden>
                 <legend>Tap water report, mg/L</legend>
+                <div class="input-group preset-pick">
+                    <label for="tapPreset">Fill from a published report</label>
+                    <select id="tapPreset"></select>
+                </div>
+                <p class="hint" id="tapPresetNote"></p>
                 <div class="field-grid four">
                     <div class="input-group"><label for="tapCa">Calcium</label><input type="number" id="tapCa" min="0" step="any" value="0"></div>
                     <div class="input-group"><label for="tapMg">Magnesium</label><input type="number" id="tapMg" min="0" step="any" value="0"></div>
@@ -211,8 +222,18 @@ Last Updated: December 2026
                     <div class="input-group"><label for="tapSO4">Sulfate</label><input type="number" id="tapSO4" min="0" step="any" value="0"></div>
                     <div class="input-group"><label for="tapAlk">Alkalinity as CaCO3</label><input type="number" id="tapAlk" min="0" step="any" value="0"></div>
                     <div class="input-group"><label for="tapPH">pH</label><input type="number" id="tapPH" min="4" max="11" step="any" value="7.5"></div>
+                    <div class="input-group"><label for="tapPHTemp">pH read at, &deg;C</label><input type="number" id="tapPHTemp" min="0" max="50" step="any" value="20"></div>
                 </div>
+                <p class="hint">Carbon is set so the water has this pH at this temperature; the results then follow your water temperature above.</p>
             </fieldset>
+            <details class="usage-note work" id="tapExpanded" hidden>
+                <summary>Water expanded: everything else in this report</summary>
+                <div class="usage-body" id="tapExpandedBody"></div>
+            </details>
+            <details class="usage-note work" id="tapSeasons" hidden>
+                <summary>pH through the seasons</summary>
+                <div class="usage-body" id="tapSeasonsBody"></div>
+            </details>
         </section>
 
         <section class="panel" aria-labelledby="addHeading">
