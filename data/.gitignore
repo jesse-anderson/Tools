@@ -54,3 +54,5 @@
 !mineral_water_tuner/
 !mineral_water_tuner/README.md
 !mineral_water_tuner/*.json
+!hed_calculator/
+!hed_calculator/README.md
