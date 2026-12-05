@@ -1,5 +1,6 @@
 import { ASSUMED_YOGURT_DENSITY_G_PER_ML, findTimeToPh, runYogurtEstimate } from "./yogurt-model.js";
 import { getIncubationResidualSummary, getStorageCfuEnvelopeResidualSummary } from "./yogurt-fit-data.js";
+import { SUPPORTED_TEMPERATURE_C } from "./yogurt-presets.js";
 
 const REFERENCE_LINKS = {
     kneifel1993: {
@@ -83,9 +84,7 @@ export function evaluateLiteratureChecks(formValues) {
         evaluateStorageCfuEnvelopeResidualCheck(),
         evaluateAnbukkarasiShortStorageCheck(formValues),
         evaluateRamchandranTextureProxyCheck(formValues),
-        evaluateGouesbetCollapseAnchorCheck(formValues),
-        evaluateThermalKillCheck(formValues),
-        evaluateStorageGateCheck(formValues),
+        evaluateTemperatureBandGateCheck(formValues),
         evaluateLiTemperatureTrendCheck(formValues),
         evaluateLiAcidificationTrendCheck(formValues),
         evaluateYamamotoSubstrateCheck(formValues)
@@ -525,84 +524,26 @@ function evaluateGePhWindowCheck(formValues) {
     };
 }
 
-function evaluateGouesbetCollapseAnchorCheck(formValues) {
-    const heated = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
-        incubationHours: String(10 / 60),
-        temperatureC: "65",
-        substrateMode: "standardMilk"
-    });
-    const lb = heated.speciesResults.find((item) => item.key === "lb");
-    const survivalFraction = (lb?.finalCfuPerG ?? 0) / Math.max(lb?.initialCfuPerG ?? 1, 1e-30);
-    const status = survivalFraction >= 1e-5 && survivalFraction <= 1e-3 ? "pass" : "warn";
+function evaluateTemperatureBandGateCheck(formValues) {
+    const tooCold = runFixtureEstimate(formValues, { incubationHours: "8", temperatureC: "20" });
+    const tooHot = runFixtureEstimate(formValues, { incubationHours: "8", temperatureC: "60" });
+    const inBand = runFixtureEstimate(formValues, { incubationHours: "8", temperatureC: "42" });
+    const refused = (estimate) => estimate.finalPh === null
+        && estimate.timeToPh46Hr === null
+        && estimate.finalTotal === null
+        && estimate.series.length === 0;
+    const status = refused(tooCold) && refused(tooHot) && !refused(inBand) ? "pass" : "fail";
 
     return {
-        id: "gouesbet-collapse-anchor",
-        title: "65 C early-collapse anchor check",
-        reference: REFERENCE_LINKS.gouesbet2002,
-        fixture: "Fixture: 50:50 St:Lb split, 10 min at 65 C, standard milk, 1E8 starter CFU/g.",
-        note: "Gouesbet et al. reported L. bulgaricus survival dropping to about 8 x 10^-5 after 10 min at 65 C before a later transient recovery phase.",
-        benchmark: "A reasonable thermal-collapse envelope should place L. bulgaricus survival after 10 min at 65 C on the order of 10^-4, not anywhere near normal fermentation growth.",
-        model: `Model gives L. bulgaricus survival fraction = ${formatScientific(survivalFraction)} after 10 min at 65 C.`,
-        status,
-        statusLabel: status === "pass" ? "Order-of-magnitude match" : "Needs thermal retuning"
-    };
-}
-
-function evaluateThermalKillCheck(formValues) {
-    const overheated = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
-        incubationHours: "8",
-        temperatureC: "60",
-        substrateMode: "standardMilk"
-    });
-    const status = overheated.finalTotal < overheated.initialTotal ? "pass" : "fail";
-
-    return {
-        id: "thermal-kill",
-        title: "Supra-fermentation thermal kill check",
+        id: "temperature-band-gate",
+        title: "Supported temperature band gate",
         reference: REFERENCE_LINKS.li2011,
-        fixture: "Fixture: 50:50 St:Lb split, 8 hr, 60 C, standard milk, 1E8 starter CFU/g.",
-        note: "Li et al. 2011 showed that a shift from 42 C to 50 C places S. thermophilus into a heat-shock response regime rather than ordinary fermentation conditions.",
-        benchmark: "At clearly supra-fermentation temperatures, endpoint viable counts should fall below the inoculum rather than grow upward as if normal yogurt fermentation were occurring.",
-        model: `Model gives initial total = ${formatWithMlEquivalent(overheated.initialTotal)} and final total = ${formatWithMlEquivalent(overheated.finalTotal)} at 60 C.`,
+        fixture: `Fixture: 50:50 St:Lb split, 8 hr, 1E8 starter CFU/g, standard milk, at 20 C, ${SUPPORTED_TEMPERATURE_C.fittedAtC} C and 60 C.`,
+        note: `The incubation fit covers ${SUPPORTED_TEMPERATURE_C.minC} to ${SUPPORTED_TEMPERATURE_C.maxC} C. Below it, thermophilic starters do not acidify milk, so a modeled time to pH 4.6 would state something unsafe; above it, Li et al. 2011 and Gouesbet et al. 2002 place these cultures in heat-shock and heat-injury regimes rather than fermentation. Neither case is a fermentation the model has data for.`,
+        benchmark: `Outside ${SUPPORTED_TEMPERATURE_C.minC} to ${SUPPORTED_TEMPERATURE_C.maxC} C the model should report no pH, no time to pH 4.6, no endpoint count and no curve. Inside the band it should report all of them.`,
+        model: `At 20 C and 60 C the model reports ${refused(tooCold) && refused(tooHot) ? "no figures" : "figures it has no data for"}; at ${SUPPORTED_TEMPERATURE_C.fittedAtC} C it gives pH ${inBand.finalPh?.toFixed(2) ?? "--"} and total ${formatWithMlEquivalent(inBand.finalTotal ?? 0)}.`,
         status,
-        statusLabel: status === "pass" ? "Thermal collapse captured" : "Still too permissive"
-    };
-}
-
-function evaluateStorageGateCheck(formValues) {
-    const overheated = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
-        incubationHours: "8",
-        temperatureC: "60",
-        substrateMode: "standardMilk",
-        storageDays: "28"
-    });
-    const storageDrift = Math.abs(overheated.storageFinalPh - overheated.finalPh);
-    const status = overheated.finalPh > 6 && storageDrift <= 0.02 && overheated.storedTotal <= overheated.finalTotal * 1.01
-        ? "pass"
-        : "fail";
-
-    return {
-        id: "storage-gate",
-        title: "Non-fermented storage gate check",
-        reference: REFERENCE_LINKS.li2011,
-        fixture: "Fixture: 50:50 St:Lb split, 8 hr at 60 C, then 28 days refrigerated storage in standard milk, 1E8 starter CFU/g.",
-        note: "Li et al. supports treating supra-fermentation temperatures as heat-stress or heat-injury conditions rather than normal yogurt fermentation. A batch that never reaches an acidified yogurt endpoint should not inherit published yogurt post-acidification curves during storage.",
-        benchmark: "If the fermentation endpoint remains near fresh-milk pH after thermal collapse, refrigerated storage should not force the pH down to a yogurt-storage curve and should not inflate collapsed viable counts.",
-        model: `Model gives final pH = ${overheated.finalPh.toFixed(2)}, stored pH = ${overheated.storageFinalPh.toFixed(2)}, storage pH drift = ${storageDrift.toFixed(3)}, final total = ${formatWithMlEquivalent(overheated.finalTotal)}, stored total = ${formatWithMlEquivalent(overheated.storedTotal)}.`,
-        status,
-        statusLabel: status === "pass" ? "Storage gate active" : "Storage gate failed"
+        statusLabel: status === "pass" ? "Band enforced" : "Band not enforced"
     };
 }
 

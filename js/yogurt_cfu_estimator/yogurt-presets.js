@@ -1,5 +1,17 @@
 export const SPECIES_ORDER = ["st", "lb"];
 
+// Temperature where the plateau penalty below is pinned.
+export const VIABILITY_PENALTY_REFERENCE_C = 42;
+
+// The plateau penalty lowers the carrying capacity as temperature moves away
+// from viabilityOptimumC. Its direction is from Li et al. 2023 (J Sci Food
+// Agric 103:7374, PMID 37427487), which reported a higher viable LAB
+// population at 37 C and faster acidification at 42 C. Its magnitude at 42 C
+// is pinned so the 42 C endpoint stays inside the Kneifel 1993 fresh-yogurt
+// species windows and above the Dan 2023 end-fermentation floor, both checked
+// on the page. The Gaussian shape between those points has no source and is
+// only evaluated inside the supported 35 to 47 C band.
+
 export const SPECIES_PRESETS = {
     st: {
         key: "st",
@@ -12,7 +24,8 @@ export const SPECIES_PRESETS = {
         sigmaC: 4.5,
         viabilityOptimumC: 37,
         viabilitySigmaC: 6,
-        viabilityFloor: 0.65,
+        viabilityCeilingPenaltyLogAtReference: 1.03,
+        viabilityCeilingPenaltyMaxLog: 2.1,
         acidificationWeight: 1.18,
         phSoftStart: 5,
         phHardFloor: 4.15,
@@ -42,7 +55,8 @@ export const SPECIES_PRESETS = {
         sigmaC: 4.5,
         viabilityOptimumC: 37,
         viabilitySigmaC: 6,
-        viabilityFloor: 0.77,
+        viabilityCeilingPenaltyLogAtReference: 0.74,
+        viabilityCeilingPenaltyMaxLog: 1.6,
         acidificationWeight: 0.92,
         phSoftStart: 4.75,
         phHardFloor: 3.95,
@@ -62,6 +76,26 @@ export const SPECIES_PRESETS = {
         validTempMaxC: 47
     }
 };
+
+// The band where both species records claim support, read from the records
+// themselves so the two cannot drift apart. The pH backbone is fitted at
+// 42 C; outside this band the model has no incubation data at all and reports
+// no figures. There is deliberately no human working range below it: at
+// refrigerator or room temperature thermophilic starters do not acidify milk,
+// and printing a time to pH 4.6 there states something unsafe.
+export const SUPPORTED_TEMPERATURE_C = Object.freeze({
+    minC: Math.max(...SPECIES_ORDER.map((key) => SPECIES_PRESETS[key].validTempMinC)),
+    maxC: Math.min(...SPECIES_ORDER.map((key) => SPECIES_PRESETS[key].validTempMaxC)),
+    fittedAtC: VIABILITY_PENALTY_REFERENCE_C
+});
+
+// The series holds quarter-hour steps, so a longer incubation silently kept
+// the last point at 72 h while still reporting the entered duration.
+export const MAX_INCUBATION_HOURS = 72;
+
+// Below one cell per gram no plate can show a count, so the model reports
+// "none expected" rather than a number.
+export const DETECTION_LIMIT_CFU_PER_G = 1;
 
 export const STARTER_PRESETS = {
     storeYogurt: {

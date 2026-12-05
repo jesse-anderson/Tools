@@ -199,10 +199,11 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                             </select>
                         </label>
                         <label class="input-line">
-                            <span>Additional solids</span>
+                            <span>Added milk solids (g)</span>
                             <input id="extraMassG" type="number" min="0" step="1" value="0">
                         </label>
                     </div>
+                    <p class="section-note">Added mass raises the modeled fermentation headroom, up to 22% above plain milk, so enter milk powder or other fermentable solids here. The model cannot tell solids from water, and entering water would claim a substrate boost that is not there.</p>
                 </div>
 
                 <div class="section-block">
@@ -243,15 +244,16 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                             <div class="temperature-pair-grid">
                                 <label class="temperature-mini-field">
                                     <span>°C</span>
-                                    <input id="temperatureC" type="number" min="20" max="60" step="0.1" value="42">
+                                    <input id="temperatureC" type="number" min="35" max="47" step="0.1" value="42">
                                 </label>
                                 <label class="temperature-mini-field">
                                     <span>°F</span>
-                                    <input id="temperatureF" type="number" min="68" max="140" step="0.1" value="107.6">
+                                    <input id="temperatureF" type="number" min="95" max="116.6" step="0.1" value="107.6">
                                 </label>
                             </div>
                         </div>
                     </div>
+                    <p class="section-note">The incubation model is fitted at 42 °C and adjusted only between <strong>35 and 47 °C</strong>. Outside that band it reports no pH, no time to pH 4.6 and no endpoint count, because it has no data there and thermophilic yogurt starters do not acidify milk at refrigerator or room temperature. A longer incubation than 72 hr is clamped to 72 hr, the end of the modeled series.</p>
                 </div>
 
                 <div class="section-block">
@@ -331,6 +333,7 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
 
             <section class="panel visualization-panel">
                 <p class="disclaimer"><strong>Modeled trends, not measurements.</strong> These CFU figures are a fitted model of the starter culture, not a plate count, and the modeled pH is not a pH-meter reading. Nothing here represents contamination, so a batch can look correct on this page and still be unsafe. Measure pH and temperature with calibrated instruments, and when in doubt about a batch, throw it out.</p>
+                <p class="temperature-gate-notice hidden" id="temperatureGateNotice" role="status"></p>
                 <div class="metrics-grid">
                     <article class="metric-card">
                         <span class="metric-label">Initial Total</span>
@@ -424,8 +427,11 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                     <div class="driver-panel-copy">
                         This panel tracks an internal modeled pH state over incubation time. It uses a 42 C incubation backbone built from digitized published modified-Gompertz fits, then applies smaller secondary corrections for temperature, inoculum, substrate mode, and thermal stress. It remains a fermentation-state model rather than a direct pH meter reading or titratable-acidity assay.
                     </div>
+                    <div class="driver-panel-copy">
+                        <strong>The acidification curve is not produced by the modeled population.</strong> It is a published curve shape with a small correction for how strong the starter is, so the two halves of the model run alongside each other rather than one driving the other. Growth responds to pH, but pH does not respond to growth. Across eight orders of magnitude of starter strength the modeled time to pH 4.6 moves by about 24 minutes, so a batch that never passes a couple of million cells per gram is shown acidifying on close to a normal schedule. Treat the pH curve as a typical trajectory for this starter ratio and temperature, not as this batch's acid production. Driving acidification from the modeled cell count would be a different model and needs its own fit.
+                    </div>
                     <ul class="driver-definition-list">
-                        <li><strong>Solid magenta line:</strong> modeled pH trajectory during incubation. It drops as realized coculture growth accumulates and slows further growth later in fermentation.</li>
+                        <li><strong>Solid magenta line:</strong> modeled pH trajectory during incubation, taken from the published backbone. It slows further growth later in fermentation through the low-pH terms below.</li>
                         <li><strong>Dashed guide at pH 4.6:</strong> literature-facing reference threshold. Ge et al. compared time to reach pH 4.6 across starter ratios, so this guide is used in the validation table.</li>
                         <li><strong>Species response:</strong> the model makes <em>S. thermophilus</em> more pH-sensitive than <em>L. bulgaricus</em> at low pH so acidification and final viability are not treated as the same outcome.</li>
                     </ul>
@@ -459,7 +465,7 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                             <li><strong>pH_inf:</strong> fitted terminal incubation pH for the displayed ratio, temperature, substrate mode, and inoculum level.</li>
                         </ul>
                         <div class="driver-panel-copy">
-                            In the estimator, <code>mu</code>, <code>lambda</code>, and <code>pH_inf</code> are driven by a fitted response surface over temperature, starter ratio, substrate mode, and inoculum strength. The resulting pH curve then feeds back into the species growth step through species-specific low-pH inhibition, so the pH model affects both the chart and the final CFU estimates.
+                            In the estimator, <code>mu</code>, <code>lambda</code>, and <code>pH_inf</code> are driven by a fitted response surface over temperature, starter ratio, substrate mode, and inoculum strength. The resulting pH curve feeds forward into the species growth step through species-specific low-pH inhibition, so the pH model affects both the chart and the final CFU estimates. The coupling runs one way only: the modeled cell count never changes the pH curve.
                         </div>
                         <div class="driver-panel-copy">
                             Scope: incubation-phase fitting plus refrigerated post-acidification pH drift. Refrigerated CFU retention is handled by a separate published retention envelope, and the pH-growth feedback is not yet a full Baranyi-Roberts plus Rosso/cardinal coupled model.
@@ -525,12 +531,12 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                 </details>
 
                 <details class="driver-panel">
-                    <summary>Substrate / Driver Proxy</summary>
+                    <summary>Growth Headroom / Driver Proxy</summary>
                     <div class="driver-panel-copy">
                         Model-driver view only. These are internal model quantities, not direct laboratory assay outputs.
                     </div>
                     <ul class="driver-definition-list">
-                        <li><strong>Orange line:</strong> internal substrate reserve proxy (%). It represents the remaining fraction of modeled accessible fermentation headroom. It is conceptually tied to nutrient-limited batch-growth ideas, but it is not a direct lactose concentration measurement.</li>
+                        <li><strong>Orange line:</strong> unused growth headroom (%). It is the fraction of the modeled log-growth amplitude not yet spent, not a quantity of lactose and not a measurement of one. Because the unspent part carries over to the next step, this term and the low-pH term change how fast the population gets to its plateau, never where the plateau is: with enough time the count arrives at the same endpoint whatever these two do. If low pH is meant to cap the final count rather than delay it, that has to lower the ceiling or add a death term, which this model does not do.</li>
                         <li><strong>Green dashed line:</strong> internal growth-limitation factor (%). It is a dimensionless multiplier applied to the unconstrained next-step growth increment. `100%` means no substrate-based suppression; `0%` means full suppression of the next-step increment. This is conceptually analogous to substrate-limitation terms used in Monod-type and Logistic-Monod growth models, but it is not itself a direct Monod fit.</li>
                         <li><strong>Lactose-hydrolyzed milk:</strong> changes accessibility and late-stage constraint behavior in a directional, literature-informed way, mainly to reflect the reported increase in <em>L. bulgaricus</em> cell numbers in hydrolyzed milk coculture.</li>
                     </ul>
@@ -550,7 +556,7 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                         </ul>
                     </div>
                     <div class="chart-shell compact-chart-shell">
-                        <svg id="substrateChart" viewBox="0 0 900 320" role="img" aria-label="Substrate proxy chart"></svg>
+                        <svg id="substrateChart" viewBox="0 0 900 320" role="img" aria-label="Growth headroom and limitation chart"></svg>
                     </div>
                 </details>
 

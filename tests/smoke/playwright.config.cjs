@@ -47,6 +47,7 @@ module.exports = defineConfig({
     'linear-thermal-expansion.spec.cjs',
     'pinout-references.spec.cjs',
     'yogurt-cfu-estimator.spec.cjs',
+    'yogurt-cfu-model.spec.cjs',
     'linear-regression.spec.cjs',
     'crypto-lab.spec.cjs',
     'meeting-planner-disclaimer.spec.cjs',

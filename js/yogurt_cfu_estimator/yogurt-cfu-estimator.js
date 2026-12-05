@@ -1,5 +1,14 @@
-import { DEFAULT_EXAMPLE, STARTER_PRESETS } from "./yogurt-presets.js";
-import { buildCsv, buildUncertaintyBands, PH_MODEL_COEFFICIENTS, runYogurtEstimate, STORAGE_PHASE_COEFFICIENTS } from "./yogurt-model.js";
+import { DEFAULT_EXAMPLE, DETECTION_LIMIT_CFU_PER_G, MAX_INCUBATION_HOURS, STARTER_PRESETS, SUPPORTED_TEMPERATURE_C } from "./yogurt-presets.js";
+import {
+    buildCsv,
+    buildUncertaintyBands,
+    computeViabilityCeilingPenaltyLog,
+    evaluateTemperatureSupport,
+    findTimeToPh,
+    PH_MODEL_COEFFICIENTS,
+    runYogurtEstimate,
+    STORAGE_PHASE_COEFFICIENTS
+} from "./yogurt-model.js";
 import { STORAGE_RETENTION_COEFFICIENTS, TEXTURE_PROXY_COEFFICIENTS } from "./yogurt-fit-data.js";
 import { evaluateLiteratureChecks } from "./yogurt-validation.js";
 
@@ -53,6 +62,7 @@ const dom = {
     textureCoefficientBody: document.getElementById("textureCoefficientBody"),
     phModelParameterBody: document.getElementById("phModelParameterBody"),
     phModelDriverBody: document.getElementById("phModelDriverBody"),
+    temperatureGateNotice: document.getElementById("temperatureGateNotice"),
     warningList: document.getElementById("warningList"),
     literatureChecksBody: document.getElementById("literatureChecksBody")
 };
@@ -203,6 +213,11 @@ function recompute() {
 }
 
 function renderEstimate(estimate, uncertainty, formValues) {
+    renderTemperatureGate(estimate);
+    if (estimate.temperatureSupport && !estimate.temperatureSupport.supported) {
+        renderUnsupportedTemperature(estimate, formValues);
+        return;
+    }
     dom.initialTotalValue.textContent = `${formatCfu(estimate.initialTotal)} CFU/g`;
     dom.initialTotalLog.textContent = `log10 = ${estimate.initialTotalLog10.toFixed(2)}`;
     dom.finalTotalValue.textContent = `${formatCfu(estimate.finalTotal)} CFU/g`;
@@ -214,9 +229,7 @@ function renderEstimate(estimate, uncertainty, formValues) {
     dom.finalBandValue.textContent = `${formatCfu(uncertainty.finalTotal.low)} -> ${formatCfu(uncertainty.finalTotal.high)}`;
     dom.finalBandMeta.textContent = `Likely = ${formatCfu(uncertainty.finalTotal.likely)} CFU/g`;
     dom.finalPhValue.textContent = estimate.finalPh.toFixed(2);
-    dom.finalPhMeta.textContent = estimate.timeToPh46Hr != null
-        ? `Reached pH 4.6 at ${formatTime(estimate.timeToPh46Hr)}`
-        : "Did not reach pH 4.6 within the modeled incubation window";
+    dom.finalPhMeta.textContent = describeTimeToPh46(estimate);
     dom.storedPhValue.textContent = estimate.storageFinalPh.toFixed(2);
     dom.storedPhMeta.textContent = estimate.storageDays > 0
         ? `After ${formatStorageDay(estimate.storageDays)} refrigerated storage`
@@ -257,6 +270,56 @@ function renderEstimate(estimate, uncertainty, formValues) {
     renderSubstrateChart(estimate);
     renderStorageChart(estimate);
     renderStorageCfuChart(estimate);
+}
+
+// The time to pH 4.6 carries the same fit error as the final pH, so it is
+// reported as a range. A null late bound means the slower curve does not get
+// there inside the incubation entered.
+function describeTimeToPh46(estimate) {
+    const band = estimate.timeToPh46BandHr;
+    if (estimate.timeToPh46Hr == null) {
+        return "Did not reach pH 4.6 within the modeled incubation window";
+    }
+    if (!band) {
+        return `Reached pH 4.6 at ${formatTime(estimate.timeToPh46Hr)}`;
+    }
+    const spread = `+/- ${formatFixed(band.rmse, 2)} pH fit error`;
+    if (band.late == null) {
+        return `Reached pH 4.6 at ${formatTime(estimate.timeToPh46Hr)}, but may not reach 4.6 in the time entered (${spread})`;
+    }
+    return `Reached pH 4.6 at ${formatTime(estimate.timeToPh46Hr)}; ${formatTime(band.early)} to ${formatTime(band.late)} across the ${spread}`;
+}
+
+function renderTemperatureGate(estimate) {
+    if (!dom.temperatureGateNotice) return;
+    const support = estimate?.temperatureSupport;
+    const unsupported = support && !support.supported;
+    dom.temperatureGateNotice.classList.toggle("hidden", !unsupported);
+    dom.temperatureGateNotice.textContent = unsupported ? support.message : "";
+}
+
+// Outside the fitted band the batch arithmetic is still shown and every
+// modeled figure reads "--". See SUPPORTED_TEMPERATURE_C in yogurt-presets.js.
+function renderUnsupportedTemperature(estimate, formValues) {
+    renderFailure();
+    dom.initialTotalValue.textContent = `${formatCfu(estimate.initialTotal)} CFU/g`;
+    dom.initialTotalLog.textContent = `log10 = ${formatFixed(estimate.initialTotalLog10, 2)}`;
+    dom.batchMassValue.textContent = formatMass(estimate.batchMassG);
+    dom.starterLoadingValue.textContent = formatPercentFraction(estimate.starterG / Math.max(estimate.milkG, 1e-9), 2);
+    dom.starterLoadingMeta.textContent = `Starter:milk = ${formatStarterToMilkRatio(estimate.starterG, estimate.milkG)} by mass`;
+    dom.uncertaintyBandNote.textContent = estimate.temperatureSupport.message;
+    dom.speciesTableBody.innerHTML = estimate.speciesResults.map((species) => `
+        <tr>
+            <td><span class="species-chip" style="--chip-color:${species.color}">${species.label}</span></td>
+            <td>${formatCfu(species.initialCfuPerG)}</td>
+            <td>--</td>
+            <td>--</td>
+            <td>--</td>
+            <td>--</td>
+        </tr>
+    `).join("");
+    renderWarnings(estimate.warnings);
+    renderLiteratureChecks(formValues);
 }
 
 function renderFailure() {
@@ -1091,6 +1154,10 @@ function downloadCsv() {
         setStatus("No estimate available for CSV export.", "error");
         return;
     }
+    if (!state.estimate.temperatureSupport?.supported) {
+        setStatus(`There is nothing to export: the model reports no figures outside ${SUPPORTED_TEMPERATURE_C.minC} to ${SUPPORTED_TEMPERATURE_C.maxC} C.`, "error");
+        return;
+    }
     const csv = buildCsv(state.estimate);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1163,7 +1230,11 @@ function setStatus(message, type = "") {
 }
 
 function formatCfu(value) {
-    if (!Number.isFinite(value) || value <= 0) return "0";
+    if (value === null || value === undefined) return "--";
+    if (Number.isNaN(value)) return "--";
+    if (value === -Infinity || value <= 0) return "0";
+    if (!Number.isFinite(value)) return "--";
+    if (value < DETECTION_LIMIT_CFU_PER_G) return `below ${DETECTION_LIMIT_CFU_PER_G} (none expected)`;
     const exponent = Math.floor(Math.log10(value));
     if (exponent >= 2 || exponent <= -2) {
         const mantissa = value / Math.pow(10, exponent);
@@ -1226,6 +1297,7 @@ function safeLog10(value) {
 }
 
 function formatTime(valueHr) {
+    if (!Number.isFinite(valueHr)) return "--";
     const totalMinutes = Math.round(valueHr * 60);
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
@@ -1320,3 +1392,17 @@ function escapeAttribute(value) {
 function escapeSvgText(value) {
     return escapeHtml(value);
 }
+
+// Pure model surface for the spec. The page scrapes nothing from here.
+window.YogurtEstimator = {
+    runYogurtEstimate,
+    buildUncertaintyBands,
+    buildCsv,
+    findTimeToPh,
+    evaluateTemperatureSupport,
+    computeViabilityCeilingPenaltyLog,
+    DEFAULT_EXAMPLE,
+    SUPPORTED_TEMPERATURE_C,
+    MAX_INCUBATION_HOURS,
+    DETECTION_LIMIT_CFU_PER_G
+};

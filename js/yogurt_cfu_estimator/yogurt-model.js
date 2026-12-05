@@ -1,4 +1,12 @@
-import { SPECIES_ORDER, SPECIES_PRESETS, STARTER_PRESETS } from "./yogurt-presets.js";
+import {
+    DETECTION_LIMIT_CFU_PER_G,
+    MAX_INCUBATION_HOURS,
+    SPECIES_ORDER,
+    SPECIES_PRESETS,
+    STARTER_PRESETS,
+    SUPPORTED_TEMPERATURE_C,
+    VIABILITY_PENALTY_REFERENCE_C
+} from "./yogurt-presets.js";
 import {
     buildStorageBackboneSeries,
     evaluateStorageCfuRetention,
@@ -118,6 +126,115 @@ const SUBSTRATE_PRESETS = {
 
 const PH_REFERENCE_TARGET = PH_MODEL_COEFFICIENTS.referenceTargetPh;
 
+// A normal household inoculation is 1 to 5% of the batch by mass. Above this
+// the batch is mostly finished yogurt and its acid is unmodeled.
+const STARTER_SHARE_WARNING_FRACTION = 0.1;
+
+export { DETECTION_LIMIT_CFU_PER_G, MAX_INCUBATION_HOURS, SUPPORTED_TEMPERATURE_C };
+
+export function evaluateTemperatureSupport(temperatureC) {
+    const { minC, maxC, fittedAtC } = SUPPORTED_TEMPERATURE_C;
+    const supported = Number.isFinite(temperatureC) && temperatureC >= minC && temperatureC <= maxC;
+    return {
+        supported,
+        minC,
+        maxC,
+        fittedAtC,
+        temperatureC,
+        message: supported
+            ? null
+            : `No figures are reported at ${Number.isFinite(temperatureC) ? `${temperatureC} C` : "this temperature"}. The incubation model is fitted at ${fittedAtC} C and adjusted only between ${minC} and ${maxC} C, and it has no data outside that band. Thermophilic yogurt starters do not acidify milk at refrigerator or room temperature, so a time to pH 4.6 there would be wrong in the direction that matters.`
+    };
+}
+
+// The batch arithmetic holds at any temperature, so the inoculum is still
+// reported. Everything the incubation fit produces is null.
+function buildUnsupportedTemperatureEstimate(context) {
+    const {
+        batchMassG, milkG, starterG, extraMassG, incubationHours, requestedIncubationHours,
+        storageDays, temperatureC, temperatureSupport, starterPreset, starterCfuBySpecies,
+        cocultureProfile, substrateConfig, speciesConfig, inoculumTotalCfuPerG, warnings
+    } = context;
+
+    const speciesResults = SPECIES_ORDER.map((speciesKey) => ({
+        key: speciesKey,
+        label: SPECIES_PRESETS[speciesKey].label,
+        color: SPECIES_PRESETS[speciesKey].color,
+        initialCfuPerG: (starterG * starterCfuBySpecies[speciesKey]) / batchMassG,
+        finalCfuPerG: null,
+        finalLog10: null,
+        endpointShare: null,
+        config: speciesConfig[speciesKey]
+    }));
+
+    if (milkG <= 0) warnings.push("Milk amount should be greater than zero.");
+    if (starterG <= 0) warnings.push("Starter amount should be greater than zero.");
+    warnings.push(temperatureSupport.message);
+
+    return {
+        batchMassG,
+        milkG,
+        starterG,
+        extraMassG,
+        incubationHours,
+        requestedIncubationHours,
+        temperatureC,
+        temperatureSupport,
+        starterMode: starterPreset.key,
+        starterPresetLabel: starterPreset.label,
+        starterSplit: cocultureProfile.split,
+        ratioProfile: cocultureProfile,
+        substrateMode: substrateConfig.key,
+        substrateLabel: substrateConfig.label,
+        starterCfuBySpecies,
+        initialTotal: inoculumTotalCfuPerG,
+        initialTotalLog10: safeLog10(inoculumTotalCfuPerG),
+        finalTotal: null,
+        finalTotalLog10: null,
+        initialPh: null,
+        finalPh: null,
+        storageDays,
+        storedTotal: null,
+        storedTotalLog10: null,
+        storageLogDelta: null,
+        storageFinalPh: null,
+        storageDeltaPh: null,
+        storageSeries: [],
+        textureProxy: null,
+        storedSpeciesResults: speciesResults.map((item) => ({
+            key: item.key,
+            label: item.label,
+            color: item.color,
+            finalCfuPerG: null,
+            finalLog10: null,
+            endpointShare: null
+        })),
+        phReferenceTarget: PH_REFERENCE_TARGET,
+        timeToPh46Hr: null,
+        timeToPh46BandHr: null,
+        belowDetectionLimit: false,
+        detectionLimitCfuPerG: DETECTION_LIMIT_CFU_PER_G,
+        dominantSpecies: null,
+        displayedDominantSpecies: null,
+        speciesResults,
+        series: [],
+        warnings: dedupeWarnings(warnings),
+        assumptions: {
+            milkDensityGPerML: MILK_DENSITY_G_PER_ML,
+            starterDensityGPerML: STARTER_DENSITY_G_PER_ML,
+            substrateMode: substrateConfig.label,
+            cocultureProfile,
+            pHModel: null,
+            storageModel: null,
+            textureModel: null
+        }
+    };
+}
+
+function formatHours(hours) {
+    return `${Number(hours).toLocaleString("en-US", { maximumFractionDigits: 2 })} hr`;
+}
+
 export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERNAL_MODEL_ADJUSTMENTS) {
     const warnings = [];
     const modelAdjustments = normalizeInternalModelAdjustments(internalAdjustments);
@@ -126,16 +243,12 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
     const starterG = toStarterGrams(rawInput.starterAmount, rawInput.starterUnit);
     const extraMassG = clampNonNegative(rawInput.extraMassG);
     const batchMassG = milkG + starterG + extraMassG;
-    const incubationHours = clampNonNegative(rawInput.incubationHours);
+    const requestedIncubationHours = clampNonNegative(rawInput.incubationHours);
+    const incubationHours = Math.min(requestedIncubationHours, MAX_INCUBATION_HOURS);
     const storageDays = clampNonNegative(rawInput.storageDays);
     const temperatureC = Number(rawInput.temperatureC);
     const starterPreset = STARTER_PRESETS[rawInput.starterMode] || STARTER_PRESETS.storeYogurt;
     const starterCfuBySpecies = buildStarterCfuBySpecies(rawInput, starterPreset);
-    const cocultureProfile = buildCocultureProfile(starterCfuBySpecies);
-    const speciesConfig = buildSpeciesConfig(rawInput, cocultureProfile);
-    const substrateConfig = buildSubstrateConfig(rawInput, milkG, extraMassG, cocultureProfile, modelAdjustments.reserveBias);
-    const phConfig = buildPhConfig(temperatureC, cocultureProfile, substrateConfig, starterG, batchMassG, starterCfuBySpecies);
-
     if (!Number.isFinite(batchMassG) || batchMassG <= 0) {
         throw new Error("Batch mass must be greater than zero.");
     }
@@ -143,6 +256,40 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
         throw new Error("Temperature must be a valid number.");
     }
 
+    const cocultureProfile = buildCocultureProfile(starterCfuBySpecies);
+    const speciesConfig = buildSpeciesConfig(rawInput, cocultureProfile);
+    const substrateConfig = buildSubstrateConfig(rawInput, milkG, extraMassG, cocultureProfile, modelAdjustments.reserveBias);
+    const temperatureSupport = evaluateTemperatureSupport(temperatureC);
+    const inoculumTotalCfuPerG = (starterG * sum(Object.values(starterCfuBySpecies))) / batchMassG;
+
+    // Outside the fitted band the model has no incubation data, so it reports
+    // the batch arithmetic and nothing else. See SUPPORTED_TEMPERATURE_C.
+    if (!temperatureSupport.supported) {
+        return buildUnsupportedTemperatureEstimate({
+            batchMassG,
+            milkG,
+            starterG,
+            extraMassG,
+            incubationHours,
+            requestedIncubationHours,
+            storageDays,
+            temperatureC,
+            temperatureSupport,
+            starterPreset,
+            starterCfuBySpecies,
+            cocultureProfile,
+            substrateConfig,
+            speciesConfig,
+            inoculumTotalCfuPerG,
+            warnings
+        });
+    }
+
+    const phConfig = buildPhConfig(temperatureC, cocultureProfile, substrateConfig, starterG, batchMassG, starterCfuBySpecies);
+
+    if (requestedIncubationHours > MAX_INCUBATION_HOURS) {
+        warnings.push(`Incubation time is clamped to ${MAX_INCUBATION_HOURS} hr, the longest the modeled series covers. The entered ${formatHours(requestedIncubationHours)} is not modeled.`);
+    }
     if (milkG <= 0) warnings.push("Milk amount should be greater than zero.");
     if (starterG <= 0) warnings.push("Starter amount should be greater than zero.");
     if (incubationHours > 24) warnings.push("Incubation time is quite long for yogurt; endpoint estimates become less reliable.");
@@ -161,11 +308,9 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
     if (cocultureProfile.extremeRatio) {
         warnings.push("Starter split is highly skewed; classical coculture estimates become less reliable at extreme ratios.");
     }
-    if (temperatureC >= 50) {
-        warnings.push("Thermal kill safeguard is active. Above about 50 C, these starter cultures should be treated as heat-injured rather than actively fermenting.");
-    }
-    if (temperatureC >= 72) {
-        warnings.push("This temperature is in milk heat-treatment territory. Final viable counts should collapse rather than resemble yogurt fermentation.");
+    const starterShare = starterG / batchMassG;
+    if (starterShare > STARTER_SHARE_WARNING_FRACTION) {
+        warnings.push(`Starter is ${(starterShare * 100).toFixed(0)}% of the batch by mass, well above a normal 1 to 5% inoculation. The starting pH is held at the fresh-milk value whatever the share, so the acid already in a large amount of finished yogurt is not accounted for and acidification is modeled from too high a pH.`);
     }
 
     const series = buildTimeSeries({
@@ -203,6 +348,16 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
         SPECIES_ORDER.map((speciesKey) => [speciesKey, lastPoint.species[speciesKey]])
     );
     const timeToPh46Hr = findTimeToPh(series, PH_REFERENCE_TARGET);
+    // The same fit RMSE that bands the final pH applies to the time to reach
+    // 4.6. Shifting the curve by the RMSE is equivalent to moving the target
+    // the other way, so the later bound reads off the lower target.
+    const phFitRmse = phConfig.fitResiduals.inRange.rmse;
+    const timeToPh46BandHr = {
+        rmse: phFitRmse,
+        early: findTimeToPh(series, PH_REFERENCE_TARGET + phFitRmse),
+        likely: timeToPh46Hr,
+        late: findTimeToPh(series, PH_REFERENCE_TARGET - phFitRmse)
+    };
     const storagePhase = buildStoragePhase({
         storageDays,
         finalPh,
@@ -296,6 +451,11 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
         })),
         phReferenceTarget: PH_REFERENCE_TARGET,
         timeToPh46Hr,
+        timeToPh46BandHr,
+        temperatureSupport,
+        requestedIncubationHours,
+        belowDetectionLimit: finalTotal < DETECTION_LIMIT_CFU_PER_G,
+        detectionLimitCfuPerG: DETECTION_LIMIT_CFU_PER_G,
         dominantSpecies,
         displayedDominantSpecies,
         speciesResults: speciesResults.map((item) => ({
@@ -373,7 +533,7 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
 export function buildCsv(estimate) {
     const scopeNote = "Exploratory estimate only; not food safety advice; no warranty or liability; verify independently.";
     const lines = [
-        ["phase", "time_hr", "storage_day", "total_cfu_per_g", "total_log10_cfu_per_g", "st_cfu_per_g", "lb_cfu_per_g", "modeled_ph", "substrate_remaining_pct", "driver_multiplier_pct", "acidification_progress_pct", "storage_delta_ph", "storage_reference_delta_ph", "st_storage_delta_log10", "lb_storage_delta_log10", "model_scope_note"]
+        ["phase", "time_hr", "storage_day", "total_cfu_per_g", "total_log10_cfu_per_g", "st_cfu_per_g", "lb_cfu_per_g", "modeled_ph", "growth_headroom_unused_pct", "driver_multiplier_pct", "acidification_progress_pct", "storage_delta_ph", "storage_reference_delta_ph", "st_storage_delta_log10", "lb_storage_delta_log10", "model_scope_note"]
     ];
 
     estimate.series.forEach((point) => {
@@ -481,7 +641,11 @@ export function findTimeToPh(series, targetPh) {
 
 function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, starterCfuBySpecies, speciesConfig, substrateConfig, phConfig }) {
     const timeStepHr = 0.25;
-    const steps = Math.max(4, Math.min(288, Math.ceil(durationHr / timeStepHr) || 4));
+    // Build the series from the duration actually entered. A fixed minimum of
+    // four steps repeated the endpoint, so 0.5 hr gave 0, 0.25, 0.5, 0.5, 0.5.
+    const steps = durationHr <= 0
+        ? 0
+        : Math.min(Math.ceil(MAX_INCUBATION_HOURS / timeStepHr), Math.max(1, Math.ceil(durationHr / timeStepHr)));
     const data = [];
     const initialSpecies = {};
     const previousSpecies = {};
@@ -495,7 +659,10 @@ function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, start
         initialLogs[speciesKey] = safeLog10(initialCfuPerG);
     });
 
+    // A species that was never inoculated consumes nothing. It used to add its
+    // whole log amplitude here, inflating the substrate reserve for everyone.
     const demandCapacity = Math.max(0.5, SPECIES_ORDER.reduce((sum, speciesKey) => {
+        if (!(initialSpecies[speciesKey] > 0)) return sum;
         const config = speciesConfig[speciesKey];
         const amplitude = Math.max(0, config.lMax - initialLogs[speciesKey]);
         return sum + amplitude * (config.substrateDemandWeight ?? 1);
@@ -513,6 +680,13 @@ function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, start
 
         SPECIES_ORDER.forEach((speciesKey) => {
             const config = speciesConfig[speciesKey];
+
+            // No cells in means no cells out, at every step.
+            if (!(initialSpecies[speciesKey] > 0)) {
+                species[speciesKey] = 0;
+                return;
+            }
+
             const intrinsicCfuPerG = computeIntrinsicCfuPerG(initialSpecies[speciesKey], timeHr, temperatureC, config);
 
             if (index === 0) {
@@ -603,8 +777,11 @@ function buildStoragePhase({ storageDays, finalPh, ratioStToLb, finalSpecies }) 
                 ratioStToLb
             });
             retention[speciesKey] = speciesRetention;
+            // Refrigerated storage retains or loses cells. It never adds them,
+            // which the retention envelope could do by a small positive delta.
+            const retainedDeltaLog10 = Math.min(0, speciesRetention.deltaLog10);
             species[speciesKey] = startingCfu > 0
-                ? Math.pow(10, Math.max(-300, safeLog10(startingCfu) + speciesRetention.deltaLog10))
+                ? Math.pow(10, Math.max(-300, safeLog10(startingCfu) + retainedDeltaLog10))
                 : 0;
         });
         const totalCfuPerG = sum(Object.values(species));
@@ -661,15 +838,38 @@ function computeStorageFermentationEligibility(finalPh, finalTotalCfuPerG) {
     return Math.min(pHCompletion, viableCompletion);
 }
 
-function buildStarterCfuBySpecies(rawInput, starterPreset) {
+// Resolve a starter field to the number the model will use: the entered value
+// when it parses, the preset otherwise. An entered zero is a zero, not a
+// blank, so a species can be left out deliberately. The uncertainty scenarios
+// scale what this returns, which is why they used to collapse to a point when
+// a field was cleared: they were scaling the empty string.
+function resolveStarterCfuInput(rawInput, starterPreset) {
     if (starterPreset.mode === "species") {
+        const presetSpecies = starterPreset.speciesCfuPerG || {};
         return {
-            st: clampNonNegative(rawInput.starterCfuSt),
-            lb: clampNonNegative(rawInput.starterCfuLb)
+            mode: "species",
+            st: resolveNumericInput(rawInput.starterCfuSt, presetSpecies.st ?? 0),
+            lb: resolveNumericInput(rawInput.starterCfuLb, presetSpecies.lb ?? 0)
         };
     }
+    return {
+        mode: "total",
+        total: resolveNumericInput(rawInput.starterCfuTotal, starterPreset.starterCfuPerG ?? 0)
+    };
+}
 
-    const totalStarterCfu = clampNonNegative(rawInput.starterCfuTotal || starterPreset.starterCfuPerG);
+function resolveNumericInput(value, fallback) {
+    const numeric = parseFlexibleNumber(value);
+    return Number.isFinite(numeric) ? Math.max(0, numeric) : Math.max(0, fallback);
+}
+
+function buildStarterCfuBySpecies(rawInput, starterPreset) {
+    const resolved = resolveStarterCfuInput(rawInput, starterPreset);
+    if (resolved.mode === "species") {
+        return { st: resolved.st, lb: resolved.lb };
+    }
+
+    const totalStarterCfu = resolved.total;
     const split = normalizeSplit({
         st: parseFlexibleNumber(rawInput.splitStPercent) / 100,
         lb: parseFlexibleNumber(rawInput.splitLbPercent) / 100
@@ -851,15 +1051,18 @@ function computeIntrinsicCfuPerG(initialCfuPerG, timeHr, temperatureC, config) {
     }
 
     const l0 = safeLog10(initialCfuPerG);
-    const amplitude = Math.max(0, config.lMax - l0);
+    // Temperature lowers the carrying capacity, it does not scale how far the
+    // population travels toward it. Scaling the amplitude made the plateau a
+    // property of the inoculum, so a weak starter stopped short forever.
+    const lMaxEffective = config.lMax - computeViabilityCeilingPenaltyLog(temperatureC, config);
+    const amplitude = Math.max(0, lMaxEffective - l0);
     if (amplitude <= 0 || timeHr <= 0) {
         return initialCfuPerG;
     }
 
     const growthTempFactor = Math.max(0.05, Math.exp(-0.5 * Math.pow((temperatureC - config.optimumC) / config.sigmaC, 2)));
-    const viabilityTempFactor = computeViabilityTempFactor(temperatureC, config);
     const thermalProfile = computeThermalProfile(timeHr, temperatureC, config);
-    const effectiveAmplitude = Math.max(0, amplitude * viabilityTempFactor * thermalProfile.amplitudeFactor);
+    const effectiveAmplitude = Math.max(0, amplitude * thermalProfile.amplitudeFactor);
     if (effectiveAmplitude <= 0) {
         return initialCfuPerG * thermalProfile.survivalFraction;
     }
@@ -870,9 +1073,17 @@ function computeIntrinsicCfuPerG(initialCfuPerG, timeHr, temperatureC, config) {
     return Math.pow(10, log10CfuPerG) * thermalProfile.survivalFraction;
 }
 
-function computeViabilityTempFactor(temperatureC, config) {
-    const rawFactor = Math.exp(-0.5 * Math.pow((temperatureC - config.viabilityOptimumC) / config.viabilitySigmaC, 2));
-    return Math.max(config.viabilityFloor ?? 0.5, rawFactor);
+// How far the plateau drops, in log10 CFU/g, as temperature leaves the
+// viability optimum. Normalized so the penalty at the reference temperature
+// is exactly the stated constant; see the note in yogurt-presets.js for what
+// is sourced and what is not.
+export function computeViabilityCeilingPenaltyLog(temperatureC, config) {
+    const penaltyAtReference = config.viabilityCeilingPenaltyLogAtReference ?? 0;
+    const maxPenalty = config.viabilityCeilingPenaltyMaxLog ?? penaltyAtReference;
+    const shape = 1 - gaussian(temperatureC, config.viabilityOptimumC, config.viabilitySigmaC);
+    const referenceShape = 1 - gaussian(VIABILITY_PENALTY_REFERENCE_C, config.viabilityOptimumC, config.viabilitySigmaC);
+    if (referenceShape <= 1e-9) return 0;
+    return clamp(penaltyAtReference * (shape / referenceShape), 0, maxPenalty);
 }
 
 function computePhGrowthFactor(modeledPh, config) {
@@ -951,8 +1162,9 @@ function toMilkGrams(value, unit) {
         case "quart":
             return numeric * 946.353 * MILK_DENSITY_G_PER_ML;
         case "fl_oz":
-        default:
             return numeric * 29.5735 * MILK_DENSITY_G_PER_ML;
+        default:
+            throw new Error(`Unknown milk unit "${unit}".`);
     }
 }
 
@@ -966,8 +1178,9 @@ function toStarterGrams(value, unit) {
         case "tbsp":
             return numeric * 14.7868 * STARTER_DENSITY_G_PER_ML;
         case "tsp":
-        default:
             return numeric * 4.92892 * STARTER_DENSITY_G_PER_ML;
+        default:
+            throw new Error(`Unknown starter unit "${unit}".`);
     }
 }
 
@@ -989,8 +1202,12 @@ function cloneSpeciesMap(speciesMap) {
     return clone;
 }
 
+// Zero cells is negative infinity on a log scale, not zero. Returning 0 made
+// an absent species read as 1 CFU/g and a collapsed count read as 1 CFU/g
+// after having read as 10^-33.
 function safeLog10(value) {
-    if (!Number.isFinite(value) || value <= 0) return 0;
+    if (!Number.isFinite(value)) return NaN;
+    if (value <= 0) return -Infinity;
     return Math.log10(value);
 }
 
@@ -1062,11 +1279,13 @@ function applyUncertaintyScenario(rawInput, scenario) {
     adjusted.stLmax = offsetInputValue(rawInput.stLmax, scenario.lMaxOffset);
     adjusted.lbLmax = offsetInputValue(rawInput.lbLmax, scenario.lMaxOffset);
 
-    if ((rawInput.starterMode || STARTER_PRESETS.storeYogurt.key) === "manualSpecies") {
-        adjusted.starterCfuSt = scaleScientificInput(rawInput.starterCfuSt, scenario.starterFactor);
-        adjusted.starterCfuLb = scaleScientificInput(rawInput.starterCfuLb, scenario.starterFactor);
+    const starterPreset = STARTER_PRESETS[rawInput.starterMode] || STARTER_PRESETS.storeYogurt;
+    const resolved = resolveStarterCfuInput(rawInput, starterPreset);
+    if (resolved.mode === "species") {
+        adjusted.starterCfuSt = scaleResolvedCfu(resolved.st, scenario.starterFactor);
+        adjusted.starterCfuLb = scaleResolvedCfu(resolved.lb, scenario.starterFactor);
     } else {
-        adjusted.starterCfuTotal = scaleScientificInput(rawInput.starterCfuTotal, scenario.starterFactor);
+        adjusted.starterCfuTotal = scaleResolvedCfu(resolved.total, scenario.starterFactor);
     }
 
     return {
@@ -1082,9 +1301,8 @@ function runUncertaintyScenarioEstimate(rawInput, scenario) {
     return runYogurtEstimate(adjustedInput, internalAdjustments);
 }
 
-function scaleScientificInput(value, factor) {
-    const numeric = clampNonNegative(value);
-    return numeric > 0 ? String(numeric * factor) : String(value ?? "");
+function scaleResolvedCfu(resolvedValue, factor) {
+    return String(Math.max(0, resolvedValue) * factor);
 }
 
 function scaleInputValue(value, factor) {
