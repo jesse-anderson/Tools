@@ -22,10 +22,6 @@ export const SPECIES_PRESETS = {
         lMax: 8.9,
         optimumC: 41.0,
         sigmaC: 4.5,
-        viabilityOptimumC: 37,
-        viabilitySigmaC: 6,
-        viabilityCeilingPenaltyLogAtReference: 1.03,
-        viabilityCeilingPenaltyMaxLog: 2.1,
         acidificationWeight: 1.18,
         phSoftStart: 5,
         phHardFloor: 4.15,
@@ -53,10 +49,6 @@ export const SPECIES_PRESETS = {
         lMax: 8.6,
         optimumC: 43.5,
         sigmaC: 4.5,
-        viabilityOptimumC: 37,
-        viabilitySigmaC: 6,
-        viabilityCeilingPenaltyLogAtReference: 0.74,
-        viabilityCeilingPenaltyMaxLog: 1.6,
         acidificationWeight: 0.92,
         phSoftStart: 4.75,
         phHardFloor: 3.95,
@@ -86,7 +78,7 @@ export const SPECIES_PRESETS = {
 export const SUPPORTED_TEMPERATURE_C = Object.freeze({
     minC: Math.max(...SPECIES_ORDER.map((key) => SPECIES_PRESETS[key].validTempMinC)),
     maxC: Math.min(...SPECIES_ORDER.map((key) => SPECIES_PRESETS[key].validTempMaxC)),
-    fittedAtC: VIABILITY_PENALTY_REFERENCE_C
+    fittedAtC: 42
 });
 
 // The series holds quarter-hour steps, so a longer incubation silently kept
@@ -147,6 +139,7 @@ export const DEFAULT_EXAMPLE = {
     incubationHours: 8,
     storageDays: 10,
     temperatureC: 42,
+    milkInitialPh: 6.65,
     stLagHr: SPECIES_PRESETS.st.lagHr,
     stMuOpt: SPECIES_PRESETS.st.muOpt,
     stLmax: SPECIES_PRESETS.st.lMax,

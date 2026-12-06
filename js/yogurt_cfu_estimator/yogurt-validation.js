@@ -111,11 +111,10 @@ function evaluatePublishedBackboneResidualCheck() {
 }
 
 function evaluateFreshYogurtRangeCheck(formValues) {
-    const estimate = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const estimate = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * 0.5,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * 0.5,
+        initialPh: 6.65,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "standardMilk"
@@ -158,11 +157,9 @@ function evaluateDanEndpointFloorCheck(formValues) {
 
     ratios.forEach((ratio) => {
         const total = ratio.lb + ratio.st;
-        const estimate = runFixtureEstimate(formValues, {
-            starterMode: "manualTotal",
-            starterCfuTotal: "1E8",
-            splitStPercent: String((100 * ratio.st) / total),
-            splitLbPercent: String((100 * ratio.lb) / total),
+        const estimate = runStudyFixture(formValues, {
+            ...danInoculum(ratio.st / ratio.lb),
+            initialPh: STUDY_INOCULUM_CFU_PER_ML.dan.initialPh,
             incubationHours: "8",
             temperatureC: "42",
             substrateMode: "standardMilk"
@@ -186,20 +183,18 @@ function evaluateDanEndpointFloorCheck(formValues) {
 }
 
 function evaluateLinaresAcidificationAnchorCheck(formValues) {
-    const fiveHour = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const fiveHour = runStudyFixture(formValues, {
+        stCfuPerMl: STUDY_INOCULUM_CFU_PER_ML.linares.st,
+        lbCfuPerMl: STUDY_INOCULUM_CFU_PER_ML.linares.lb,
+        initialPh: STUDY_INOCULUM_CFU_PER_ML.linares.initialPh,
         incubationHours: "5",
         temperatureC: "42",
         substrateMode: "standardMilk"
     });
-    const eightHour = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const eightHour = runStudyFixture(formValues, {
+        stCfuPerMl: STUDY_INOCULUM_CFU_PER_ML.linares.st,
+        lbCfuPerMl: STUDY_INOCULUM_CFU_PER_ML.linares.lb,
+        initialPh: STUDY_INOCULUM_CFU_PER_ML.linares.initialPh,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "standardMilk"
@@ -223,11 +218,9 @@ function evaluateLinaresAcidificationAnchorCheck(formValues) {
 }
 
 function evaluatePopovicMixedStarterAnchorCheck(formValues) {
-    const estimate = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "33.3",
-        splitLbPercent: "66.7",
+    const estimate = runStudyFixture(formValues, {
+        ...splitInoculum(STUDY_INOCULUM_CFU_PER_ML.popovic.total, 0.5),
+        initialPh: STUDY_INOCULUM_CFU_PER_ML.popovic.initialPh,
         incubationHours: "5",
         temperatureC: "42",
         substrateMode: "standardMilk"
@@ -260,11 +253,9 @@ function evaluateGeRatioWindowCheck(formValues) {
     ];
     const sweep = ratios.map((ratio) => {
         const total = ratio.st + ratio.lb;
-        const estimate = runFixtureEstimate(formValues, {
-            starterMode: "manualTotal",
-            starterCfuTotal: "1E8",
-            splitStPercent: String((100 * ratio.st) / total),
-            splitLbPercent: String((100 * ratio.lb) / total),
+        const estimate = runStudyFixture(formValues, {
+            ...splitInoculum(STUDY_INOCULUM_CFU_PER_ML.ge.total, ratio.st / ratio.lb),
+            initialPh: STUDY_INOCULUM_CFU_PER_ML.ge.initialPh,
             incubationHours: "8",
             temperatureC: "42",
             substrateMode: "standardMilk"
@@ -295,11 +286,9 @@ function evaluateGeRatioWindowCheck(formValues) {
 }
 
 function evaluatePopovicStorageCheck(formValues) {
-    const estimate = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "33.3",
-        splitLbPercent: "66.7",
+    const estimate = runStudyFixture(formValues, {
+        ...splitInoculum(STUDY_INOCULUM_CFU_PER_ML.popovic.total, 0.5),
+        initialPh: STUDY_INOCULUM_CFU_PER_ML.popovic.initialPh,
         incubationHours: "5",
         temperatureC: "42",
         substrateMode: "standardMilk",
@@ -323,11 +312,9 @@ function evaluatePopovicStorageCheck(formValues) {
 }
 
 function evaluateGeStorageWindowCheck(formValues) {
-    const estimate = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: String((100 * 19) / 20),
-        splitLbPercent: String((100 * 1) / 20),
+    const estimate = runStudyFixture(formValues, {
+        ...splitInoculum(STUDY_INOCULUM_CFU_PER_ML.ge.total, 19),
+        initialPh: STUDY_INOCULUM_CFU_PER_ML.ge.initialPh,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "standardMilk",
@@ -349,11 +336,10 @@ function evaluateGeStorageWindowCheck(formValues) {
 }
 
 function evaluateHamannStorageRetentionCheck(formValues) {
-    const estimate = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const estimate = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * STANDARD_ST_FRACTION,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 - STANDARD_ST_FRACTION),
+        initialPh: 6.65,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "standardMilk",
@@ -402,11 +388,10 @@ function evaluateStorageCfuEnvelopeResidualCheck() {
 }
 
 function evaluateAnbukkarasiShortStorageCheck(formValues) {
-    const estimate = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const estimate = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * STANDARD_ST_FRACTION,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 - STANDARD_ST_FRACTION),
+        initialPh: 6.65,
         incubationHours: "4",
         temperatureC: "42",
         substrateMode: "standardMilk",
@@ -442,11 +427,10 @@ function evaluateAnbukkarasiShortStorageCheck(formValues) {
 }
 
 function evaluateRamchandranTextureProxyCheck(formValues) {
-    const estimate = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const estimate = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * STANDARD_ST_FRACTION,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 - STANDARD_ST_FRACTION),
+        initialPh: 6.65,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "standardMilk",
@@ -484,12 +468,12 @@ function evaluateGePhWindowCheck(formValues) {
     ];
     const sweep = ratios.map((ratio) => {
         const total = ratio.st + ratio.lb;
-        const estimate = runFixtureEstimate(formValues, {
-            starterMode: "manualTotal",
-            starterCfuTotal: "1E8",
-            splitStPercent: String((100 * ratio.st) / total),
-            splitLbPercent: String((100 * ratio.lb) / total),
-            incubationHours: "8",
+        const estimate = runStudyFixture(formValues, {
+            ...splitInoculum(STUDY_INOCULUM_CFU_PER_ML.ge.total, ratio.st / ratio.lb),
+            initialPh: STUDY_INOCULUM_CFU_PER_ML.ge.initialPh,
+            // Long enough that every ratio's time to pH 4.6 is measurable
+            // rather than censored at the window's edge.
+            incubationHours: "24",
             temperatureC: "42",
             substrateMode: "standardMilk"
         });
@@ -547,55 +531,62 @@ function evaluateTemperatureBandGateCheck(formValues) {
     };
 }
 
+// Li et al. counted cells at the end of fermentation, and fermentation at
+// 37 C takes longer than at 42 C, so comparing the two at a fixed 8 hr is not
+// comparing what they compared. This check reads each batch at its own end of
+// fermentation, the point where it reaches pH 4.6.
+function totalAtOwnEndOfFermentation(estimate) {
+    const endHr = findTimeToPh(estimate.series, 4.6);
+    if (!Number.isFinite(endHr)) return null;
+    const point = estimate.series.find((item) => item.timeHr >= endHr)
+        ?? estimate.series[estimate.series.length - 1];
+    return { endHr, totalCfuPerG: point.totalCfuPerG };
+}
+
 function evaluateLiTemperatureTrendCheck(formValues) {
-    const thirtySeven = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "66.7",
-        splitLbPercent: "33.3",
-        incubationHours: "8",
-        temperatureC: "37",
+    const fixture = (temperatureC) => runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (2 / 3),
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 / 3),
+        initialPh: 6.65,
+        // Long enough for the slower temperature to finish.
+        incubationHours: "24",
+        temperatureC: String(temperatureC),
         substrateMode: "standardMilk"
     });
-    const fortyTwo = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "66.7",
-        splitLbPercent: "33.3",
-        incubationHours: "8",
-        temperatureC: "42",
-        substrateMode: "standardMilk"
-    });
-    const status = thirtySeven.finalTotal > fortyTwo.finalTotal ? "pass" : "warn";
+    const thirtySeven = totalAtOwnEndOfFermentation(fixture(37));
+    const fortyTwo = totalAtOwnEndOfFermentation(fixture(42));
+    const status = thirtySeven && fortyTwo && thirtySeven.totalCfuPerG > fortyTwo.totalCfuPerG
+        ? "pass"
+        : "warn";
 
     return {
         id: "li-temperature-trend",
         title: "Viable LAB temperature trend check",
         reference: REFERENCE_LINKS.li2023,
-        fixture: "Fixture: 2:1 St:Lb split, 8 hr, compare 37 C vs 42 C, standard milk, 1E8 starter CFU/g.",
-        note: "Li et al. reported faster acidification at 42 C but higher viable LAB population at 37 C under their tested starter system.",
-        benchmark: "A viability-focused model should be able to reproduce 37 C > 42 C for final LAB population under comparable conditions.",
-        model: `Model gives 37 C = ${formatWithMlEquivalent(thirtySeven.finalTotal)} and 42 C = ${formatWithMlEquivalent(fortyTwo.finalTotal)}.`,
+        fixture: "Fixture: 2:1 St:Lb split at the standard fixture inoculum, 42 C against 37 C, standard milk, each read at its own end of fermentation (pH 4.6).",
+        note: "Li et al. reported faster acidification at 42 C but a higher viable LAB population at 37 C. Both now come out of one mechanism: per-cell acidification peaks near 42 C, so 37 C ferments more slowly and the culture spends longer growing before it gets to its endpoint.",
+        benchmark: "Read at each batch's own end of fermentation, 37 C should finish with more viable cells than 42 C.",
+        model: thirtySeven && fortyTwo
+            ? `Model gives 37 C = ${formatWithMlEquivalent(thirtySeven.totalCfuPerG)} at ${formatDurationHr(thirtySeven.endHr)} and 42 C = ${formatWithMlEquivalent(fortyTwo.totalCfuPerG)} at ${formatDurationHr(fortyTwo.endHr)}.`
+            : "Model does not reach pH 4.6 at one of the two temperatures inside the fixture window.",
         status,
         statusLabel: status === "pass" ? "Trend captured" : "Needs tuning"
     };
 }
 
 function evaluateLiAcidificationTrendCheck(formValues) {
-    const thirtySeven = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "66.7",
-        splitLbPercent: "33.3",
+    const thirtySeven = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * STANDARD_ST_FRACTION,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 - STANDARD_ST_FRACTION),
+        initialPh: 6.65,
         incubationHours: "8",
         temperatureC: "37",
         substrateMode: "standardMilk"
     });
-    const fortyTwo = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "66.7",
-        splitLbPercent: "33.3",
+    const fortyTwo = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * STANDARD_ST_FRACTION,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 - STANDARD_ST_FRACTION),
+        initialPh: 6.65,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "standardMilk"
@@ -621,20 +612,18 @@ function evaluateLiAcidificationTrendCheck(formValues) {
 }
 
 function evaluateYamamotoSubstrateCheck(formValues) {
-    const standard = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const standard = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * STANDARD_ST_FRACTION,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 - STANDARD_ST_FRACTION),
+        initialPh: 6.65,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "standardMilk"
     });
-    const hydrolyzed = runFixtureEstimate(formValues, {
-        starterMode: "manualTotal",
-        starterCfuTotal: "1E8",
-        splitStPercent: "50",
-        splitLbPercent: "50",
+    const hydrolyzed = runStudyFixture(formValues, {
+        stCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * STANDARD_ST_FRACTION,
+        lbCfuPerMl: STANDARD_FIXTURE_INOCULUM_CFU_PER_ML * (1 - STANDARD_ST_FRACTION),
+        initialPh: 6.65,
         incubationHours: "8",
         temperatureC: "42",
         substrateMode: "lactoseHydrolyzed"
@@ -654,6 +643,75 @@ function evaluateYamamotoSubstrateCheck(formValues) {
         model: `Model gives standard milk L. bulgaricus = ${formatWithMlEquivalent(standardLb)} and lactose-hydrolyzed milk L. bulgaricus = ${formatWithMlEquivalent(hydrolyzedLb)}.`,
         status,
         statusLabel: status === "limited" ? "Direction only" : "Needs tuning"
+    };
+}
+
+// Each study's stated inoculum, CFU/mL of milk. Now that acidification is
+// driven by the modeled population, a check that runs the tool's default
+// inoculum against a study's pH curve is not comparing like with like: the
+// default batch is about ten times weaker than any of these, so it ferments
+// more slowly and every anchor looks missed. Where a paper states its
+// inoculum the fixture uses it.
+//
+//   Dan et al. 2023 (PMC10004190, methods): S. thermophilus 5e6 CFU/mL in all
+//     combinations, L. bulgaricus at the stated Lb:St ratio.
+//   Linares et al. 2016 (PMC5118970, methods): 1e6 cells of each at 1:1.
+//
+// Ge et al. 2024 is paywalled and Popovic et al. 2020 gives 3% v/v of a grown
+// culture rather than a count, so those two are marked inferred and use a
+// 5e6 CFU/mL total, the middle of the stated range above.
+const STUDY_INOCULUM_CFU_PER_ML = Object.freeze({
+    dan: Object.freeze({ st: 5e6, stated: true, initialPh: 6.6 }),
+    linares: Object.freeze({ st: 1e6, lb: 1e6, stated: true, initialPh: 6.5625 }),
+    ge: Object.freeze({ total: 5e6, stated: false, initialPh: 6.55 }),
+    popovic: Object.freeze({ total: 5e6, stated: false, initialPh: 6.371429 })
+});
+
+// Generic fixtures (the Kneifel commercial-yogurt survey, the storage and
+// texture layers, the Li and Yamamoto trend checks) use the middle of the
+// inoculum range the calibration studies state, rather than the tool's own
+// default, which is about ten times weaker than any of them.
+const STANDARD_FIXTURE_INOCULUM_CFU_PER_ML = 5e6;
+const STANDARD_ST_FRACTION = 0.5;
+
+const FIXTURE_MILK_G = 1949.48512;
+const FIXTURE_STARTER_G = 1;
+const CFU_PER_ML_TO_PER_G = 1 / ASSUMED_YOGURT_DENSITY_G_PER_ML;
+
+// Turn a per-millilitre inoculum into the starter concentration the form needs
+// for 1 g of starter in the fixture's milk.
+function starterCfuForInoculum(cfuPerMl) {
+    const batchMassG = FIXTURE_MILK_G + FIXTURE_STARTER_G;
+    return cfuPerMl * CFU_PER_ML_TO_PER_G * batchMassG;
+}
+
+// A fixture at a study's stated inoculum and species split.
+function runStudyFixture(formValues, { stCfuPerMl, lbCfuPerMl, initialPh, ...overrides }) {
+    return runFixtureEstimate(formValues, {
+        milkInitialPh: String(initialPh),
+        starterMode: "manualSpecies",
+        starterAmount: String(FIXTURE_STARTER_G),
+        starterUnit: "g",
+        milkAmount: String(FIXTURE_MILK_G),
+        milkUnit: "g",
+        starterCfuSt: String(starterCfuForInoculum(stCfuPerMl)),
+        starterCfuLb: String(starterCfuForInoculum(lbCfuPerMl)),
+        ...overrides
+    });
+}
+
+// Dan fixed S. thermophilus and varied L. bulgaricus, so an St:Lb ratio names
+// the Lb level.
+function danInoculum(ratioStToLb) {
+    const st = STUDY_INOCULUM_CFU_PER_ML.dan.st;
+    return { stCfuPerMl: st, lbCfuPerMl: st / ratioStToLb };
+}
+
+function splitInoculum(totalCfuPerMl, ratioStToLb) {
+    const stFraction = ratioStToLb / (ratioStToLb + 1);
+    return {
+        stCfuPerMl: totalCfuPerMl * stFraction,
+        lbCfuPerMl: totalCfuPerMl * (1 - stFraction)
     };
 }
 

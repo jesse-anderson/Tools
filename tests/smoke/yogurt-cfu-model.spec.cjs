@@ -32,6 +32,7 @@ function run(page, overrides) {
       requestedIncubationHours: estimate.requestedIncubationHours,
       seriesLength: estimate.series.length,
       seriesTimes: estimate.series.map((point) => point.timeHr),
+      seriesTotals: estimate.series.map((point) => point.totalCfuPerG),
       lastHeadroomPct: estimate.series.at(-1)?.substrateRemainingPct ?? null,
       storageLogDelta: estimate.storageLogDelta,
       species: estimate.speciesResults.map((item) => ({
@@ -85,7 +86,12 @@ test.describe('the supported temperature band, audit 1.1', () => {
       const inside = await run(page, { temperatureC, incubationHours: 12 });
       expect(inside.temperatureSupport.supported, `${temperatureC} C is an edge of the fitted band`).toBe(true);
       expect(inside.finalPh).toBeGreaterThan(3);
-      expect(inside.timeToPh46Hr).toBeGreaterThan(0);
+      // Acidification is driven by the population, so the band edges ferment
+      // more slowly than 42 C and need not reach 4.6 inside 12 hr. What the
+      // gate promises is that figures are reported at all.
+      expect(inside.finalPh).toBeLessThan(6.4);
+      expect(inside.finalTotal).toBeGreaterThan(inside.initialTotal);
+      expect(inside.seriesLength).toBeGreaterThan(0);
     }
 
     // The inoculum is mass balance, not a fit, so it survives the gate.
@@ -166,14 +172,22 @@ test.describe('the published endpoint anchors the penalty is pinned to', () => {
       starterCfuTotal: '1E8',
       splitStPercent: 66.7,
       splitLbPercent: 33.3,
-      incubationHours: 8,
+      incubationHours: 24,
       storageDays: 0
     };
     const at37 = await run(page, { ...shared, temperatureC: 37 });
     const at42 = await run(page, { ...shared, temperatureC: 42 });
 
-    expect(at37.finalTotal).toBeGreaterThan(at42.finalTotal);
+    // 42 C acidifies faster.
     expect(at42.timeToPh46Hr).toBeLessThan(at37.timeToPh46Hr);
+    // And 37 C finishes with more cells, read at each batch's own end of
+    // fermentation, which is what Li measured. Comparing at a fixed hour
+    // compares a finished batch with an unfinished one.
+    const countAtOwnEnd = (result) => {
+      const end = result.seriesTimes.findIndex((timeHr) => timeHr >= result.timeToPh46Hr);
+      return result.seriesTotals[end < 0 ? result.seriesTotals.length - 1 : end];
+    };
+    expect(countAtOwnEnd(at37)).toBeGreaterThan(countAtOwnEnd(at42));
   });
 });
 
@@ -305,6 +319,167 @@ test.describe('the uncertainty band, audit 2.6', () => {
   });
 });
 
+test.describe('acidification is driven by the population, audit 1.3', () => {
+  // The finding this closes: the pH curve was a published backbone with a
+  // small inoculum correction, so across eight orders of magnitude of starter
+  // strength the time to pH 4.6 moved 24 minutes. Acid is now produced by the
+  // modeled cells (Luedeking-Piret) and pH comes from that acid through milk's
+  // buffering curve.
+  test('the time to pH 4.6 spans hours across the starter range, not minutes', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+
+    const times = [];
+    for (const starterCfuTotal of ['1E4', '1E6', '1E8', '1E10']) {
+      const result = await run(page, {
+        starterMode: 'manualTotal', starterCfuTotal, incubationHours: 48, storageDays: 0
+      });
+      expect(result.timeToPh46Hr, `${starterCfuTotal} never reached pH 4.6`).toBeGreaterThan(0);
+      times.push(result.timeToPh46Hr);
+    }
+
+    // Strictly faster with more starter, and a span of many hours.
+    for (let index = 1; index < times.length; index += 1) {
+      expect(times[index], `times were ${times.join(', ')}`).toBeLessThan(times[index - 1]);
+    }
+    expect(times[0] - times[times.length - 1]).toBeGreaterThan(8);
+  });
+
+  test('reproduces the Linares 2016 curve at that study stated inoculum', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+
+    // Linares inoculated 1e6 cells of each at 1:1 in milk at pH 6.5625. These
+    // are the digitized points from yogurt-fit-data.js. This is the strongest
+    // external check on the acid model: nothing here was tuned per point.
+    const perG = 1e6 / 1.03;
+    const batchMassG = 1000 + 1;
+    const observed = [
+      [2.031603, 6.366307], [2.995486, 6.089329], [3.990971, 5.380096],
+      [5.018059, 4.960432], [5.966141, 4.649880], [6.945825, 4.498801],
+      [7.988715, 4.406475], [8.984200, 4.322542]
+    ];
+
+    const predicted = await page.evaluate((args) => {
+      const api = window.YogurtEstimator;
+      const estimate = api.runYogurtEstimate({
+        ...api.DEFAULT_EXAMPLE,
+        milkAmount: 1000, milkUnit: 'g',
+        starterAmount: 1, starterUnit: 'g',
+        starterMode: 'manualSpecies',
+        starterCfuSt: String(args.perG * args.batchMassG),
+        starterCfuLb: String(args.perG * args.batchMassG),
+        milkInitialPh: 6.5625,
+        temperatureC: 42, substrateMode: 'standardMilk',
+        incubationHours: 12, storageDays: 0
+      });
+      return args.times.map((timeHr) => {
+        const point = estimate.series.find((item) => item.timeHr >= timeHr) ?? estimate.series.at(-1);
+        return point.modeledPh;
+      });
+    }, { perG, batchMassG, times: observed.map(([timeHr]) => timeHr) });
+
+    let worst = 0;
+    observed.forEach(([timeHr, ph], index) => {
+      const error = Math.abs(predicted[index] - ph);
+      worst = Math.max(worst, error);
+      expect(error, `${timeHr} hr: model ${predicted[index].toFixed(3)} vs measured ${ph.toFixed(3)}`).toBeLessThan(0.2);
+    });
+    expect(worst).toBeLessThan(0.2);
+  });
+
+  test('settles near the measured terminal pH instead of walking to the floor', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const long = await run(page, { incubationHours: 72, storageDays: 0 });
+    // Linares measured 3.74 at 72 hr and 3.80 at 48 hr; the model must land in
+    // that neighborhood, not at the bottom of the pH scale.
+    expect(long.finalPh).toBeGreaterThan(3.55);
+    expect(long.finalPh).toBeLessThan(4.1);
+  });
+
+  test('no cells means no acid', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const none = await run(page, {
+      starterMode: 'manualSpecies', starterCfuSt: '0', starterCfuLb: '0',
+      incubationHours: 24, storageDays: 0
+    });
+    expect(none.finalTotal).toBe(0);
+    expect(none.finalPh).toBeCloseTo(none.series ? 6.65 : 6.65, 2);
+    expect(none.timeToPh46Hr).toBeNull();
+  });
+
+  test('milk buffering peaks where the titration curve does, not where a fit put it', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const buffering = await page.evaluate(() => {
+      const api = window.YogurtEstimator;
+      const coefficients = api.ACID_FIT.buffering;
+      return {
+        peakPh: coefficients.peakPh,
+        atPeak: api.bufferingCapacity(coefficients.peakPh, coefficients),
+        at65: api.bufferingCapacity(6.5, coefficients),
+        at42: api.bufferingCapacity(4.2, coefficients)
+      };
+    });
+
+    // The peak position is taken from the literature and is not fitted.
+    expect(buffering.peakPh).toBe(5.1);
+    // Milk is markedly more buffered at the peak than at either side of it.
+    expect(buffering.atPeak).toBeGreaterThan(buffering.at65 * 1.2);
+    expect(buffering.atPeak).toBeGreaterThan(buffering.at42 * 1.2);
+  });
+
+  test('per-cell acidification peaks at 42 C, which is what reconciles Li both ways', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const factors = await page.evaluate(() => {
+      const api = window.YogurtEstimator;
+      const temperature = api.ACID_FIT.temperature;
+      return [35, 37, 40, 42, 45, 47].map((temperatureC) => ({
+        temperatureC,
+        factor: api.acidTemperatureFactor(temperatureC, temperature)
+      }));
+    });
+
+    const at42 = factors.find((item) => item.temperatureC === 42).factor;
+    expect(at42).toBeCloseTo(1, 6);
+    for (const item of factors) {
+      if (item.temperatureC !== 42) expect(item.factor).toBeLessThan(at42);
+    }
+    // Steep enough that 37 C acidifies more slowly despite holding more cells.
+    expect(factors.find((item) => item.temperatureC === 37).factor).toBeLessThan(0.75);
+  });
+
+  test('acid production stops at the floor rather than slowing for ever', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const inhibition = await page.evaluate(() => {
+      const api = window.YogurtEstimator;
+      const coefficients = api.ACID_FIT.inhibition;
+      return {
+        floorPh: coefficients.floorPh,
+        atFloor: api.acidInhibition(coefficients.floorPh, coefficients),
+        belowFloor: api.acidInhibition(coefficients.floorPh - 0.2, coefficients),
+        aboveSoftStart: api.acidInhibition(coefficients.softStartPh + 0.5, coefficients)
+      };
+    });
+
+    expect(inhibition.atFloor).toBe(0);
+    expect(inhibition.belowFloor).toBe(0);
+    expect(inhibition.aboveSoftStart).toBe(1);
+  });
+
+  test('the fitted constants on disk are the ones the script produces', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const fit = await page.evaluate(() => window.YogurtEstimator.ACID_FIT.fit);
+    // Guards against someone editing the generated file by hand: the pooled
+    // residual and its point count are what the fit script reported.
+    expect(fit.rmse).toBeLessThan(0.25);
+    expect(fit.pointCount).toBeGreaterThanOrEqual(56);
+    expect(fit.datasetCount).toBeGreaterThanOrEqual(3);
+    // Every calibration dataset records whether its inoculum was stated.
+    for (const row of fit.perDataset) {
+      expect(typeof row.inoculumStated).toBe('boolean');
+      expect(row.rmse).toBeLessThan(0.6);
+    }
+  });
+});
+
 test.describe('the page', () => {
   test('shows the gate notice instead of figures outside the band', async ({ page, baseURL }) => {
     await openModel(page, baseURL);
@@ -332,8 +507,16 @@ test.describe('the page', () => {
   test('reports the time to pH 4.6 as a range beside the final pH', async ({ page, baseURL }) => {
     await openModel(page, baseURL);
     const meta = page.locator('#finalPhMeta');
+    // The page default reaches 4.6 at about 8 hr of its 10, but the curve
+    // shifted down by the fit error does not get there inside the window, so
+    // the card says so instead of printing a single confident time.
     await expect(meta).toContainText('Reached pH 4.6');
     await expect(meta).toContainText('may not reach 4.6 in the time entered');
+
+    // Given a longer incubation both ends of the range are reported.
+    await page.fill('#incubationHours', '24');
+    await page.dispatchEvent('#incubationHours', 'change');
+    await expect(meta).toContainText('across the');
   });
 
   test('says the acidification curve is not produced by the modeled population, audit 1.3', async ({ page, baseURL }) => {

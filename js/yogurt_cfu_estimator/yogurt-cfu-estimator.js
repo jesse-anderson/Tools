@@ -2,7 +2,6 @@ import { DEFAULT_EXAMPLE, DETECTION_LIMIT_CFU_PER_G, MAX_INCUBATION_HOURS, START
 import {
     buildCsv,
     buildUncertaintyBands,
-    computeViabilityCeilingPenaltyLog,
     evaluateTemperatureSupport,
     findTimeToPh,
     PH_MODEL_COEFFICIENTS,
@@ -10,6 +9,8 @@ import {
     STORAGE_PHASE_COEFFICIENTS
 } from "./yogurt-model.js";
 import { STORAGE_RETENTION_COEFFICIENTS, TEXTURE_PROXY_COEFFICIENTS } from "./yogurt-fit-data.js";
+import { ACID_FIT } from "./yogurt-acid-fit.js";
+import { acidInhibition, acidTemperatureFactor, bufferingCapacity } from "./yogurt-acid-model.js";
 import { evaluateLiteratureChecks } from "./yogurt-validation.js";
 
 const dom = {
@@ -70,7 +71,7 @@ const dom = {
 const inputIds = [
     "milkAmount", "milkUnit", "starterAmount", "starterUnit", "starterMode", "substrateMode",
     "starterCfuTotal", "starterCfuSt", "starterCfuLb", "splitStPercent", "splitLbPercent",
-    "extraMassG", "incubationHours", "storageDays", "temperatureC", "temperatureF",
+    "extraMassG", "incubationHours", "storageDays", "temperatureC", "temperatureF", "milkInitialPh",
     "stLagHr", "stMuOpt", "stLmax", "stOptimumC", "stOptimumF",
     "lbLagHr", "lbMuOpt", "lbLmax", "lbOptimumC", "lbOptimumF"
 ];
@@ -418,31 +419,46 @@ function renderPhModelDetails(estimate) {
     const phCoefficients = PH_MODEL_COEFFICIENTS;
     const inoculumCoefficients = phCoefficients.inoculumLift;
 
+    // The acid model's own parameters. The published Gompertz anchors are
+    // what it was fitted against and are shown in the driver table below as
+    // calibration anchors, not as terms of the live curve: the curve is
+    // produced by the population, not by a mu and a lambda.
+    const acid = ACID_FIT;
     const parameterRows = [
         {
             term: "pH0",
             value: formatFixed(phModel.initialPh, 3),
-            detail: `${substrateLabel} baseline. Standard milk starts at ${formatFixed(phCoefficients.standardInitialPh, 2)}; lactose-hydrolyzed milk starts at ${formatFixed(phCoefficients.hydrolyzedInitialPh, 2)}.`
+            detail: `Starting milk pH, taken from the input. Standard milk defaults to ${formatFixed(phCoefficients.standardInitialPh, 2)}; lactose-hydrolyzed milk to ${formatFixed(phCoefficients.hydrolyzedInitialPh, 2)}. ${substrateLabel} is selected.`
         },
         {
-            term: "pH_inf",
-            value: formatFixed(phModel.terminalPh, 3),
-            detail: `Start from the published 42 C terminal pH anchor ${formatFixed(literatureBackbone.terminalPh42C, 3)}, apply temperature/inoculum/substrate shifts, then blend it back toward pH0 by thermal factor ${formatFixed(derivation.thermalFactor, 3)}.`
+            term: "alpha (growth-coupled acid)",
+            value: `St ${formatFixed(acid.species.st.alpha, 3)} / Lb ${formatFixed(acid.species.lb.alpha, 3)}`,
+            detail: `Acid units produced per ${formatCfu(acid.cellUnitCfuPerG)} cells formed, per species. L. bulgaricus contributes most of its acid as it grows; S. thermophilus contributes most of its per standing cell per hour, which is the beta row.`
         },
         {
-            term: "A",
-            value: formatFixed(phModel.amplitude, 3),
-            detail: `Computed directly as pH0 - pH_inf = ${formatFixed(phModel.initialPh, 3)} - ${formatFixed(phModel.terminalPh, 3)}.`
+            term: "beta (maintenance acid)",
+            value: `St ${formatFixed(acid.species.st.beta, 3)} / Lb ${formatFixed(acid.species.lb.beta, 3)}`,
+            detail: `Acid units per ${formatCfu(acid.cellUnitCfuPerG)} standing cells per hour. Together with alpha this is the Luedeking-Piret form standard for lactic acid fermentation.`
         },
         {
-            term: "mu",
-            value: `${formatFixed(phModel.maxAcidificationRate, 3)} pH/hr`,
-            detail: `(literature mu at 42 C x temperature rate factor + inoculum lift + hydro bonus) x thermal factor, then clamped into [${formatFixed(phCoefficients.maxAcidificationRateClamp.min, 2)}, ${formatFixed(phCoefficients.maxAcidificationRateClamp.max, 2)}].`
+            term: "Acid produced",
+            value: formatFixed(estimate.series[estimate.series.length - 1]?.acidUnits ?? 0, 3),
+            detail: "Accumulated acid units at the displayed endpoint. One acid unit is one pH unit of buffering capacity as the buffering rows define it, so it is only meaningful next to them."
         },
         {
-            term: "lambda",
-            value: `${formatFixed(phModel.lagHr, 3)} hr`,
-            detail: `literature lag at 42 C + temperature lag offset + inoculum lag contribution + hydro lag shift, then clamped into [${formatFixed(phCoefficients.lagClampHr.min, 2)}, ${formatFixed(phCoefficients.lagClampHr.max, 1)}] hr.`
+            term: "Milk buffering",
+            value: `${formatFixed(acid.buffering.baseline, 3)} baseline, peak +${formatFixed(acid.buffering.peak, 3)} at pH ${formatFixed(acid.buffering.peakPh, 2)}`,
+            detail: `pH comes from acid through milk's titration curve, not in proportion to it. Milk is weakly buffered near pH 6.5 and strongly buffered near pH ${formatFixed(acid.buffering.peakPh, 1)}, where colloidal calcium phosphate solubilizes and casein carboxyl groups take up protons, so the same acid moves pH much less there. The peak position is from the literature; its height (+${formatFixed(acid.buffering.peak, 2)}), width (${formatFixed(acid.buffering.peakWidthPh, 3)} pH) and the baseline are fitted.`
+        },
+        {
+            term: "Acid production floor",
+            value: `pH ${formatFixed(acid.inhibition.floorPh, 2)}`,
+            detail: `Acid production tapers from pH ${formatFixed(acid.inhibition.softStartPh, 2)} and stops at pH ${formatFixed(acid.inhibition.floorPh, 2)}, which is what sets the terminal pH rather than an assumed endpoint. Fitted against the Linares 24 to 96 hour points, the only data here that pin a terminal pH.`
+        },
+        {
+            term: "Acid temperature factor",
+            value: formatFixed(acidTemperatureFactor(estimate.temperatureC, acid.temperature), 3),
+            detail: `Per-cell acidification peaks at ${formatFixed(acid.temperature.optimumC, 0)} C. This is why 37 C can hold more cells and still acidify more slowly, which is what Li et al. 2023 reported. The optimum is theirs; the width (${formatFixed(acid.temperature.sigmaC, 1)} C) is not fitted, because every calibration curve here is at 42 C.`
         },
         {
             term: "Reference target",
@@ -450,9 +466,9 @@ function renderPhModelDetails(estimate) {
             detail: "Fixed literature-facing threshold used for the time-to-pH-4.6 summary and validation rows."
         },
         {
-            term: "In-range pooled RMSE",
-            value: `${formatFixed(fitResiduals.inRange?.rmse ?? 0, 3)} pH`,
-            detail: `Pooled pointwise RMSE against the in-range incubation validation curves (${fitResiduals.inRange?.pointCount ?? 0} points across ${fitResiduals.inRange?.datasetCount ?? 0} datasets).`
+            term: "Acid model pooled RMSE",
+            value: `${formatFixed(acid.fit.rmse, 3)} pH`,
+            detail: `Pooled pointwise RMSE of this model against ${acid.fit.pointCount} points of published and digitized incubation pH curves from ${acid.fit.datasetCount} sources, each run at the study's stated inoculum where it gives one. The empirical Gompertz backbone it replaced scored ${formatFixed(fitResiduals.inRange?.rmse ?? 0, 3)} pH on ${fitResiduals.inRange?.pointCount ?? 0} of those points, without attempting the late ones.`
         }
     ];
 
@@ -1400,9 +1416,12 @@ window.YogurtEstimator = {
     buildCsv,
     findTimeToPh,
     evaluateTemperatureSupport,
-    computeViabilityCeilingPenaltyLog,
     DEFAULT_EXAMPLE,
     SUPPORTED_TEMPERATURE_C,
     MAX_INCUBATION_HOURS,
-    DETECTION_LIMIT_CFU_PER_G
+    DETECTION_LIMIT_CFU_PER_G,
+    ACID_FIT,
+    bufferingCapacity,
+    acidInhibition,
+    acidTemperatureFactor
 };

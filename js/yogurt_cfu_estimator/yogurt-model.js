@@ -4,9 +4,17 @@ import {
     SPECIES_ORDER,
     SPECIES_PRESETS,
     STARTER_PRESETS,
-    SUPPORTED_TEMPERATURE_C,
-    VIABILITY_PENALTY_REFERENCE_C
+    SUPPORTED_TEMPERATURE_C
 } from "./yogurt-presets.js";
+import { ACID_FIT } from "./yogurt-acid-fit.js";
+import {
+    acidIncrement,
+    acidInhibition,
+    acidTemperatureFactor,
+    buildBufferingTable,
+    phFromAcid,
+    toCellUnits
+} from "./yogurt-acid-model.js";
 import {
     buildStorageBackboneSeries,
     evaluateStorageCfuRetention,
@@ -285,7 +293,7 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
         });
     }
 
-    const phConfig = buildPhConfig(temperatureC, cocultureProfile, substrateConfig, starterG, batchMassG, starterCfuBySpecies);
+    const phConfig = buildPhConfig(temperatureC, cocultureProfile, substrateConfig, starterG, batchMassG, starterCfuBySpecies, rawInput);
 
     if (requestedIncubationHours > MAX_INCUBATION_HOURS) {
         warnings.push(`Incubation time is clamped to ${MAX_INCUBATION_HOURS} hr, the longest the modeled series covers. The entered ${formatHours(requestedIncubationHours)} is not modeled.`);
@@ -321,7 +329,8 @@ export function runYogurtEstimate(rawInput, internalAdjustments = DEFAULT_INTERN
         starterCfuBySpecies,
         speciesConfig,
         substrateConfig,
-        phConfig
+        phConfig,
+        acidFit: ACID_FIT
     });
 
     const firstPoint = series[0];
@@ -639,8 +648,34 @@ export function findTimeToPh(series, targetPh) {
     return null;
 }
 
-function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, starterCfuBySpecies, speciesConfig, substrateConfig, phConfig }) {
+// The growth configuration runYogurtEstimate would build for an input, without
+// running the series. Only scripts/build-yogurt-acid-fit.mjs uses this, so the
+// fit drives the same configuration the tool does.
+export function buildFixtureParts(rawInput) {
+    const milkG = toMilkGrams(rawInput.milkAmount, rawInput.milkUnit);
+    const starterG = toStarterGrams(rawInput.starterAmount, rawInput.starterUnit);
+    const extraMassG = clampNonNegative(rawInput.extraMassG);
+    const batchMassG = milkG + starterG + extraMassG;
+    const starterPreset = STARTER_PRESETS[rawInput.starterMode] || STARTER_PRESETS.storeYogurt;
+    const starterCfuBySpecies = buildStarterCfuBySpecies(rawInput, starterPreset);
+    const cocultureProfile = buildCocultureProfile(starterCfuBySpecies);
+    const speciesConfig = buildSpeciesConfig(rawInput, cocultureProfile);
+    const substrateConfig = buildSubstrateConfig(rawInput, milkG, extraMassG, cocultureProfile, 0);
+    const phConfig = buildPhConfig(Number(rawInput.temperatureC), cocultureProfile, substrateConfig, starterG, batchMassG, starterCfuBySpecies, rawInput);
+    return { milkG, starterG, batchMassG, starterCfuBySpecies, cocultureProfile, speciesConfig, substrateConfig, phConfig };
+}
+
+
+// The incubation loop. Population and pH advance together: pH is the state of
+// the accumulated acid, growth is inhibited by the pH it has reached so far,
+// and the acid each species adds over a step is proportional to its own growth
+// and standing count. Exported so scripts/build-yogurt-acid-fit.mjs can drive
+// it with trial constants, which is the only way the fit and the tool can be
+// guaranteed to run the same model.
+export function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, starterCfuBySpecies, speciesConfig, substrateConfig, phConfig, acidFit = ACID_FIT }) {
     const timeStepHr = 0.25;
+    const bufferingTable = buildBufferingTable(acidFit.buffering);
+    let acidUnits = 0;
     // Build the series from the duration actually entered. A fixed minimum of
     // four steps repeated the endpoint, so 0.5 hr gave 0, 0.25, 0.5, 0.5, 0.5.
     const steps = durationHr <= 0
@@ -676,7 +711,8 @@ function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, start
         const driverMultiplier = computeSubstrateDriverMultiplier(substrateRemainingFraction);
         const species = {};
         let demandIncrement = 0;
-        const modeledPh = computeModeledPhAtTime(timeHr, phConfig);
+        // pH at the start of this step, from the acid produced so far.
+        const modeledPh = phFromAcid(bufferingTable, phConfig.initialPh, acidUnits);
 
         SPECIES_ORDER.forEach((speciesKey) => {
             const config = speciesConfig[speciesKey];
@@ -710,7 +746,21 @@ function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, start
             demandIncrement += realizedDelta * (config.substrateDemandWeight ?? 1);
         });
 
+        // Acid from this step, integrated in substeps with the population
+        // interpolated log-linearly, so a 0.25 hr output grid does not cost
+        // accuracy where the curve is steepest.
         if (index > 0) {
+            const dtHr = timeHr - data[data.length - 1].timeHr;
+            acidUnits += stepAcidUnits({
+                previousSpecies: data[data.length - 1].species,
+                nextSpecies: species,
+                dtHr,
+                temperatureC,
+                acidFit,
+                bufferingTable,
+                initialPh: phConfig.initialPh,
+                acidUnits
+            });
             totalDemandUsed += demandIncrement;
             SPECIES_ORDER.forEach((speciesKey) => {
                 previousSpecies[speciesKey] = species[speciesKey];
@@ -725,6 +775,7 @@ function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, start
             totalCfuPerG,
             totalLog10: safeLog10(totalCfuPerG),
             modeledPh,
+            acidUnits,
             substrateRemainingFraction,
             substrateRemainingPct: substrateRemainingFraction * 100,
             driverMultiplier,
@@ -734,6 +785,49 @@ function buildTimeSeries({ durationHr, temperatureC, batchMassG, starterG, start
     }
 
     return data;
+}
+
+// Acid added over one growth step. Substeps let the pH used for inhibition
+// follow the curve inside the step, which matters most between pH 6 and 5
+// where milk is weakly buffered and the drop is fastest.
+const ACID_SUBSTEPS = 8;
+function stepAcidUnits({ previousSpecies, nextSpecies, dtHr, temperatureC, acidFit, bufferingTable, initialPh, acidUnits }) {
+    if (!(dtHr > 0)) return 0;
+    const subDt = dtHr / ACID_SUBSTEPS;
+    const temperatureFactor = acidTemperatureFactor(temperatureC, acidFit.temperature);
+    let added = 0;
+
+    for (let step = 0; step < ACID_SUBSTEPS; step += 1) {
+        const ph = phFromAcid(bufferingTable, initialPh, acidUnits + added);
+        const inhibition = acidInhibition(ph, acidFit.inhibition) * temperatureFactor;
+        if (inhibition <= 0) break;
+        SPECIES_ORDER.forEach((speciesKey) => {
+            const rates = acidFit.species[speciesKey];
+            if (!rates) return;
+            const start = toCellUnits(previousSpecies[speciesKey] ?? 0);
+            const end = toCellUnits(nextSpecies[speciesKey] ?? 0);
+            if (!(start > 0) && !(end > 0)) return;
+            const from = interpolateCells(start, end, step / ACID_SUBSTEPS);
+            const to = interpolateCells(start, end, (step + 1) / ACID_SUBSTEPS);
+            added += acidIncrement({
+                previousCfuPerG: from,
+                nextCfuPerG: to,
+                dtHr: subDt,
+                alpha: rates.alpha,
+                beta: rates.beta,
+                inhibition
+            });
+        });
+    }
+
+    return added;
+}
+
+// Log-linear between the step's endpoints, falling back to linear when either
+// end is zero.
+function interpolateCells(start, end, fraction) {
+    if (start > 0 && end > 0) return start * Math.pow(end / start, fraction);
+    return start + (end - start) * fraction;
 }
 
 function buildStoragePhase({ storageDays, finalPh, ratioStToLb, finalSpecies }) {
@@ -913,7 +1007,7 @@ function buildSubstrateConfig(rawInput, milkG, extraMassG, cocultureProfile, res
     };
 }
 
-function buildPhConfig(temperatureC, cocultureProfile, substrateConfig, starterG, batchMassG, starterCfuBySpecies) {
+function buildPhConfig(temperatureC, cocultureProfile, substrateConfig, starterG, batchMassG, starterCfuBySpecies, rawInput = {}) {
     const coefficients = PH_MODEL_COEFFICIENTS;
     const hydrolyzedCoefficients = coefficients.hydrolyzedSubstrate;
     const inoculumCoefficients = coefficients.inoculumLift;
@@ -943,7 +1037,14 @@ function buildPhConfig(temperatureC, cocultureProfile, substrateConfig, starterG
     const hydroShift = substrateConfig.key === "lactoseHydrolyzed" ? hydrolyzedCoefficients.terminalShiftPh : 0;
     const hydroRateBonus = substrateConfig.key === "lactoseHydrolyzed" ? hydrolyzedCoefficients.rateBonusPhPerHr : 0;
     const hydroLagShift = substrateConfig.key === "lactoseHydrolyzed" ? hydrolyzedCoefficients.lagShiftHr : 0;
-    const initialPh = substrateConfig.key === "lactoseHydrolyzed" ? coefficients.hydrolyzedInitialPh : coefficients.standardInitialPh;
+    // Milk's own starting pH. Fresh cow milk runs about 6.5 to 6.8 and the
+    // published curves start anywhere in that range, so with acidification
+    // driven by the population the starting point has to be an input rather
+    // than a constant: the whole curve is offset by it.
+    const presetInitialPh = substrateConfig.key === "lactoseHydrolyzed"
+        ? coefficients.hydrolyzedInitialPh
+        : coefficients.standardInitialPh;
+    const initialPh = clampRange(rawInput.milkInitialPh, 6.0, 7.2, presetInitialPh);
     const initialTotalCfuPerG = (starterG * sum(Object.values(starterCfuBySpecies))) / Math.max(batchMassG, 1e-9);
     const inoculumLift = clamp(
         (safeLog10(initialTotalCfuPerG) - inoculumCoefficients.centerLog10) / inoculumCoefficients.spanLog10,
@@ -1051,11 +1152,10 @@ function computeIntrinsicCfuPerG(initialCfuPerG, timeHr, temperatureC, config) {
     }
 
     const l0 = safeLog10(initialCfuPerG);
-    // Temperature lowers the carrying capacity, it does not scale how far the
-    // population travels toward it. Scaling the amplitude made the plateau a
-    // property of the inoculum, so a weak starter stopped short forever.
-    const lMaxEffective = config.lMax - computeViabilityCeilingPenaltyLog(temperatureC, config);
-    const amplitude = Math.max(0, lMaxEffective - l0);
+    // The ceiling is the milk's, not the inoculum's and not the temperature's.
+    // Scaling this amplitude by anything made the plateau a property of what
+    // was scaling it, so a weak starter stopped short for ever.
+    const amplitude = Math.max(0, config.lMax - l0);
     if (amplitude <= 0 || timeHr <= 0) {
         return initialCfuPerG;
     }
@@ -1071,19 +1171,6 @@ function computeIntrinsicCfuPerG(initialCfuPerG, timeHr, temperatureC, config) {
     const exponent = ((muEffective * Math.E) / effectiveAmplitude) * (config.lagHr - timeHr) + 1;
     const log10CfuPerG = l0 + effectiveAmplitude * Math.exp(-Math.exp(exponent));
     return Math.pow(10, log10CfuPerG) * thermalProfile.survivalFraction;
-}
-
-// How far the plateau drops, in log10 CFU/g, as temperature leaves the
-// viability optimum. Normalized so the penalty at the reference temperature
-// is exactly the stated constant; see the note in yogurt-presets.js for what
-// is sourced and what is not.
-export function computeViabilityCeilingPenaltyLog(temperatureC, config) {
-    const penaltyAtReference = config.viabilityCeilingPenaltyLogAtReference ?? 0;
-    const maxPenalty = config.viabilityCeilingPenaltyMaxLog ?? penaltyAtReference;
-    const shape = 1 - gaussian(temperatureC, config.viabilityOptimumC, config.viabilitySigmaC);
-    const referenceShape = 1 - gaussian(VIABILITY_PENALTY_REFERENCE_C, config.viabilityOptimumC, config.viabilitySigmaC);
-    if (referenceShape <= 1e-9) return 0;
-    return clamp(penaltyAtReference * (shape / referenceShape), 0, maxPenalty);
 }
 
 function computePhGrowthFactor(modeledPh, config) {
@@ -1106,14 +1193,6 @@ function computeAcidificationProgressForPh(modeledPh, phConfig) {
     return clamp01((phConfig.initialPh - modeledPh) / totalDrop);
 }
 
-function computeModeledPhAtTime(timeHr, phConfig) {
-    if (timeHr <= 0) return phConfig.initialPh;
-    const amplitude = Math.max(0.05, phConfig.amplitude);
-    const growthWindow = ((phConfig.maxAcidificationRate * Math.E) / amplitude) * (phConfig.lagHr - timeHr) + 1;
-    const drop = amplitude * Math.exp(-Math.exp(growthWindow));
-    const modeledPh = phConfig.initialPh - drop;
-    return clamp(modeledPh, phConfig.terminalPh, phConfig.initialPh);
-}
 
 function computeFermentationThermalFactor(temperatureC) {
     if (temperatureC <= 45) return 1;

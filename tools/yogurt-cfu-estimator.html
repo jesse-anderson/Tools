@@ -199,6 +199,10 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                             </select>
                         </label>
                         <label class="input-line">
+                            <span>Starting milk pH</span>
+                            <input id="milkInitialPh" type="number" min="6" max="7.2" step="0.01" value="6.65">
+                        </label>
+                        <label class="input-line">
                             <span>Added milk solids (g)</span>
                             <input id="extraMassG" type="number" min="0" step="1" value="0">
                         </label>
@@ -237,7 +241,7 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
                     <div class="control-grid">
                         <label class="input-line">
                             <span>Incubation time (hr)</span>
-                            <input id="incubationHours" type="number" min="0" max="72" step="0.25" value="8">
+                            <input id="incubationHours" type="number" min="0" max="72" step="0.25" value="10">
                         </label>
                         <div class="input-line temperature-pair-line">
                             <span>Temperature</span>
