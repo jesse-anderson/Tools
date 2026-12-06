@@ -480,6 +480,141 @@ test.describe('acidification is driven by the population, audit 1.3', () => {
   });
 });
 
+test.describe('content security policy', () => {
+  test('the page runs under a strict policy with no violations', async ({ page, baseURL }) => {
+    const violations = [];
+    page.on('console', (message) => {
+      const text = message.text();
+      if (/content security policy|refused to (apply|load|execute)/i.test(text)) violations.push(text);
+    });
+
+    await openModel(page, baseURL);
+    // Exercise the paths that write markup, including the species chips whose
+    // colors used to be inline style attributes.
+    await page.fill('#temperatureC', '37');
+    await page.dispatchEvent('#temperatureC', 'change');
+    await page.fill('#temperatureC', '42');
+    await page.dispatchEvent('#temperatureC', 'change');
+    await page.fill('#storageDays', '14');
+    await page.dispatchEvent('#storageDays', 'change');
+    await expect.poll(() => page.locator('#speciesTableBody tr').count()).toBeGreaterThan(0);
+
+    expect(violations, violations.join(' | ')).toHaveLength(0);
+  });
+
+  test('the policy allows no inline script or style', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const policy = await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content');
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).not.toContain('unsafe-inline');
+    expect(policy).not.toContain('unsafe-eval');
+
+    // And the page carries nothing that would need them.
+    const inline = await page.evaluate(() => ({
+      handlers: document.querySelectorAll('[onclick],[oninput],[onchange],[onsubmit]').length,
+      styleBlocks: document.querySelectorAll('style').length,
+      styleAttributes: document.querySelectorAll('[style]').length
+    }));
+    expect(inline.handlers).toBe(0);
+    expect(inline.styleBlocks).toBe(0);
+  });
+
+  test('the species chips still get their color', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const chips = page.locator('#speciesTableBody .species-chip');
+    await expect(chips).toHaveCount(2);
+    for (let index = 0; index < 2; index += 1) {
+      const color = await chips.nth(index).evaluate((el) => el.style.getPropertyValue('--chip-color'));
+      expect(color.trim()).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+  });
+});
+
+test.describe('the published data the model is fitted to', () => {
+  // December 2026 digitization audit. Three of the four source papers are open
+  // access, so the digitized curves could be checked against the numbers their
+  // own text states. What could be verified is pinned here; what could not is
+  // recorded in js/yogurt_cfu_estimator/CLAUDE.md.
+  test('the Dan curves are a 2-hour grid and are not used to claim a fermentation time', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const grids = await page.evaluate(() => {
+      const datasets = window.YogurtEstimator.INCUBATION_VALIDATION_DATASETS;
+      return datasets
+        .filter((dataset) => dataset.id.startsWith('dan-'))
+        .map((dataset) => ({
+          id: dataset.id,
+          times: dataset.points.map((point) => point.timeHr),
+          lastPh: dataset.points[dataset.points.length - 1].ph
+        }));
+    });
+
+    expect(grids).toHaveLength(5);
+    for (const grid of grids) {
+      // Sampled every 2 hr to 8 hr, so a time read off one is good to about
+      // an hour. Dan's own Table 1 fermentation times run 0.55 to 0.97 hr
+      // earlier than these curves imply for four of the five samples.
+      expect(grid.times).toEqual([0, 2, 4, 6, 8]);
+      // Four of the five curves end above pH 4.5 even though the paper says
+      // fermentation ran until pH reached about 4.5, so reading an endpoint
+      // off them means extrapolating past the data.
+      expect(grid.lastPh).toBeGreaterThan(4.4);
+    }
+  });
+
+  test('the Ge storage curve matches the band its abstract states', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const stored = await page.evaluate(() => {
+      const dataset = window.YogurtEstimator.STORAGE_DATASETS.find((item) => item.id === 'ge-storage-19to1');
+      return dataset.points.map((point) => ({ day: point.storageDay, ph: point.ph }));
+    });
+
+    // Ge et al. report the 19:1 ratio "remaining between 4.2 and 4.4 after a
+    // 50-d storage". The day-50 point must honor that.
+    const day50 = stored.find((point) => point.day === 50);
+    expect(day50.ph).toBeGreaterThanOrEqual(4.2);
+    expect(day50.ph).toBeLessThanOrEqual(4.4);
+    // Day 10 sits 0.021 above the band, which is digitization slack rather
+    // than a disagreement with the paper; this pins how far it may drift.
+    for (const point of stored.filter((item) => item.day > 0)) {
+      expect(point.ph).toBeGreaterThanOrEqual(4.15);
+      expect(point.ph).toBeLessThanOrEqual(4.45);
+    }
+  });
+
+  test('every incubation curve declines, apart from one flat digitized tail', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const rises = await page.evaluate(() => {
+      const datasets = window.YogurtEstimator.INCUBATION_VALIDATION_DATASETS;
+      const found = [];
+      for (const dataset of datasets) {
+        for (let index = 1; index < dataset.points.length; index += 1) {
+          const delta = dataset.points[index].ph - dataset.points[index - 1].ph;
+          if (delta > 1e-9) found.push({ id: dataset.id, timeHr: dataset.points[index].timeHr, delta });
+        }
+      }
+      return found;
+    });
+
+    // The only rise is the Linares ST tail between 72 and 96 hr, by 0.0044 pH,
+    // which is a flat tail read off a figure rather than milk de-acidifying.
+    expect(rises).toHaveLength(1);
+    expect(rises[0].id).toBe('linares-st-coculture');
+    expect(rises[0].timeHr).toBe(96);
+    expect(rises[0].delta).toBeLessThan(0.01);
+  });
+
+  test('the texture proxy is reported as a heuristic, because its anchors are unverified', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+    const row = page.locator('#literatureChecksBody tr', { hasText: 'texture' });
+    await expect(row).toHaveCount(1);
+    // Ramchandran and Shah 2009 measure firmness, spontaneous whey separation
+    // and yield stress, which is what the proxy reports, but the abstract
+    // gives no values and the paper is not archived here, so the bands the
+    // check uses could not be verified. It must never read as a pass.
+    await expect(row).toContainText('Heuristic anchor');
+  });
+});
+
 test.describe('the page', () => {
   test('shows the gate notice instead of figures outside the band', async ({ page, baseURL }) => {
     await openModel(page, baseURL);

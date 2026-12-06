@@ -8,7 +8,12 @@ import {
     runYogurtEstimate,
     STORAGE_PHASE_COEFFICIENTS
 } from "./yogurt-model.js";
-import { STORAGE_RETENTION_COEFFICIENTS, TEXTURE_PROXY_COEFFICIENTS } from "./yogurt-fit-data.js";
+import {
+    INCUBATION_VALIDATION_DATASETS,
+    STORAGE_DATASETS,
+    STORAGE_RETENTION_COEFFICIENTS,
+    TEXTURE_PROXY_COEFFICIENTS
+} from "./yogurt-fit-data.js";
 import { ACID_FIT } from "./yogurt-acid-fit.js";
 import { acidInhibition, acidTemperatureFactor, bufferingCapacity } from "./yogurt-acid-model.js";
 import { evaluateLiteratureChecks } from "./yogurt-validation.js";
@@ -311,7 +316,7 @@ function renderUnsupportedTemperature(estimate, formValues) {
     dom.uncertaintyBandNote.textContent = estimate.temperatureSupport.message;
     dom.speciesTableBody.innerHTML = estimate.speciesResults.map((species) => `
         <tr>
-            <td><span class="species-chip" style="--chip-color:${species.color}">${species.label}</span></td>
+            <td><span class="species-chip" data-species-color="${species.color}">${species.label}</span></td>
             <td>${formatCfu(species.initialCfuPerG)}</td>
             <td>--</td>
             <td>--</td>
@@ -319,6 +324,7 @@ function renderUnsupportedTemperature(estimate, formValues) {
             <td>--</td>
         </tr>
     `).join("");
+    paintSpeciesChips();
     renderWarnings(estimate.warnings);
     renderLiteratureChecks(formValues);
 }
@@ -377,6 +383,16 @@ function renderFailure() {
     hideChartHover();
 }
 
+// The species colors live in SPECIES_PRESETS, so they travel with the row as
+// a data attribute and are applied here. Writing them as a style attribute
+// inside innerHTML is what strict style-src refuses.
+function paintSpeciesChips() {
+    dom.speciesTableBody.querySelectorAll(".species-chip[data-species-color]").forEach((chip) => {
+        chip.style.setProperty("--chip-color", chip.dataset.speciesColor);
+    });
+}
+
+
 function renderSpeciesTable(estimate, uncertainty) {
     dom.speciesTableBody.innerHTML = estimate.speciesResults.map((species) => {
         const band = uncertainty.species.find((item) => item.key === species.key)?.finalBand;
@@ -385,7 +401,7 @@ function renderSpeciesTable(estimate, uncertainty) {
         const displayedEndpointShare = storedSpecies?.endpointShare ?? species.endpointShare;
         return `
         <tr>
-            <td><span class="species-chip" style="--chip-color:${species.color}">${species.label}</span></td>
+            <td><span class="species-chip" data-species-color="${species.color}">${species.label}</span></td>
             <td>${formatCfu(species.initialCfuPerG)}</td>
             <td>${formatCfu(species.finalCfuPerG)}</td>
             <td>${formatCfu(displayedEndpointCfu)}</td>
@@ -394,6 +410,7 @@ function renderSpeciesTable(estimate, uncertainty) {
         </tr>
     `;
     }).join("");
+    paintSpeciesChips();
 }
 
 function renderPhModelDetails(estimate) {
@@ -1423,5 +1440,7 @@ window.YogurtEstimator = {
     ACID_FIT,
     bufferingCapacity,
     acidInhibition,
-    acidTemperatureFactor
+    acidTemperatureFactor,
+    INCUBATION_VALIDATION_DATASETS,
+    STORAGE_DATASETS
 };
