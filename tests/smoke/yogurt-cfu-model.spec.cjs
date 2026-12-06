@@ -406,6 +406,36 @@ test.describe('acidification is driven by the population, audit 1.3', () => {
     expect(none.timeToPh46Hr).toBeNull();
   });
 
+  test('the starting milk pH moves the curve it starts from', async ({ page, baseURL }) => {
+    await openModel(page, baseURL);
+
+    // Milk runs about 6.5 to 6.8 and the published curves start anywhere from
+    // 6.37 to 6.66, so the acid model has to begin where the milk begins.
+    // A mutation that read a fixed 6.65 instead survived every other test.
+    const curves = await page.evaluate(() => {
+      const api = window.YogurtEstimator;
+      return [6.2, 6.65].map((milkInitialPh) => {
+        const estimate = api.runYogurtEstimate({
+          ...api.DEFAULT_EXAMPLE, milkInitialPh, incubationHours: 12, storageDays: 0
+        });
+        return {
+          milkInitialPh,
+          initialPh: estimate.initialPh,
+          at2: estimate.series.find((point) => point.timeHr >= 2).modeledPh,
+          at4: estimate.series.find((point) => point.timeHr >= 4).modeledPh
+        };
+      });
+    });
+
+    const [low, standard] = curves;
+    // The reported starting pH is the one entered.
+    expect(low.initialPh).toBeCloseTo(6.2, 6);
+    expect(standard.initialPh).toBeCloseTo(6.65, 6);
+    // And the early curve really sits lower, by something close to the offset.
+    expect(low.at2).toBeLessThan(standard.at2 - 0.3);
+    expect(low.at4).toBeLessThan(standard.at4);
+  });
+
   test('milk buffering peaks where the titration curve does, not where a fit put it', async ({ page, baseURL }) => {
     await openModel(page, baseURL);
     const buffering = await page.evaluate(() => {
