@@ -2,3 +2,8 @@
 data/dataset_diff/*.csv -text
 # Shell scripts run in Git Bash and Linux; a carriage return breaks them.
 *.sh text eol=lf
+# Vendored libraries and data extracts whose bytes a test hashes or parses.
+# Without this, a fresh clone or worktree on Windows (core.autocrlf=true) gets
+# CRLF, the hashes change and the parses break, while Linux CI passes.
+js/vendor/ocr_text_extractor/** -text
+data/wfh_calculator/*.csv -text
