@@ -10,7 +10,6 @@ import { PROFILES } from './mw-profiles.js';
 import { phreeqcDeck } from './mw-deck.js';
 import { $, fmt, el, table, fillSelect } from './mw-dom.js';
 import * as Taps from './mw-taps.js';
-import * as Seasons from './mw-seasons.js';
 import { initTapView } from './mw-tap-view.js';
 
 const { INGREDIENTS, findIngredient } = Catalog;
@@ -376,5 +375,5 @@ function init() {
     run();
 }
 
-window.MineralWater = { Thermo, Engine, Catalog, Recipe, Limits, PROFILES, Taps, Seasons, phreeqcDeck, run };
+window.MineralWater = { Thermo, Engine, Catalog, Recipe, Limits, PROFILES, Taps, phreeqcDeck, run };
 init();

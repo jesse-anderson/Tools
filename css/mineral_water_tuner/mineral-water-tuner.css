@@ -509,32 +509,6 @@
     margin-bottom: 4px;
 }
 
-#tapExpanded,
-#tapSeasons {
-    margin-top: 16px;
-}
-
-#tapExpanded h3,
-#tapSeasons h3 {
-    margin-top: 16px;
-}
-
-#tapExpanded ul,
-#tapSeasons ul {
-    margin: 8px 0 8px 20px;
-}
-
-#tapExpanded a,
-#tapSeasons a {
+#tapPresetNote a {
     color: var(--text-primary);
-}
-
-.table-scroll.wrap td {
-    white-space: normal;
-    min-width: 9rem;
-    text-align: left;
-}
-
-.table-scroll.wrap th {
-    text-align: left;
 }

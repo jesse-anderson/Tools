@@ -17,8 +17,9 @@ phreeqc.dat; citrate from its minteq.v4.dat; brucite and portlandite from
 its wateq4f.dat. No PHREEQC code ships with this page.
 https://www.usgs.gov/software/phreeqc-version-3
 City presets: City of Chicago Department of Water Management, Comprehensive
-Chemical Analysis 2021 to 2026, and the Village of Oak Park Annual Water
-Quality Report (2025 testing), transcribed in data/mineral_water_tuner/.
+Chemical Analysis 2025, and the Village of Oak Park Annual Water Quality
+Report (2025 testing), transcribed in data/mineral_water_tuner/. The full
+record is at https://water.jesse-anderson.net/.
 
 Project: Tools Hub by Jesse Anderson
 Repository: https://github.com/jesse-anderson/Tools
@@ -32,8 +33,7 @@ Features:
 - Dose for a target pH, and a salt mix that matches a mineral profile
 - Concentrate bottles with solubility checks
 - Every step shown, and a PHREEQC input file to check the result
-- Chicago and Oak Park tap water from published reports, with every other
-  reported constituent and the quarterly pH through the seasons
+- Chicago and Oak Park tap water presets from published reports
 
 Last Updated: December 2026
 ============================================
@@ -226,14 +226,6 @@ Last Updated: December 2026
                 </div>
                 <p class="hint">Carbon is set so the water has this pH at this temperature; the results then follow your water temperature above.</p>
             </fieldset>
-            <details class="usage-note work" id="tapExpanded" hidden>
-                <summary>Water expanded: everything else in this report</summary>
-                <div class="usage-body" id="tapExpandedBody"></div>
-            </details>
-            <details class="usage-note work" id="tapSeasons" hidden>
-                <summary>pH through the seasons</summary>
-                <div class="usage-body" id="tapSeasonsBody"></div>
-            </details>
         </section>
 
         <section class="panel" aria-labelledby="addHeading">

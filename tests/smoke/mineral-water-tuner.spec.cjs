@@ -289,7 +289,7 @@ test.describe('city water reports', () => {
     return lines.map((l) => Object.fromEntries(l.split(',').map((v, i) => [keys[i], v])));
   };
 
-  test('mw-taps.js is in step with the CSVs and the engine', () => {
+  test('mw-taps.js is in step with the CSV', () => {
     const run = spawnSync(process.execPath, ['scripts/build-mineral-water-taps.mjs', '--check'], { cwd: repoRoot, encoding: 'utf8' });
     expect(run.status, `${run.stdout}${run.stderr}`).toBe(0);
   });
@@ -309,74 +309,45 @@ test.describe('city water reports', () => {
     expect(p.mgL.Ca).toBeCloseTo(34.3, 1);
   });
 
-  test('every row cites an archived file and page; trace elements below the limit get no mean', async ({ page }) => {
+  test('presets are a starting water only, each citing an archived report', async ({ page }) => {
     await openTool(page);
     const t = await page.evaluate(() => window.MineralWater.Taps);
+    expect(Object.keys(t).sort()).toEqual(['TAP_FILES', 'TAP_PRESETS']);
+    expect(t.TAP_PRESETS.map((p) => p.id)).toEqual(['chicago-jardine', 'chicago-south', 'oak-park']);
     for (const [name, f] of Object.entries(t.TAP_FILES)) {
       expect(f.sha256, name).toMatch(/^[0-9a-f]{64}$/);
       expect(f.url, name).toMatch(/^https:\/\//);
     }
-    expect(t.TAP_QUARTERS).toHaveLength(66);
-    for (const q of t.TAP_QUARTERS) {
-      expect(t.TAP_FILES[q.file], `${q.year} Q${q.quarter} ${q.site}`).toBeTruthy();
-      expect(q.page).toBeGreaterThanOrEqual(1);
-    }
     for (const p of t.TAP_PRESETS) {
-      for (const e of p.expanded) {
-        expect(t.TAP_FILES[e.src.file], `${p.id} ${e.name}`).toBeTruthy();
-        if (e.below) expect(e.mean, `${p.id} ${e.name}`).toBeNull();
-      }
+      expect(Object.keys(p).sort()).toEqual(['alkCaCO3', 'id', 'mgL', 'name', 'note', 'pH', 'pHTempC', 'samples', 'src', 'year']);
+      for (const s of p.src) expect(t.TAP_FILES[s.file], p.id).toBeTruthy();
     }
-    const nickel = t.TAP_PRESETS[0].expanded.find((e) => e.name === 'Nickel');
-    expect(nickel.below).toBe(6);
-    expect(nickel.max).toBe(1.59);
-    const oak = t.TAP_PRESETS.find((p) => p.id === 'oak-park');
-    expect(oak.village.find((v) => v.key === 'pb_tap').level).toBe('5.08');
+    // Oak Park drinks Jardine water, and says where that is printed.
+    const [jardine, , oak] = t.TAP_PRESETS;
+    expect(oak.mgL).toEqual(jardine.mgL);
+    expect(oak.src.map((s) => s.file)).toContain('oakpark_2026_wqr.pdf');
+    // Only the 2025 Chicago rows are kept.
+    expect(csv('chicago_compchem.csv').every((r) => r.year === '2025')).toBe(true);
   });
 
-  test('each quarter reproduces its measured pH; stored season table matches a live run', async ({ page }) => {
-    test.setTimeout(60000);
-    await openTool(page);
-    const out = await page.evaluate(() => {
-      const { Taps, Seasons } = window.MineralWater;
-      const p = Taps.TAP_PRESETS.find((x) => x.id === 'chicago-south');
-      const live = Seasons.seasonTable(p, Taps.TAP_QUARTERS);
-      const own = Seasons.quarterWaters(p, Taps.TAP_QUARTERS).slice(0, 4).map((w) => [Seasons.pHAt(w, p, [w.tempC])[0], w.pH]);
-      return { live, stored: Taps.TAP_SEASONS['chicago-south'], own };
-    });
-    for (const [got, want] of out.own) expect(Math.abs(got - want)).toBeLessThan(1e-6);
-    expect(out.live.rows).toHaveLength(22);
-    out.live.rows.forEach((r, i) => {
-      expect(Math.abs(r.atRoom - out.stored.rows[i].atRoom)).toBeLessThan(1e-4);
-      expect(Math.abs(r.atCold - out.stored.rows[i].atCold)).toBeLessThan(1e-4);
-    });
-    // Warmer water is more acid; held at 20 C the quarters still differ.
-    expect(out.live.coldToWarm).toBeLessThan(-0.1);
-    expect(out.live.held[1] - out.live.held[0]).toBeGreaterThan(0.2);
-  });
-
-  test('page: a report fills the fields, opens both folds, and a quarter can be used', async ({ page }) => {
+  test('page: a report fills the fields and points to the water site for the rest', async ({ page }) => {
     await openTool(page);
     await page.selectOption('#startKind', 'tap');
     await page.selectOption('#tapPreset', 'oak-park');
     await expect(page.locator('#tapCa')).toHaveValue('34.3');
-    await expect(page.locator('#tapExpanded')).toBeVisible();
-    await expect(page.locator('#tapSeasons')).toBeVisible();
-    await page.locator('#tapExpanded summary').click();
-    await expect(page.locator('#tapExpandedBody')).toContainText('Lead at home taps');
-    await expect(page.locator('#tapExpandedBody')).toContainText('Orthophosphate');
-    await page.locator('#tapSeasons summary').click();
-    await expect(page.locator('#tapSeasonsBody button[data-use]')).toHaveCount(22);
-    await page.locator('#tapSeasonsBody button[data-use="2024-1"]').click();
-    await expect(page.locator('#tapPH')).toHaveValue('7.5');
-    await expect(page.locator('#tapPHTemp')).toHaveValue('7');
-    // No chloride that quarter: the 2025 mean fills it, not zero.
     await expect(page.locator('#tapCl')).toHaveValue('16.1');
-    await expect(page.locator('#tapCa')).toHaveValue('34.8');
-    await expect(page.locator('#workingsBody')).toContainText('gives pH 7.5 at 7 C');
-    await expect(page.locator('#tapPresetNote')).toContainText('No chloride or sulfate result');
+    await expect(page.locator('#tapPH')).toHaveValue('7.87');
+    await expect(page.locator('#tapPHTemp')).toHaveValue('14.5');
+    await expect(page.locator('#workingsBody')).toContainText('gives pH 7.87 at 14.5 C');
     await expect(page.locator('.ph-card .value').first()).toHaveText(/^\d\.\d+$/);
+    const note = page.locator('#tapPresetNote');
+    await expect(note).toContainText('Jardine 2025 means');
+    await expect(note.locator('a[href="https://water.jesse-anderson.net/"]')).toHaveCount(1);
+    await expect(note.locator('a[href^="https://oak-park.us/"]')).toHaveCount(1);
+    await expect(note.locator('a[href^="https://www.chicago.gov/"]')).toHaveCount(1);
+    // The deep dives moved to the water site.
+    await expect(page.locator('#tapExpanded, #tapSeasons')).toHaveCount(0);
     await page.selectOption('#tapPreset', '');
-    await expect(page.locator('#tapExpanded')).toBeHidden();
+    await expect(note).toBeEmpty();
   });
 });
