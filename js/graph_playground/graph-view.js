@@ -4,6 +4,11 @@
 const NS = 'http://www.w3.org/2000/svg';
 const R = 17;
 const MAX_EDGE_LABELS = 60;
+// Arrowhead length in user units, per state. The line stops at the arrow's base,
+// so a thicker highlighted line never runs over the head; a bigger head grows
+// with it. The line is trimmed to leave room for the longest.
+const ARROW = { plain: 9, path: 13, try: 12, no: 12, wait: 9 };
+const ARROW_ROOM = Math.max(...Object.values(ARROW));
 // How far a node follows the neighbor being dragged.
 const PULL = 0.75;
 
@@ -72,7 +77,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             const [cx, cy] = [(ax + bx) / 2 - uy * bend, (ay + by) / 2 + ux * bend];
             // Stop at the edge of each shape, along the curve's own direction.
             const trim = (px, py, by2) => { const k = Math.max(Math.hypot(cx - px, cy - py), 1); return [px + (cx - px) / k * by2, py + (cy - py) / k * by2].map((v) => v.toFixed(1)); };
-            d = `M${trim(ax, ay, r + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, r + 7).join(' ')}`;
+            d = `M${trim(ax, ay, r + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, r + ARROW_ROOM).join(' ')}`;
             mid = [(ax + bx) / 4 + cx / 2, (ay + by) / 4 + cy / 2];
         }
         line.setAttribute('d', d);
@@ -127,9 +132,11 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         drawnEdges = edges ?? graph.edges.map((_, i) => i);
         svg.replaceChildren();
         const defs = el('defs', {}, svg);
-        for (const kind of ['plain', 'path', 'try', 'no', 'wait']) {
-            const m = el('marker', { id: `gp-arrow-${kind}`, viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, markerUnits: 'userSpaceOnUse', orient: 'auto' }, defs);
-            el('path', { d: 'M0 0L10 5L0 10Z', class: `gp-arrow gp-arrow-${kind}` }, m);
+        // refX 0 puts the line's end at the arrow's base; the head reaches forward
+        // to its tip, so the line stops where the head starts, whatever its width.
+        for (const [kind, len] of Object.entries(ARROW)) {
+            const m = el('marker', { id: `gp-arrow-${kind}`, viewBox: '0 0 10 10', refX: 0, refY: 5, markerWidth: len, markerHeight: len, markerUnits: 'userSpaceOnUse', orient: 'auto' }, defs);
+            el('path', { d: 'M0 1.6L10 5L0 8.4Z', class: `gp-arrow gp-arrow-${kind}` }, m);
         }
         const edgeLayer = el('g', {}, svg);
         const nodeLayer = el('g', {}, svg);
