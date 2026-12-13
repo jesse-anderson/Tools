@@ -155,7 +155,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
      * A node with no position is not drawn, and edges lists the relationships to
      * draw when that is not all of them.
      */
-    function show(next, positions, { keep = false, edges = null } = {}) {
+    function show(next, positions, { keep = false, edges = null, placeholder = '' } = {}) {
         stopSettling();
         graph = next;
         at = graph.nodes.map((_, i) => (positions[i] ? [...positions[i]] : null));
@@ -224,6 +224,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         drawnNodes.forEach(place);
         drawnEdges.forEach(route);
         if (keep) setBox(); else fit();
+        // An empty drawing says so, instead of showing a blank canvas.
+        if (!drawnNodes.length && placeholder) el('text', { x: (box.x + box.w / 2).toFixed(1), y: (box.y + box.h / 2).toFixed(1), class: 'gp-empty' }, svg).textContent = placeholder;
         placeLabels();
         // The web font arrives after the first measure, so measure again once it is ready.
         document.fonts?.ready.then(() => {

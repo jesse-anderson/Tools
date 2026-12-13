@@ -165,8 +165,9 @@ function draw({ keep = false, focus = [] } = {}) {
     $('capRow').hidden = !loose;
     if (!part) {
         if (loose) state = { graph: state.graph, at: layout(state.graph) };
-        view.show(state.graph, state.at, { keep });
-        $('graphDesc').textContent = `${sizes} ${how}`;
+        const placeholder = nodes.length ? '' : 'This graph is empty. Add a node in the Edit tab, or open a file.';
+        view.show(state.graph, state.at, { keep, placeholder });
+        $('graphDesc').textContent = nodes.length ? `${sizes} ${how}` : 'This graph has nothing in it yet. Open the Edit tab to add a node, or Open a file to bring one in.';
     } else {
         const cap = Number($('cap').value);
         const ids = pickNodes(state.graph, cap, focus);

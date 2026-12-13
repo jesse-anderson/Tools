@@ -153,6 +153,7 @@
 
 .gp-node-text { font-size: 13px; font-weight: 600; }
 .gp-edge-text { font-size: 9px; fill: var(--text-secondary); pointer-events: none; }
+.gp-empty { font: 500 15px 'Space Grotesk', system-ui, sans-serif; fill: var(--text-secondary); text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
 .gp-line { fill: none; stroke: var(--gp-edge); stroke-width: 1.5; marker-end: url(#gp-arrow-plain); }
 .gp-arrow { fill: var(--gp-edge); }
 .gp-arrow-path { fill: var(--gp-path); }

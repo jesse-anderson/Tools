@@ -403,3 +403,11 @@ test('crowded edge labels are thinned, names are kept, and a highlighted one sta
   });
   expect(litShown).toBe(true);
 });
+
+test('a new empty graph shows guidance, not a blank canvas', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#graph .gp-empty')).toHaveCount(0);   // a sample is not empty
+  await page.click('#mineNew');
+  await expect(page.locator('#graph .gp-empty')).toHaveText(/This graph is empty/);
+  await expect(page.locator('#graphDesc')).toContainText('nothing in it yet');
+});
