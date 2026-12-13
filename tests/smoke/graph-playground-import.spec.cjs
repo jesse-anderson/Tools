@@ -8,6 +8,7 @@ const XLSX = require(path.join('..', '..', 'js', 'vendor', 'dataset_diff', 'xlsx
 
 const csv = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
 const load = async (page, files) => { await page.click('#mineOpen'); await page.setInputFiles('#importFiles', files); };
+const load2 = (page, files) => page.setInputFiles('#importFiles', files);
 const current = (page) => page.evaluate(() => window.GraphPlayground.current().graph);
 
 test('text files are split as they should be', async ({ page }) => {
@@ -119,6 +120,112 @@ test('two lists become a graph, and what did not fit is said', async ({ page }) 
   await expect(page.locator('#sample optgroup[label="My graphs"] option')).toHaveText(['knows']);
 });
 
+test('foreign keys become relationships, and each list keeps its own ids', async ({ page }) => {
+  await open(page);
+  await load(page, [
+    // Every table counts from 1, and the join table comes before what it joins.
+    csv('enrollments.csv', 'person_id,course_id,grade\n1,1,A\n1,2,B\n3,2,C\n'),
+    csv('people.csv', 'city_id,id,name,manager_id\n2,1,Ana,\n1,2,Ben,1\n,3,Cy,1\n7,4,Di,2\n'),
+    csv('cities.csv', 'id,name\n1,Oslo\n2,Lima\n'),
+    csv('courses.csv', 'course_id,title\n1,Graphs\n2,Joins\n')
+  ]);
+  await expect(page.locator('#importState')).toHaveText('9 nodes and 9 relationships.');
+  await expect(page.locator('#importNotes li')).toHaveText([/^1 end of relationships named an id that is not in the list/]);
+  await expect(page.locator('#plan0role')).toHaveValue('edges');
+  await expect(page.locator('#plan1link0type')).toHaveValue('CITY');
+  await page.fill('#plan1link0type', 'LIVES_IN');
+  await page.keyboard.press('Tab');
+  await page.click('#importMake');
+  const g = await current(page);
+  const name = (i) => g.nodes[i].props.name ?? g.nodes[i].props.title;
+  expect(g.edges.map((e) => `${name(e.from)} ${e.type} ${name(e.to)}`).sort()).toEqual([
+    'Ana ENROLLMENT Graphs', 'Ana ENROLLMENT Joins', 'Ana LIVES_IN Lima', 'Ben LIVES_IN Oslo', 'Ben MANAGER Ana', 'Cy ENROLLMENT Joins', 'Cy MANAGER Ana', 'Di LIVES_IN 7', 'Di MANAGER Ben'
+  ]);
+  // The relationship holds the key, so the node does not repeat it.
+  expect(g.nodes.find((x) => x.props.name === 'Ben')).toEqual({ label: 'Person', props: { id: 2, name: 'Ben' } });
+  expect(g.edges.filter((e) => e.type === 'ENROLLMENT').map((e) => e.props.grade)).toEqual(['A', 'B', 'C']);
+  await ask(page, "MATCH (p:Person)-[:LIVES_IN]->(c:City {name: 'Lima'}) RETURN p.name");
+  expect(await cells(page)).toEqual([['Ana']]);
+});
+
+test('links can be added, pointed elsewhere and removed', async ({ page }) => {
+  await open(page);
+  await load(page, [csv('people.csv', 'id,name,lives\n1,Ana,2\n2,Ben,1\n'), csv('cities.csv', 'id,name\n1,Oslo\n2,Lima\n'), csv('ties.csv', 'from,to\n1,2\n')]);
+  // Nothing says what "lives" holds, so it is left as a property, and ids in both lists are owned up to.
+  await expect(page.locator('#importState')).toHaveText('4 nodes and 1 relationship.');
+  await expect(page.locator('#importNotes')).toContainText('2 ends of relationships named an id that more than one list holds');
+  await page.selectOption('#plan2fromList', { label: 'people.csv' });
+  await page.selectOption('#plan2toList', { label: 'cities.csv' });
+  await expect(page.locator('#importNotes li')).toHaveCount(0);
+  const people = page.locator('.gp-plan').first();
+  await people.getByRole('button', { name: 'Read a column as a relationship' }).click();
+  await page.selectOption('#plan0link0col', { label: 'lives' });
+  await expect(page.locator('#plan0link0to')).toHaveValue('1');
+  await expect(page.locator('#importState')).toHaveText('4 nodes and 3 relationships.');
+  await page.selectOption('#plan0link0to', { label: 'people.csv' });
+  await expect(page.locator('#plan0link0to')).toHaveValue('0');
+  // Taking away a list takes away what pointed to it, and nothing else.
+  await page.getByRole('button', { name: 'Remove cities.csv' }).click();
+  await expect(page.locator('#plan0link0to')).toHaveValue('0');
+  await expect(page.locator('#importState')).toHaveText('2 nodes and 3 relationships.');
+  await page.getByRole('button', { name: 'Stop reading lives as a relationship' }).click();
+  await expect(page.locator('#importState')).toHaveText('2 nodes and 1 relationship.');
+  // A link goes when the list it points to does.
+  await load2(page, csv('cities.csv', 'id,name\n1,Oslo\n2,Lima\n'));
+  await people.getByRole('button', { name: 'Read a column as a relationship' }).click();
+  await expect(page.locator('#plan0link0to option:checked')).toHaveText('cities.csv');
+  await page.getByRole('button', { name: 'Remove cities.csv' }).click();
+  await expect(page.locator('#plan0link0to')).toHaveCount(0);
+  await page.click('#importMake');
+  const g = await current(page);
+  expect([g.nodes[0].props, g.edges.map((e) => [e.from, e.to])]).toEqual([{ id: 1, name: 'Ana', lives: 2 }, [[0, 1]]]);
+});
+
+test('only columns that really name another row are read as links', async ({ page }) => {
+  await open(page);
+  const got = await page.evaluate(() => {
+    const { parseCsv, guess, relate } = window.GraphPlayground;
+    const links = (files) => {
+      const plans = relate(Object.entries(files).map(([name, text]) => { const table = { name, rows: parseCsv(text).rows }; return { table, hasNames: true, ...guess(table, true) }; }));
+      return plans.map((p) => (p.role === 'nodes' ? p.links.map((l) => `${l.type}>${l.to.table.name}`).join() : `${p.role} ${p.fromList?.table.name} ${p.toList?.table.name}`));
+    };
+    const city = 'id,name\n1,Oslo\n2,Lima\n';
+    return [
+      links({ City: city, Person: 'id,homeCityId,workCityId\n1,1,2\n' }),
+      links({ cities: city, trips: 'id,city_id,days\n1,88,2\n2,99,3\n' }),
+      links({ 'cities.csv': 'name,size\nOslo,1\nLima,2\n', 'shops.csv': 'id,city,open\n1,Oslo,9\n2,Rome,8\n' }),
+      links({ staff: 'id,name,manager\n1,Ana,Kim\n2,Ben,Lee\n' }),
+      links({ orders: 'id,day\n1,2\n', items: 'id,day\n1,2\n', order_items: 'id,order_id,item_id\n1,1,1\n' }),
+      links({ city: city, home_cities: city, people: 'id,home_city_id,x\n1,2,9\n' }),
+      links({ categories: 'id,size\nA,1\nB,2\n', things: 'id,category,x\n1,A,1\n2,B,1\n' }),
+      links({ staff: 'name,manager,city_id\nAna,,1\nBen,Ana,2\n', cities: city }),
+      links({ staff: 'name,manager,city\nAna,,Oslo\nBen,Ana,Lima\n', cities: 'id,size\nOslo,1\nLima,2\n' }),
+      links({ movies: 'id,title,year\n1,A,2\n', addresses: 'id,movie_id,x\n1,1,1\n' })
+    ];
+  });
+  expect(got).toEqual([['', 'HOME_CITY>City,WORK_CITY>City'], ['', ''], ['edges undefined undefined', ''], [''], ['', '', 'ORDER>orders,ITEM>items'], ['', '', 'HOME_CITY>home_cities'], ['', ''], ['MANAGER>staff,CITY>cities', ''], ['MANAGER>staff,CITY>cities', ''], ['', 'MOVIE>movies']]);
+});
+
+test('a join table can be read as nodes instead, and the limits hold', async ({ page }) => {
+  await open(page);
+  await load(page, [csv('people.csv', 'id,name\n1,Ana\n2,Ben\n'), csv('clubs.csv', 'id,name\n1,Chess\n'), csv('members.csv', 'person_id,club_id\n1,1\n2,1\n')]);
+  await expect(page.locator('#importState')).toHaveText('3 nodes and 2 relationships.');
+  await page.selectOption('#plan2role', 'nodes');
+  await expect(page.locator('#plan2role')).toHaveValue('nodes');
+  await expect(page.locator('#plan2link0type')).toHaveValue('CLUB');
+  await expect(page.locator('#importState')).toHaveText('5 nodes and 2 relationships.');
+  const over = await page.evaluate(() => {
+    const { buildGraph } = window.GraphPlayground;
+    const list = (rows) => [{ table: { name: 'x', rows, typed: true }, hasNames: false, role: 'edges', from: 0, to: 1, type: -1, typeName: 'T' }];
+    const size = ({ graph, notes }) => [graph.nodes.length, graph.edges.length, notes];
+    return [size(buildGraph(list(Array.from({ length: 10001 }, (_, i) => [2 * i, 2 * i + 1])))), size(buildGraph(list(Array.from({ length: 50001 }, () => [1, 2]))))];
+  });
+  expect(over).toEqual([
+    [20000, 10000, ['A graph here holds 20,000 nodes, so 2 were left out.', '1 relationship did not fit and was left out.']],
+    [2, 50000, ['1 relationship did not fit and was left out.']]
+  ]);
+});
+
 test('rows can be pasted, without a header, and bad files are refused', async ({ page }) => {
   await open(page);
   await page.click('#mineOpen');
@@ -128,6 +235,7 @@ test('rows can be pasted, without a header, and bad files are refused', async ({
   await expect(page.locator('#importState')).toHaveText('2 nodes and 1 relationship.');
   await page.locator('.gp-plan input[type="checkbox"]').uncheck();
   await expect(page.locator('#importState')).toHaveText('3 nodes and 2 relationships.');
+  await expect(page.locator('#importNotes li')).toHaveCount(0);
   await page.setInputFiles('#importFiles', csv('bad.csv', 'a,b\n"x,y\n'));
   await expect(page.locator('#importProblem')).toContainText('never closed');
   await page.setInputFiles('#importFiles', { name: 'bad.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('not a workbook') });

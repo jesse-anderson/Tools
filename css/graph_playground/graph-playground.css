@@ -198,7 +198,7 @@
 .gp-words button { font: 500 0.8125rem 'JetBrains Mono', monospace; min-height: 30px; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 4px; background: none; color: var(--text-secondary); cursor: pointer; }
 .gp-words button:hover { color: var(--text-primary); border-color: var(--accent-educational); }
 .gp-words button:focus-visible { outline: 2px solid var(--accent-educational); outline-offset: 2px; }
-.gp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+.gp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0 12px; }
 .gp-fields .gp-label { margin-top: 4px; }
 .gp-check { display: inline-flex; align-items: center; gap: 6px; font: 500 0.875rem 'Space Grotesk', system-ui, sans-serif; color: var(--text-secondary); text-transform: none; letter-spacing: 0; margin: 0; cursor: pointer; }
 .gp-check input { width: auto; margin: 0; }
@@ -283,6 +283,9 @@
 .gp-plan { border-top: 1px solid var(--border-color); padding: 12px 0; margin-top: 8px; }
 .gp-plan .gp-h3 { margin: 0; }
 .gp-plan input[type="text"] { width: 100%; }
+.gp-plan > .gp-btn { margin-top: 8px; }
+.gp-link { align-items: end; border-left: 3px solid var(--border-color); padding-left: 10px; margin: 8px 0; }
+.gp-link .gp-btn { justify-self: start; margin-bottom: 2px; }
 
 .gp-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
 .gp-dialog p { margin: 6px 0; }

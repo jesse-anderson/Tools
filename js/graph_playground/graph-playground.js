@@ -15,7 +15,7 @@ import { readSteps } from './graph-steps.js';
 import { createView } from './graph-view.js';
 import { literal, toCypher, ways } from './graph-walk.js';
 import { formulaGraph, references } from './import-formulas.js';
-import { BIG, buildGraph, guess, parseCsv } from './import-tables.js';
+import { BIG, buildGraph, guess, parseCsv, relate } from './import-tables.js';
 import { editPanel } from './panel-edit.js';
 import { importPanel } from './panel-import.js';
 import { searchPanel } from './panel-search.js';
@@ -645,6 +645,6 @@ async function init() {
     document.documentElement.dataset.ready = 'true';
 }
 
-window.GraphPlayground = { subgraph, parseCsv, guess, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, search, toCypher, ways, view, cleanState, take, current: () => state };
+window.GraphPlayground = { subgraph, parseCsv, guess, relate, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, search, toCypher, ways, view, cleanState, take, current: () => state };
 
 init();
