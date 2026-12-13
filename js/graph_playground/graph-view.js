@@ -50,6 +50,9 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let box = { x: 0, y: 0, w: 100, h: 100 };
     let widest = 100;
     let scale = 1;
+    let nodeW = [];   // Measured label widths, so collision tests need no reflow.
+    let edgeW = [];
+    let labeled = false;
     let marked = [];
     let rubber = null;
     const mode = { connect: false, follow: true };
@@ -95,6 +98,34 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         scale = next;
         drawnNodes.forEach(place);
         drawnEdges.forEach(route);
+        placeLabels();
+    }
+
+    /**
+     * Hide a relationship's type label when it would sit on a node name or on a
+     * label already placed, so a crowded drawing stays readable. Node names and
+     * the labels of highlighted relationships are always kept; the type is still
+     * on the tooltip and in the line below the drawing.
+     */
+    function placeLabels() {
+        if (!labeled) return;
+        const pad = 2;
+        const boxes = [];
+        const boxOf = (cx, cy, w, h) => [cx - w / 2 - pad, cy - h / 2, cx + w / 2 + pad, cy + h / 2];
+        const clash = (a) => boxes.some((b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]);
+        // A very large drawing skips the node-name test; there the edges carry no labels anyway.
+        if (drawnNodes.length <= 500) for (const i of drawnNodes) boxes.push(boxOf(at[i][0], at[i][1] + (R + 14) * scale, (nodeW[i] || 0) * scale, 13 * scale));
+        const withText = drawnEdges.filter((i) => edgeEls[i]?.text);
+        const boxFor = (i) => { const t = edgeEls[i].text; return boxOf(Number(t.getAttribute('x')), Number(t.getAttribute('y')), edgeW[i] || 0, 9); };
+        const lit = (i) => edgeEls[i].g.hasAttribute('data-state');
+        for (const i of withText) if (lit(i)) { edgeEls[i].text.style.visibility = ''; boxes.push(boxFor(i)); }
+        for (const i of withText) {
+            if (lit(i)) continue;
+            const b = boxFor(i);
+            const hidden = clash(b);
+            edgeEls[i].text.style.visibility = hidden ? 'hidden' : '';
+            if (!hidden) boxes.push(b);
+        }
     }
 
     function fit() {
@@ -162,7 +193,9 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             });
         }
         const labels = [...new Set(graph.nodes.map((n) => n.label))];
-        const named = drawnEdges.length <= MAX_EDGE_LABELS;
+        labeled = drawnEdges.length <= MAX_EDGE_LABELS;
+        edgeW = [];
+        nodeW = [];
         edgeEls = [];
         for (const i of drawnEdges) {
             const e = graph.edges[i];
@@ -170,8 +203,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             el('title', {}, g).textContent = describe(e);
             const hit = el('path', { class: 'gp-hit' }, g);
             const line = el('path', { class: 'gp-line' }, g);
-            const text = named ? el('text', { class: 'gp-edge-text' }, g) : null;
-            if (text) text.textContent = e.type;
+            const text = labeled ? el('text', { class: 'gp-edge-text' }, g) : null;
+            if (text) { text.textContent = e.type; edgeW[i] = text.getComputedTextLength(); }
             edgeEls[i] = { g, line, hit, text };
         }
         nodeEls = [];
@@ -183,6 +216,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             SHAPES[k % SHAPES.length](g);
             const text = el('text', { y: R + 14, class: 'gp-node-text' }, g);
             text.textContent = brief(name(n));
+            if (labeled) nodeW[i] = text.getComputedTextLength();
             nodeEls[i] = g;
         }
         marked = [];
@@ -190,6 +224,14 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         drawnNodes.forEach(place);
         drawnEdges.forEach(route);
         if (keep) setBox(); else fit();
+        placeLabels();
+        // The web font arrives after the first measure, so measure again once it is ready.
+        document.fonts?.ready.then(() => {
+            if (!labeled || !edgeEls.length) return;
+            for (const i of drawnEdges) if (edgeEls[i]?.text) edgeW[i] = edgeEls[i].text.getComputedTextLength();
+            for (const i of drawnNodes) { const t = nodeEls[i]?.querySelector('.gp-node-text'); if (t) nodeW[i] = t.getComputedTextLength(); }
+            placeLabels();
+        });
     }
 
     /**
@@ -204,6 +246,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         for (const [i, state] of edges) set(edgeEls[i]?.g, state);
         for (const [i, n] of badges) if (nodeEls[i]) { el('text', { class: 'gp-badge', y: 5 }, nodeEls[i]).textContent = n; marked.push(nodeEls[i]); }
         svg.classList.toggle('gp-dim', dim);
+        // A highlighted relationship keeps its label; recheck the rest around it.
+        placeLabels();
     }
 
     // ---------- Following a dragged node ----------
@@ -238,6 +282,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const lines = new Set();
         for (const i of nodes) { place(i); for (const k of touching[i]) lines.add(k); }
         for (const k of lines) route(k);
+        placeLabels();
     }
 
     // ---------- Pointer ----------

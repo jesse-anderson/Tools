@@ -370,3 +370,36 @@ test('graphs are capped, and a relationship can be edited from its table row', a
   await expect(page.locator('#editWhat')).toHaveText('Ana KNOWS Ben');
   await expect(page.locator('#editNameLabel')).toHaveText('Type');
 });
+
+test('crowded edge labels are thinned, names are kept, and a highlighted one stays', async ({ page }) => {
+  await open(page);
+  await page.selectOption('#sample', 'workbook');
+  await page.waitForFunction(() => document.querySelectorAll('#graph .gp-edge-text').length > 0);
+  await page.evaluate(() => document.fonts.ready);
+  const r = await page.evaluate(() => {
+    const texts = [...document.querySelectorAll('#graph .gp-edge-text')];
+    const rects = texts.map((e) => e.getBoundingClientRect());
+    const overlaps = (idx) => { let n = 0; for (let i = 0; i < idx.length; i++) for (let j = i + 1; j < idx.length; j++) { const a = rects[idx[i]], b = rects[idx[j]]; if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) n++; } return n; };
+    const shown = texts.map((_, i) => i).filter((i) => texts[i].style.visibility !== 'hidden');
+    return {
+      total: texts.length,
+      shown: shown.length,
+      overAll: overlaps(texts.map((_, i) => i)),
+      overShown: overlaps(shown),
+      namesKept: [...document.querySelectorAll('#graph .gp-node-text')].every((e) => e.style.visibility !== 'hidden')
+    };
+  });
+  expect(r.namesKept).toBe(true);
+  expect(r.shown).toBeLessThan(r.total);        // crowding really did hide some
+  expect(r.overShown).toBeLessThan(r.overAll);  // and the visible ones overlap far less
+  expect(r.overShown).toBeLessThanOrEqual(1);
+
+  // A highlighted relationship keeps its label even where it would otherwise be hidden.
+  await ask(page, "MATCH (c:Cell {name: 'Summary!B4'})-[:REFERS_TO]->(i:Cell) RETURN i.name");
+  await page.locator('#results tbody tr').first().click();
+  const litShown = await page.evaluate(() => {
+    const lit = [...document.querySelectorAll('#graph .gp-edge[data-state] .gp-edge-text')];
+    return lit.length > 0 && lit.every((e) => e.style.visibility !== 'hidden');
+  });
+  expect(litShown).toBe(true);
+});
