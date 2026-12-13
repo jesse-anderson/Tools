@@ -92,6 +92,7 @@ const TOOLS_WITH_DISCLAIMER_HEADINGS = [
   'encoding',
   'graph-paper-generator',
   'lamport-timestamps',
+  'graph-playground',
   'markdown-preview',
   'productivity-timer',
   'token-throughput-visualizer',

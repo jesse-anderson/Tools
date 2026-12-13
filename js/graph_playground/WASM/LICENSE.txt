@@ -1,0 +1,8 @@
+graph_engine.wasm
+
+Copyright Jesse Anderson, all rights reserved. Licensed for use on
+tools.jesse-anderson.net only. Not covered by this repository's GPL-3.0
+license.
+
+This applies to graph_engine.wasm alone. The JavaScript that loads it is under
+the repository's GPL-3.0 license.

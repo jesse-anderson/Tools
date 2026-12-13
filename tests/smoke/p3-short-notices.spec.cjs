@@ -1,4 +1,4 @@
-// The P3 band: 14 low-consequence tools that carry a short scope notice and no
+// The P3 band: 15 low-consequence tools that carry a short scope notice and no
 // sectioned disclaimer card. The zero-card assertion pins that decision, which is
 // easy to undo by accident; the reasoning is in docs/SOW/completed/disclaimer_rework_sow.md.
 const { test, expect } = require('@playwright/test');
@@ -20,6 +20,7 @@ const P3_TOOLS = {
   'token-throughput-visualizer': 'nothing on screen measures a model',
   'base-converter': 'truncated at the high byte rather than rejected',
   'regex-tester': 'performs no ReDoS check',
+  'graph-playground': 'Its step counts are its own',
 };
 
 for (const [slug, claim] of Object.entries(P3_TOOLS)) {

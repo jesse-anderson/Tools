@@ -1,0 +1,256 @@
+/* Graph Playground. shared.css has no component classes, so they are here. */
+
+:root {
+    --gp-c0: #38bdf8;
+    --gp-c1: #f59e0b;
+    --gp-c2: #a78bfa;
+    --gp-c3: #34d399;
+    --gp-c4: #f472b6;
+    --gp-c5: #cbd5e1;
+    --gp-path: #4ade80;
+    --gp-try: #fbbf24;
+    --gp-no: #f87171;
+    --gp-edge: #71717a;
+}
+
+[data-theme="light"] {
+    --gp-c0: #0369a1;
+    --gp-c1: #b45309;
+    --gp-c2: #6d28d9;
+    --gp-c3: #047857;
+    --gp-c4: #be185d;
+    --gp-c5: #475569;
+    --gp-path: #15803d;
+    --gp-try: #b45309;
+    --gp-no: #b91c1c;
+    --gp-edge: #7c8aa0;
+}
+
+[hidden] { display: none !important; }
+
+.gp-main { display: grid; gap: 16px; min-width: 0; }
+.gp-grid { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+
+.gp-panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 16px;
+    min-width: 0;
+}
+
+.gp-h2 { font-size: 1.125rem; margin: 0; color: var(--text-primary); }
+
+.gp-label,
+.gp-inline {
+    display: block;
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: none;
+    letter-spacing: 0;
+    margin: 14px 0 6px;
+}
+
+.gp-inline { display: inline; margin: 0 0 0 6px; }
+
+.gp-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.gp-row select { width: auto; padding: 5px 32px 5px 10px; font-size: 0.875rem; }
+.gp-between { justify-content: space-between; margin: 0 0 8px; }
+.gp-between .gp-row { margin: 0; }
+.gp-hint { font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary); margin: 6px 0; }
+
+.gp-btn {
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    min-height: 40px;
+    padding: 6px 16px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.gp-btn.small { min-height: 34px; min-width: 34px; padding: 3px 11px; font-size: 0.875rem; }
+.gp-btn.primary { background: var(--accent-educational-dim); border-color: var(--accent-educational); }
+.gp-btn:hover:not(:disabled) { border-color: var(--accent-educational); }
+.gp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.gp-btn:focus-visible,
+.gp-tabs button:focus-visible,
+.gp-table tr:focus-visible,
+.gp-fold summary:focus-visible {
+    outline: 2px solid var(--accent-educational);
+    outline-offset: 2px;
+}
+
+.gp-starters { display: grid; gap: 4px; }
+
+.gp-starters button {
+    font: 500 0.9375rem 'Space Grotesk', system-ui, sans-serif;
+    text-align: left;
+    padding: 8px 10px;
+    min-height: 40px;
+    border: 0;
+    border-left: 3px solid var(--border-color);
+    background: none;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.gp-starters button:hover { border-left-color: var(--accent-educational); background: var(--bg-card-hover); }
+.gp-starters button[aria-pressed="true"] { border-left-color: var(--accent-educational); background: var(--accent-educational-dim); }
+.gp-starters button:focus-visible { outline: 2px solid var(--accent-educational); outline-offset: -2px; }
+
+#query { font-family: 'JetBrains Mono', monospace; font-size: 0.875rem; line-height: 1.6; width: 100%; resize: vertical; }
+
+.gp-error,
+.gp-notice { color: var(--text-primary); border-left: 3px solid var(--gp-no); padding: 6px 10px; margin: 10px 0; line-height: 1.5; }
+.gp-notice { border-left-color: var(--accent-educational); }
+.gp-banner { border: 1px solid var(--gp-try); border-radius: 8px; padding: 12px 14px; margin: 0; color: var(--text-primary); background: var(--bg-card); line-height: 1.5; }
+.gp-notes { margin: 8px 0; padding-left: 18px; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
+.gp-notes:empty { display: none; }
+
+/* ---------- Graph ---------- */
+
+.gp-graph {
+    display: block;
+    width: 100%;
+    height: clamp(320px, 56vh, 620px);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+    touch-action: pan-y;
+    cursor: grab;
+}
+
+.gp-graph:active { cursor: grabbing; }
+.gp-node { cursor: pointer; }
+.gp-shape { fill: var(--bg-card); stroke: var(--gp-edge); stroke-width: 2.5; }
+.gp-c0 .gp-shape { stroke: var(--gp-c0); }
+.gp-c1 .gp-shape { stroke: var(--gp-c1); }
+.gp-c2 .gp-shape { stroke: var(--gp-c2); }
+.gp-c3 .gp-shape { stroke: var(--gp-c3); }
+.gp-c4 .gp-shape { stroke: var(--gp-c4); }
+.gp-c5 .gp-shape { stroke: var(--gp-c5); }
+
+.gp-node-text,
+.gp-edge-text {
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    text-anchor: middle;
+    fill: var(--text-primary);
+    paint-order: stroke;
+    stroke: var(--bg-secondary);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    user-select: none;
+}
+
+.gp-node-text { font-size: 13px; font-weight: 600; }
+.gp-edge-text { font-size: 9px; fill: var(--text-secondary); pointer-events: none; }
+.gp-line { fill: none; stroke: var(--gp-edge); stroke-width: 1.5; marker-end: url(#gp-arrow-plain); }
+.gp-arrow { fill: var(--gp-edge); }
+.gp-arrow-path { fill: var(--gp-path); }
+.gp-arrow-try { fill: var(--gp-try); }
+.gp-arrow-no { fill: var(--gp-no); }
+
+/* States differ by line as well as color: solid for the path, short dashes
+   for the one being tried, long dashes for a rejected one. */
+.gp-node[data-state="path"] .gp-shape { fill: color-mix(in srgb, var(--gp-path) 35%, var(--bg-card)); stroke: var(--gp-path); stroke-width: 4; }
+.gp-node[data-state="try"] .gp-shape { fill: color-mix(in srgb, var(--gp-try) 30%, var(--bg-card)); stroke: var(--gp-try); stroke-width: 4; stroke-dasharray: 4 3; }
+.gp-node[data-state="no"] .gp-shape { fill: color-mix(in srgb, var(--gp-no) 25%, var(--bg-card)); stroke: var(--gp-no); stroke-width: 4; stroke-dasharray: 10 5; }
+[data-state="path"] .gp-line { stroke: var(--gp-path); stroke-width: 4; marker-end: url(#gp-arrow-path); }
+[data-state="try"] .gp-line { stroke: var(--gp-try); stroke-width: 3; stroke-dasharray: 4 4; marker-end: url(#gp-arrow-try); }
+[data-state="no"] .gp-line { stroke: var(--gp-no); stroke-width: 3; stroke-dasharray: 11 6; marker-end: url(#gp-arrow-no); }
+
+.gp-dim .gp-node:not([data-state]),
+.gp-dim .gp-edge:not([data-state]) { opacity: 0.35; }
+
+.gp-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.875rem; color: var(--text-secondary); }
+.gp-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.gp-legend svg { width: 20px; height: 20px; }
+.gp-picked { margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.gp-picked:empty { display: none; }
+
+.gp-player { border-top: 1px solid var(--border-color); margin-top: 12px; padding-top: 4px; }
+#seek { width: 100%; padding: 0; accent-color: var(--gp-path); }
+.gp-sentence { min-height: 3em; margin: 8px 0; line-height: 1.5; }
+
+/* ---------- Answers ---------- */
+
+.gp-code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.875rem;
+    line-height: 1.65;
+    margin: 8px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.gp-part { border-radius: 3px; border-bottom: 2px dotted var(--gp-edge); }
+.gp-part[role="button"] { cursor: pointer; }
+.gp-part[role="button"]:focus-visible { outline: 2px solid var(--accent-educational); }
+.gp-part.on { background: color-mix(in srgb, var(--gp-try) 30%, transparent); border-bottom: 2px solid var(--gp-try); }
+.gp-once { background: var(--accent-educational-dim); border-bottom: 2px solid var(--accent-educational); }
+.gp-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; }
+.gp-fold summary { cursor: pointer; padding: 8px 0; font-weight: 500; }
+
+.gp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-color); margin-bottom: 10px; overflow-x: auto; }
+
+.gp-tabs button {
+    font: 500 0.9375rem 'Space Grotesk', system-ui, sans-serif;
+    min-height: 44px;
+    padding: 8px 14px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.gp-tabs button[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent-educational); }
+
+.gp-scroll { overflow: auto; max-height: 480px; }
+.gp-tall { max-height: 320px; }
+.gp-table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+.gp-table th,
+.gp-table td { text-align: left; padding: 7px 12px 7px 8px; border-bottom: 1px solid var(--border-color); vertical-align: top; overflow-wrap: anywhere; }
+.gp-table th { position: sticky; top: 0; background: var(--bg-card); color: var(--text-secondary); font-weight: 600; }
+.gp-table td { font-family: 'JetBrains Mono', monospace; color: var(--text-primary); }
+.gp-table td.gp-null { color: var(--text-secondary); font-style: italic; }
+.gp-table tbody tr[tabindex] { cursor: pointer; }
+.gp-table tbody tr:hover { background: var(--bg-card-hover); }
+.gp-table tbody tr.on { background: var(--accent-educational-dim); box-shadow: inset 3px 0 var(--accent-educational); }
+.gp-table tr:focus-visible { outline-offset: -2px; }
+
+.gp-dialog {
+    max-width: 620px;
+    width: calc(100% - 32px);
+    margin: auto;
+    padding: 20px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    line-height: 1.55;
+}
+
+.gp-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+.gp-dialog p { margin: 6px 0; }
+
+@media (max-width: 900px) {
+    .gp-grid,
+    .gp-two { grid-template-columns: minmax(0, 1fr); }
+    .gp-btn.small,
+    .gp-row select { min-height: 44px; min-width: 44px; }
+    .gp-graph { height: 340px; }
+}

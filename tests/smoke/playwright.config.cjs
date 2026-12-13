@@ -32,6 +32,7 @@ module.exports = defineConfig({
     'scientific-graph-digitizer.spec.cjs',
     'markdown-exporter.spec.cjs',
     'lamport-timestamps.spec.cjs',
+    'graph-playground.spec.cjs',
     'pdf-diff.spec.cjs',
     'ai-image-detector.spec.cjs',
     'toxicology-body-burden.spec.cjs',
