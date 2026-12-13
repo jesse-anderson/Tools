@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
 ============================================
-GRAPH PLAYGROUND v0.1.0
+GRAPH PLAYGROUND v0.2.0
 ============================================
 Description: Query a small property graph in a subset of Cypher, watch
 the search run step by step on the drawing, and read the SQL that would
@@ -12,6 +12,10 @@ Dependencies:
     Copyright Jesse Anderson, all rights reserved. Licensed for use on
     tools.jesse-anderson.net only. Not covered by this repository's
     GPL-3.0 license. Terms: js/graph_playground/WASM/LICENSE.txt
+- Space Grotesk, Latin subset (the page font, embedded in saved pictures)
+    js/vendor/space_grotesk/space-grotesk-latin.woff2
+    https://github.com/floriankarsten/space-grotesk
+    SIL Open Font License 1.1: js/vendor/space_grotesk/OFL.txt
 Google Fonts (JetBrains Mono, Space Grotesk) loaded from CDN.
 
 Project: Tools Hub by Jesse Anderson
@@ -26,6 +30,10 @@ Features:
   up to five relationships
 - Step, play and rewind the search, starting from either end
 - The equivalent SQL, linked to the part of the pattern each line answers
+- Walk the graph by hand and read the walk as a Cypher pattern
+- Breadth first, depth first and fewest hops, with the queue or stack shown
+- Build and edit graphs, with undo, saved in this browser or as files
+- Drawings saved as SVG or PNG
 
 Last Updated: December 2026
 ============================================
@@ -102,12 +110,24 @@ Last Updated: December 2026
                     <label class="gp-label" for="sample">Graph</label>
                     <select id="sample"></select>
                     <p class="gp-hint" id="sampleAbout"></p>
+                    <div class="gp-row" id="mineRow" hidden>
+                        <input type="text" id="mineName" maxlength="60" aria-label="Name of this graph">
+                        <button type="button" class="gp-btn small" id="mineDelete">Delete</button>
+                    </div>
+                    <div class="gp-row">
+                        <button type="button" class="gp-btn small" id="mineNew">New graph</button>
+                        <button type="button" class="gp-btn small" id="mineOpen">Open file</button>
+                        <button type="button" class="gp-btn small" id="mineSave">Save file</button>
+                        <input type="file" id="mineFile" accept=".json,application/json" hidden>
+                    </div>
+                    <p class="gp-error" id="mineProblem" role="alert" hidden></p>
 
                     <h3 class="gp-label">Start with one of these</h3>
                     <div class="gp-starters" id="starters"></div>
 
                     <label class="gp-label" for="query">Query</label>
                     <textarea id="query" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="queryHint queryError"></textarea>
+                    <div class="gp-words" id="words" role="group" aria-label="Names in this graph. Choose one to add it to the query."></div>
                     <div class="gp-row">
                         <button type="button" class="gp-btn primary" id="run">Run</button>
                         <button type="button" class="gp-btn" id="cancel" hidden>Cancel</button>
@@ -123,6 +143,9 @@ Last Updated: December 2026
                     <div class="gp-row gp-between">
                         <h2 class="gp-h2" id="graphTitle">Graph</h2>
                         <div class="gp-row">
+                            <label class="gp-check"><input type="checkbox" id="followOn" checked> Neighbors follow</label>
+                            <button type="button" class="gp-btn small" id="saveSvg">SVG</button>
+                            <button type="button" class="gp-btn small" id="savePng">PNG</button>
                             <button type="button" class="gp-btn small" id="zoomIn" aria-label="Zoom in">+</button>
                             <button type="button" class="gp-btn small" id="zoomOut" aria-label="Zoom out">&minus;</button>
                             <button type="button" class="gp-btn small" id="zoomFit">Fit</button>
@@ -133,6 +156,83 @@ Last Updated: December 2026
                     <div class="gp-legend" id="legend"></div>
                     <p class="gp-picked" id="picked" aria-live="polite"></p>
 
+                    <div class="gp-tabs gp-modes" id="modes" role="tablist" aria-label="What to do with the graph">
+                        <button type="button" role="tab" id="modeSteps" aria-controls="paneSteps" aria-selected="true">Watch the query</button>
+                        <button type="button" role="tab" id="modeWalk" aria-controls="paneWalk" aria-selected="false" tabindex="-1">Walk</button>
+                        <button type="button" role="tab" id="modeSearch" aria-controls="paneSearch" aria-selected="false" tabindex="-1">Search</button>
+                        <button type="button" role="tab" id="modeEdit" aria-controls="paneEdit" aria-selected="false" tabindex="-1">Edit</button>
+                    </div>
+
+                    <div role="tabpanel" id="paneSteps" aria-labelledby="modeSteps">
+                        <div class="gp-row">
+                            <label class="gp-inline gp-first" for="startEnd">Start from the</label>
+                            <select id="startEnd"><option value="auto">smaller end</option><option value="first">first node</option><option value="last">last node</option></select>
+                        </div>
+                        <pre class="gp-code" id="patternText" aria-hidden="true" hidden></pre>
+                    </div>
+
+                    <div role="tabpanel" id="paneWalk" aria-labelledby="modeWalk" hidden>
+                        <p id="walkHint" class="gp-sentence" aria-live="polite"></p>
+                        <p class="gp-trail" id="walkTrail"></p>
+                        <div class="gp-ways" id="walkWays"></div>
+                        <div class="gp-row">
+                            <button type="button" class="gp-btn small" id="walkBack">Step back</button>
+                            <button type="button" class="gp-btn small" id="walkClear">Start over</button>
+                        </div>
+                        <pre class="gp-code" id="walkCypher" hidden></pre>
+                        <p class="gp-hint" id="walkNote"></p>
+                        <div class="gp-row">
+                            <button type="button" class="gp-btn small primary" id="walkUse">Run this as a query</button>
+                            <label class="gp-check"><input type="checkbox" id="walkPin"> Only from this first node</label>
+                        </div>
+                    </div>
+
+                    <div role="tabpanel" id="paneSearch" aria-labelledby="modeSearch" hidden>
+                        <div class="gp-fields">
+                            <div><label class="gp-label" for="searchKind">Search</label>
+                                <select id="searchKind"><option value="bfs">Breadth first</option><option value="dfs">Depth first</option><option value="fewest">Fewest hops</option></select></div>
+                            <div><label class="gp-label" for="searchStart">From</label><select id="searchStart"></select></div>
+                            <div id="searchEndBox"><label class="gp-label" for="searchEnd">To</label><select id="searchEnd"></select></div>
+                            <div><label class="gp-label" for="searchFollow">Follow arrows</label>
+                                <select id="searchFollow"><option value="out">forward</option><option value="in">backward</option><option value="both">both ways</option></select></div>
+                        </div>
+                        <p class="gp-hint" id="searchHint"></p>
+                        <p class="gp-hint" id="searchNote"></p>
+                    </div>
+
+                    <div role="tabpanel" id="paneEdit" aria-labelledby="modeEdit" hidden>
+                        <div class="gp-row">
+                            <button type="button" class="gp-btn small" id="editAdd">Add a node</button>
+                            <label class="gp-check"><input type="checkbox" id="editConnect"> Draw relationships</label>
+                            <button type="button" class="gp-btn small" id="editUndo">Undo</button>
+                            <button type="button" class="gp-btn small" id="editRedo">Redo</button>
+                        </div>
+                        <p class="gp-hint" id="editHint" aria-live="polite"></p>
+                        <div id="editForm" hidden>
+                            <h3 class="gp-h3" id="editWhat"></h3>
+                            <label class="gp-label" for="editName" id="editNameLabel">Label</label>
+                            <input type="text" id="editName" list="editNames" maxlength="40" autocomplete="off">
+                            <datalist id="editNames"></datalist>
+                            <h4 class="gp-label">Properties</h4>
+                            <div id="editProps"></div>
+                            <p class="gp-hint">12 is a number, true is true or false, and '12' in quotes is text.</p>
+                            <div class="gp-row">
+                                <button type="button" class="gp-btn small" id="editMore">Add a property</button>
+                                <button type="button" class="gp-btn small" id="editTurn">Turn it around</button>
+                                <button type="button" class="gp-btn small" id="editRemove">Remove from the graph</button>
+                            </div>
+                            <div id="editLink">
+                                <h4 class="gp-label">Add a relationship from here</h4>
+                                <div class="gp-row">
+                                    <input type="text" id="editType" maxlength="40" placeholder="Type" aria-label="Relationship type" autocomplete="off">
+                                    <label class="gp-inline" for="editTo">to</label>
+                                    <select id="editTo"></select>
+                                    <button type="button" class="gp-btn small" id="editLinkAdd">Add</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="gp-player" id="player" hidden>
                         <div class="gp-row">
                             <button type="button" class="gp-btn small" id="toStart">Start</button>
@@ -142,12 +242,10 @@ Last Updated: December 2026
                             <button type="button" class="gp-btn small" id="nextRow">Next match</button>
                             <label class="gp-inline" for="speed">Speed</label>
                             <select id="speed"><option value="1400">Slow</option><option value="700" selected>Medium</option><option value="250">Fast</option></select>
-                            <label class="gp-inline" for="startEnd">Start from</label>
-                            <select id="startEnd"><option value="auto">smaller end</option><option value="first">first node</option><option value="last">last node</option></select>
                         </div>
                         <input type="range" id="seek" min="0" max="0" value="0" aria-label="Step">
-                        <pre class="gp-code" id="patternText" aria-hidden="true"></pre>
                         <p class="gp-sentence" id="sentence" aria-live="polite"></p>
+                        <div id="frontierBox" hidden><h3 class="gp-label" id="frontierName">Queue</h3><ol class="gp-frontier" id="frontier"></ol></div>
                         <p class="gp-hint" id="counts"></p>
                     </div>
                 </section>
@@ -199,6 +297,8 @@ Last Updated: December 2026
                 <p>Copyright Jesse Anderson, all rights reserved. Licensed for use on tools.jesse-anderson.net only. Not covered by this repository's GPL-3.0 license. <a class="text-link" href="../js/graph_playground/WASM/LICENSE.txt">Read the terms</a>.</p>
                 <p>Its source is not published. The page and its JavaScript are GPL-3.0, like the rest of the site.</p>
                 <p class="gp-hint" id="engineBuild"></p>
+                <h3 class="gp-label">Space Grotesk</h3>
+                <p>The page font, carried inside saved pictures. SIL Open Font License 1.1. <a class="text-link" href="../js/vendor/space_grotesk/OFL.txt">Read the license</a>. Source: <a class="text-link" href="https://github.com/floriankarsten/space-grotesk" rel="noopener">github.com/floriankarsten/space-grotesk</a></p>
                 <h3 class="gp-label">Names</h3>
                 <p>Cypher and Neo4j are trademarks of Neo4j, Inc. This page is not affiliated with or endorsed by Neo4j.</p>
                 <h3 class="gp-label">Package sample</h3>

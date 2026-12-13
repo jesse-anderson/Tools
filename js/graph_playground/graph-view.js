@@ -1,9 +1,11 @@
-// Draws the graph as SVG: drag a node, drag the background, zoom, and mark
-// nodes and relationships with states.
+// Draws the graph as SVG. Drag a node and its neighbors follow, drag the
+// background to pan, scroll or pinch to zoom, and mark parts with states.
 
 const NS = 'http://www.w3.org/2000/svg';
 const R = 17;
 const MAX_EDGE_LABELS = 60;
+// How far a node follows the neighbor being dragged.
+const PULL = 0.75;
 
 function el(name, attrs = {}, parent = null) {
     const e = document.createElementNS(NS, name);
@@ -12,7 +14,7 @@ function el(name, attrs = {}, parent = null) {
     return e;
 }
 
-// Label kinds differ by shape as well as color.
+// Labels differ by shape as well as color.
 const SHAPES = [
     (g) => el('circle', { r: R, class: 'gp-shape' }, g),
     (g) => el('rect', { x: -R, y: -R + 1, width: 2 * R, height: 2 * R - 2, rx: 4, class: 'gp-shape' }, g),
@@ -20,19 +22,59 @@ const SHAPES = [
     (g) => el('path', { d: `M${-R} ${-R / 2}L0 ${-R - 2}L${R} ${-R / 2}V${R / 2}L0 ${R + 2}L${-R} ${R / 2}Z`, class: 'gp-shape' }, g)
 ];
 
-export function createView(svg, { name, onNode }) {
+/**
+ * Callbacks: onNode(i), onEdge(i), onGround([x, y]) for clicks, onMove() after a
+ * drag, onConnect(from, to) when a line is drawn in connect mode.
+ */
+export function createView(svg, { name, describe, onNode, onEdge, onGround, onMove, onConnect }) {
     let graph = { nodes: [], edges: [] };
     let at = [];
     let nodeEls = [];
     let edgeEls = [];
     let bends = [];
+    let touching = [];   // Per node, its relationships.
     let box = { x: 0, y: 0, w: 100, h: 100 };
-    let marked = [];
-
-    // Nodes grow a little when zoomed out, so their names stay readable.
+    let widest = 100;
     let scale = 1;
+    let marked = [];
+    let rubber = null;
+    const mode = { connect: false, follow: true };
+
+    // ---------- Drawing ----------
+
+    function place(i) { nodeEls[i].setAttribute('transform', `translate(${at[i][0].toFixed(1)} ${at[i][1].toFixed(1)}) scale(${scale.toFixed(2)})`); }
+
+    function route(i) {
+        const { from, to } = graph.edges[i];
+        const [ax, ay] = at[from];
+        const [bx, by] = at[to];
+        const { line, hit, text } = edgeEls[i];
+        const r = R * scale;
+        let d;
+        let mid;
+        if (from === to) {
+            const s = r * 1.6 + bends[i] * 10;
+            d = `M${ax - r / 2} ${ay - r}C${ax - s} ${ay - r - s * 1.6} ${ax + s} ${ay - r - s * 1.6} ${ax + r / 2} ${ay - r - 3}`;
+            mid = [ax, ay - r - s * 1.2];
+        } else {
+            const gap = Math.max(Math.hypot(bx - ax, by - ay), 1);
+            const [ux, uy] = [(bx - ax) / gap, (by - ay) / gap];
+            const bend = bends[i] * 34;
+            const [cx, cy] = [(ax + bx) / 2 - uy * bend, (ay + by) / 2 + ux * bend];
+            // Stop at the edge of each shape, along the curve's own direction.
+            const trim = (px, py, by2) => { const k = Math.max(Math.hypot(cx - px, cy - py), 1); return [px + (cx - px) / k * by2, py + (cy - py) / k * by2].map((v) => v.toFixed(1)); };
+            d = `M${trim(ax, ay, r + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, r + 7).join(' ')}`;
+            mid = [(ax + bx) / 4 + cx / 2, (ay + by) / 4 + cy / 2];
+        }
+        line.setAttribute('d', d);
+        hit.setAttribute('d', d);
+        text?.setAttribute('x', mid[0].toFixed(1));
+        text?.setAttribute('y', (mid[1] - 4).toFixed(1));
+    }
+
     function setBox() {
         svg.setAttribute('viewBox', `${box.x} ${box.y} ${box.w} ${box.h}`);
+        // Nodes grow a little when zoomed out, so their names stay readable.
         const unit = Math.max(box.w / (svg.clientWidth || 800), box.h / (svg.clientHeight || 500));
         const next = Math.min(Math.max(unit * 0.8, 1), 2.5);
         if (Math.abs(next - scale) < 0.02) return;
@@ -41,68 +83,53 @@ export function createView(svg, { name, onNode }) {
         graph.edges.forEach((_, i) => route(i));
     }
 
-    function place(i) { nodeEls[i].setAttribute('transform', `translate(${at[i][0].toFixed(1)} ${at[i][1].toFixed(1)}) scale(${scale.toFixed(2)})`); }
-
-    function route(i) {
-        const { from, to } = graph.edges[i];
-        const [ax, ay] = at[from];
-        const [bx, by] = at[to];
-        const { line, text } = edgeEls[i];
-        let mx;
-        let my;
-        if (from === to) {
-            const s = 26 + bends[i] * 10;
-            line.setAttribute('d', `M${ax - 8} ${ay - R}C${ax - s} ${ay - R - s * 1.6} ${ax + s} ${ay - R - s * 1.6} ${ax + 8} ${ay - R}`);
-            [mx, my] = [ax, ay - R - s * 1.2];
-        } else {
-            const d = Math.max(Math.hypot(bx - ax, by - ay), 1);
-            const [ux, uy] = [(bx - ax) / d, (by - ay) / d];
-            const bend = bends[i] * 34;
-            const [cx, cy] = [(ax + bx) / 2 - uy * bend, (ay + by) / 2 + ux * bend];
-            // Stop at the edge of each shape, along the curve's own direction.
-            const trim = (px, py, gap) => { const k = Math.max(Math.hypot(cx - px, cy - py), 1); return [px + (cx - px) / k * gap, py + (cy - py) / k * gap]; };
-            const [sx, sy] = trim(ax, ay, R * scale + 2);
-            const [ex, ey] = trim(bx, by, R * scale + 7);
-            line.setAttribute('d', `M${sx.toFixed(1)} ${sy.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
-            [mx, my] = [(ax + bx) / 4 + cx / 2, (ay + by) / 4 + cy / 2];
-        }
-        text?.setAttribute('x', mx.toFixed(1));
-        text?.setAttribute('y', (my - 4).toFixed(1));
-    }
-
     function fit() {
-        if (!at.length) return;
-        const xs = at.map((p) => p[0]);
-        const ys = at.map((p) => p[1]);
+        const xs = at.length ? at.map((p) => p[0]) : [0];
+        const ys = at.length ? at.map((p) => p[1]) : [0];
         const pad = 60;
-        const [x0, x1, y0, y1] = [Math.min(...xs) - pad, Math.max(...xs) + pad, Math.min(...ys) - pad, Math.max(...ys) + pad];
-        box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        const [w, h] = [Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad];
+        // One or two nodes should not fill the screen.
+        const [fullW, fullH] = [Math.max(w, 420), Math.max(h, 270)];
+        box = { x: Math.min(...xs) - pad - (fullW - w) / 2, y: Math.min(...ys) - pad - (fullH - h) / 2, w: fullW, h: fullH };
+        widest = box.w * 3;
         setBox();
     }
 
+    /** Zoom about a point. Returns false at the limit. */
     function zoom(factor, cx = box.x + box.w / 2, cy = box.y + box.h / 2) {
-        const w = Math.min(Math.max(box.w * factor, 150), 20000);
+        const w = Math.min(Math.max(box.w * factor, 120), widest);
         const k = w / box.w;
+        if (Math.abs(k - 1) < 1e-6) return false;
         box = { x: cx - (cx - box.x) * k, y: cy - (cy - box.y) * k, w, h: box.h * k };
         setBox();
+        return true;
     }
 
-    function show(next, positions) {
+    /** keep leaves the zoom and position as they are, for a graph being edited. */
+    function show(next, positions, { keep = false } = {}) {
+        stopSettling();
         graph = next;
         at = positions.map((p) => [...p]);
         svg.replaceChildren();
         const defs = el('defs', {}, svg);
-        for (const kind of ['plain', 'path', 'try', 'no']) {
+        for (const kind of ['plain', 'path', 'try', 'no', 'wait']) {
             const m = el('marker', { id: `gp-arrow-${kind}`, viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, markerUnits: 'userSpaceOnUse', orient: 'auto' }, defs);
             el('path', { d: 'M0 0L10 5L0 10Z', class: `gp-arrow gp-arrow-${kind}` }, m);
         }
         const edgeLayer = el('g', {}, svg);
         const nodeLayer = el('g', {}, svg);
+        rubber = el('line', { class: 'gp-rubber', visibility: 'hidden' }, svg);
 
         // Relationships between the same two nodes fan out.
         const groups = new Map();
-        graph.edges.forEach(({ from, to }, i) => { const k = `${Math.min(from, to)} ${Math.max(from, to)}`; groups.set(k, [...(groups.get(k) ?? []), i]); });
-        scale = 1;
+        touching = graph.nodes.map(() => []);
+        graph.edges.forEach(({ from, to }, i) => {
+            const k = `${Math.min(from, to)} ${Math.max(from, to)}`;
+            if (!groups.has(k)) groups.set(k, []);
+            groups.get(k).push(i);
+            touching[from].push(i);
+            if (to !== from) touching[to].push(i);
+        });
         bends = new Array(graph.edges.length).fill(0);
         for (const list of groups.values()) {
             list.forEach((i, k) => {
@@ -113,16 +140,19 @@ export function createView(svg, { name, onNode }) {
         }
         const labels = [...new Set(graph.nodes.map((n) => n.label))];
         const named = graph.edges.length <= MAX_EDGE_LABELS;
-        edgeEls = graph.edges.map((e) => {
-            const g = el('g', { class: 'gp-edge' }, edgeLayer);
+        edgeEls = graph.edges.map((e, i) => {
+            const g = el('g', { class: 'gp-edge', 'data-edge': i }, edgeLayer);
+            el('title', {}, g).textContent = describe(e);
+            const hit = el('path', { class: 'gp-hit' }, g);
             const line = el('path', { class: 'gp-line' }, g);
             const text = named ? el('text', { class: 'gp-edge-text' }, g) : null;
             if (text) text.textContent = e.type;
-            return { g, line, text };
+            return { g, line, hit, text };
         });
         nodeEls = graph.nodes.map((n, i) => {
             const k = labels.indexOf(n.label);
             const g = el('g', { class: `gp-node gp-c${k % 6}`, 'data-node': i }, nodeLayer);
+            el('title', {}, g).textContent = describe(n);
             SHAPES[k % SHAPES.length](g);
             const text = el('text', { y: R + 14, class: 'gp-node-text' }, g);
             const full = name(n);
@@ -130,61 +160,135 @@ export function createView(svg, { name, onNode }) {
             return g;
         });
         marked = [];
+        svg.classList.remove('gp-dim');
         graph.nodes.forEach((_, i) => place(i));
         graph.edges.forEach((_, i) => route(i));
-        fit();
+        if (keep) setBox(); else fit();
     }
 
-    /** marks: { nodes: Map(id -> state), edges: Map(id -> state) }. Anything unmarked fades if dim is set. */
-    function mark({ nodes = new Map(), edges = new Map(), dim = false } = {}) {
-        for (const e of marked) e.removeAttribute('data-state');
+    /**
+     * nodes and edges map an id to 'path', 'try', 'no' or 'wait'. badges map a
+     * node to a number drawn inside it. dim fades everything else.
+     */
+    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), dim = false } = {}) {
+        for (const e of marked) { e.removeAttribute('data-state'); e.querySelector('.gp-badge')?.remove(); }
         marked = [];
-        const set = (e, state) => { e.setAttribute('data-state', state); marked.push(e); };
+        const set = (e, state) => { if (!e) return; e.setAttribute('data-state', state); marked.push(e); };
         for (const [i, state] of nodes) set(nodeEls[i], state);
-        for (const [i, state] of edges) set(edgeEls[i].g, state);
+        for (const [i, state] of edges) set(edgeEls[i]?.g, state);
+        for (const [i, n] of badges) if (nodeEls[i]) { el('text', { class: 'gp-badge', y: 5 }, nodeEls[i]).textContent = n; marked.push(nodeEls[i]); }
         svg.classList.toggle('gp-dim', dim);
     }
 
-    const toGraph = (ev) => {
-        const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
-        return [p.x, p.y];
-    };
+    // ---------- Following a dragged node ----------
+
+    let home = [];
+    let frame = 0;
+
+    function stopSettling() { cancelAnimationFrame(frame); frame = 0; }
+
+    /**
+     * Each node moves toward the average shift of its neighbors, so a leaf
+     * follows closely and a busy hub hardly stirs.
+     */
+    function settle() {
+        frame = 0;
+        const shift = at.map((p, i) => [p[0] - home[i][0], p[1] - home[i][1]]);
+        const moved = new Set();
+        touching.forEach((list, i) => {
+            if (i === drag?.node || !list.length) return;
+            let [sx, sy] = [0, 0];
+            for (const k of list) { const { from, to } = graph.edges[k]; const other = shift[from === i ? to : from]; sx += other[0]; sy += other[1]; }
+            const [dx, dy] = [(sx / list.length * PULL - shift[i][0]) * 0.25, (sy / list.length * PULL - shift[i][1]) * 0.25];
+            if (Math.abs(dx) + Math.abs(dy) < 0.05) return;
+            at[i] = [at[i][0] + dx, at[i][1] + dy];
+            moved.add(i);
+        });
+        redraw(moved);
+        if (moved.size) frame = requestAnimationFrame(settle);
+    }
+
+    function redraw(nodes) {
+        const lines = new Set();
+        for (const i of nodes) { place(i); for (const k of touching[i]) lines.add(k); }
+        for (const k of lines) route(k);
+    }
+
+    // ---------- Pointer ----------
+
+    const toGraph = (x, y) => { const p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM().inverse()); return [p.x, p.y]; };
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const fingers = new Map();
     let drag = null;
+    let pinch = null;
+
+    const nodeAt = (x, y) => { const hit = document.elementFromPoint(x, y)?.closest?.('[data-node]'); return hit && svg.contains(hit) ? Number(hit.dataset.node) : null; };
+    const spread = () => { const [a, b] = [...fingers.values()]; return { gap: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+
     svg.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0) return;
-        const hit = ev.target.closest('[data-node]');
-        drag = { node: hit ? Number(hit.dataset.node) : null, last: toGraph(ev), from: [ev.clientX, ev.clientY], moved: false };
+        fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
         svg.setPointerCapture(ev.pointerId);
+        if (fingers.size === 2) { drag = null; rubber.setAttribute('visibility', 'hidden'); pinch = spread(); return; }
+        const node = ev.target.closest('[data-node]');
+        const edge = ev.target.closest('[data-edge]');
+        stopSettling();
+        home = at.map((p) => [...p]);
+        drag = { node: node ? Number(node.dataset.node) : null, edge: edge ? Number(edge.dataset.edge) : null, last: toGraph(ev.clientX, ev.clientY), from: [ev.clientX, ev.clientY], moved: false };
     });
+
     svg.addEventListener('pointermove', (ev) => {
-        if (!drag) return;
-        if (!drag.moved && Math.hypot(ev.clientX - drag.from[0], ev.clientY - drag.from[1]) < 4) return;
+        if (fingers.has(ev.pointerId)) fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+        if (pinch && fingers.size === 2) {
+            const now = spread();
+            zoom(pinch.gap / Math.max(now.gap, 1), ...toGraph(now.x, now.y));
+            pinch = now;
+            return;
+        }
+        if (!drag || (!drag.moved && Math.hypot(ev.clientX - drag.from[0], ev.clientY - drag.from[1]) < 4)) return;
         drag.moved = true;
-        const p = toGraph(ev);
+        const p = toGraph(ev.clientX, ev.clientY);
         if (drag.node === null) {
             box.x -= p[0] - drag.last[0];
             box.y -= p[1] - drag.last[1];
             setBox();
-            return;
+        } else if (mode.connect) {
+            const [x1, y1] = at[drag.node];
+            for (const [k, v] of Object.entries({ x1, y1, x2: p[0], y2: p[1], visibility: 'visible' })) rubber.setAttribute(k, v);
+        } else {
+            at[drag.node] = p;
+            redraw([drag.node]);
+            if (mode.follow && !calm.matches && !frame) frame = requestAnimationFrame(settle);
         }
-        at[drag.node] = p;
-        place(drag.node);
-        graph.edges.forEach((e, i) => { if (e.from === drag.node || e.to === drag.node) route(i); });
     });
-    const drop = (ev) => {
-        if (drag && !drag.moved && ev.type === 'pointerup') onNode(drag.node);
-        drag = null;
-    };
-    svg.addEventListener('pointerup', drop);
-    svg.addEventListener('pointercancel', drop);
-    // Plain scrolling moves the page. Ctrl or a pinch zooms.
-    svg.addEventListener('wheel', (ev) => {
-        if (!ev.ctrlKey && !ev.metaKey) return;
-        ev.preventDefault();
-        zoom(Math.exp(Math.max(-60, Math.min(60, ev.deltaY)) * 0.005), ...toGraph(ev));
-    }, { passive: false });
 
+    function lift(ev) {
+        fingers.delete(ev.pointerId);
+        if (pinch) { if (!fingers.size) pinch = null; return; }
+        const was = drag;
+        drag = null;
+        stopSettling();
+        rubber.setAttribute('visibility', 'hidden');
+        if (!was || ev.type === 'pointercancel') return;
+        if (was.moved) {
+            if (was.node === null) return;
+            if (!mode.connect) { onMove(); return; }
+            const to = nodeAt(ev.clientX, ev.clientY);
+            if (to !== null) onConnect(was.node, to);
+        } else if (was.node !== null) onNode(was.node);
+        else if (was.edge !== null) onEdge(was.edge);
+        else onGround(was.last);
+    }
+    svg.addEventListener('pointerup', lift);
+    svg.addEventListener('pointercancel', lift);
+
+    svg.addEventListener('wheel', (ev) => {
+        // Lines and pages are turned into rough pixels.
+        const by = ev.deltaY * [1, 16, 400][ev.deltaMode];
+        // At the limit the scroll is left alone, so the page is never stuck.
+        if (zoom(Math.exp(Math.max(-120, Math.min(120, by)) * 0.0022), ...toGraph(ev.clientX, ev.clientY))) ev.preventDefault();
+    }, { passive: false });
     new ResizeObserver(setBox).observe(svg);
 
-    return { show, mark, fit, zoom, positions: () => at.map((p) => [...p]) };
+    return { show, mark, fit, zoom, mode, positions: () => at.map(([x, y]) => [Math.round(x), Math.round(y)]), middle: () => [box.x + box.w / 2, box.y + box.h / 2] };
 }

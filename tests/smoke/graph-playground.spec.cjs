@@ -3,40 +3,17 @@
 // The query engine only runs on the site's own address, so most tests open that
 // address and answer every request for it from this checkout. Nothing is fetched
 // from the live site. The last group uses the suite's normal local server, where
-// the engine must refuse and the page must say so.
+// the engine must refuse and the page must say so. Walking, searching, editing
+// and the drawing are in graph-playground-tools.spec.cjs.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { test, expect } = require('@playwright/test');
 const { expectPageToLoadCleanly, readDownloadText } = require('./helpers.cjs');
+const { PAGE, SITE, open, ask, cells, states } = require('./graph-playground-site.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const SITE = 'https://tools.jesse-anderson.net';
-const PAGE = '/tools/graph-playground.html';
 const WASM = path.join(ROOT, 'js', 'graph_playground', 'WASM');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.txt': 'text/plain' };
-
-async function open(page) {
-  const problems = [];
-  page.on('pageerror', (e) => problems.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|fonts\.g/.test(m.text() + m.location().url)) problems.push(m.text()); });
-  await page.context().route((url) => url.origin === SITE, (route) => {
-    const file = path.join(ROOT, decodeURIComponent(new URL(route.request().url()).pathname));
-    if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
-    return route.fulfill({ body: fs.readFileSync(file), contentType: TYPES[path.extname(file)] || 'application/octet-stream' });
-  });
-  await page.goto(SITE + PAGE);
-  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true', { timeout: 20000 });
-  return problems;
-}
-
-const ask = async (page, text) => {
-  await page.fill('#query', text);
-  await page.click('#run');
-  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
-};
-const cells = (page) => page.locator('#results tbody tr').evaluateAll((rows) => rows.map((r) => [...r.cells].map((c) => c.textContent)));
-const states = (page, kind) => page.locator(`#graph .gp-${kind}[data-state]`).evaluateAll((list) => list.map((e) => e.dataset.state).sort());
 
 test('the engine file is the released one and carries its terms', () => {
   const bytes = fs.readFileSync(path.join(WASM, 'graph_engine.wasm'));
@@ -184,15 +161,6 @@ test('rows, nodes and relationships can be looked up from either side', async ({
   await expect(page.locator('#picked')).toContainText("name: 'Dev'");
   await expect(page.locator('#picked')).toContainText('in 2 rows of the results');
   await expect(page.locator('#results tr.on')).toHaveCount(2);
-
-  const before = await page.locator('#graph [data-node]').evaluateAll((l) => l.map((e) => e.getAttribute('transform')));
-  const box = await dev.locator('.gp-shape').boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + 90, box.y - 40, { steps: 4 });
-  await page.mouse.up();
-  const after = await page.locator('#graph [data-node]').evaluateAll((l) => l.map((e) => e.getAttribute('transform')));
-  expect(after.filter((t, i) => t !== before[i])).toHaveLength(1);
 });
 
 test('the SQL tab links each part, marks the extra condition, and says when there is no SQL', async ({ page }) => {
@@ -205,7 +173,7 @@ test('the SQL tab links each part, marks the extra condition, and says when ther
   await expect(page.locator('#sqlCypher .on')).toHaveText('<-[:KNOWS]-');
   await expect(page.locator('#sqlTables')).toContainText('CREATE TABLE person_lives_in_city');
   await page.click('.gp-fold summary');
-  for (const [button, name, starts] of [['#saveSql', 'social.sql', 'BEGIN;'], ['#saveCypher', 'social.cypher', 'CREATE']]) {
+  for (const [button, name, starts] of [['#saveSql', 'social-network.sql', 'BEGIN;'], ['#saveCypher', 'social-network.cypher', 'CREATE']]) {
     const [download] = await Promise.all([page.waitForEvent('download'), page.click(button)]);
     expect(download.suggestedFilename()).toBe(name);
     expect((await readDownloadText(download)).startsWith(starts)).toBe(true);

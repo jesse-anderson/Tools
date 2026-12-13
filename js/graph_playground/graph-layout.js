@@ -2,6 +2,9 @@
 
 const SPACING = 90;
 const REACH = SPACING * 3.2;
+// Closest two nodes may sit, and closest a node may sit to a line that is not its own.
+const APART = 64;
+const CLEAR = 30;
 // The drawing area is wider than it is tall.
 const ASPECT = 1.55;
 
@@ -66,7 +69,46 @@ export function layout({ nodes, edges }, places = null) {
             y[i] += dy[i] * step;
         }
     }
-    return widen(Array.from(x, (v, i) => [v, y[i]]));
+    return untangle(widen(Array.from(x, (v, i) => [v, y[i]])), [...links.values()]);
+}
+
+/**
+ * Move nodes off lines that are not theirs. A line running behind a node reads
+ * as a relationship that does not exist.
+ */
+function untangle(points, links) {
+    const p = points.map((q) => [...q]);
+    const push = (i, dx, dy) => { p[i][0] += dx; p[i][1] += dy; };
+    for (let round = 0; round < 200; round++) {
+        let quiet = true;
+        for (let i = 0; i < p.length; i++) {
+            for (let j = i + 1; j < p.length; j++) {
+                const [dx, dy] = [p[i][0] - p[j][0], p[i][1] - p[j][1]];
+                const d = Math.hypot(dx, dy) || 1;
+                if (d >= APART) continue;
+                const k = (APART - d) / d * 0.25;
+                push(i, dx * k, dy * k);
+                push(j, -dx * k, -dy * k);
+                quiet = false;
+            }
+            for (const [a, b] of links) {
+                if (a === i || b === i) continue;
+                const [lx, ly] = [p[b][0] - p[a][0], p[b][1] - p[a][1]];
+                const t = ((p[i][0] - p[a][0]) * lx + (p[i][1] - p[a][1]) * ly) / (lx * lx + ly * ly || 1);
+                if (t <= 0.05 || t >= 0.95) continue;
+                const [dx, dy] = [p[i][0] - p[a][0] - t * lx, p[i][1] - p[a][1] - t * ly];
+                const d = Math.hypot(dx, dy) || 1;
+                if (d >= CLEAR) continue;
+                const k = (CLEAR - d) / d * 0.2;
+                push(i, dx * k, dy * k);
+                push(a, -dx * k * 0.5, -dy * k * 0.5);
+                push(b, -dx * k * 0.5, -dy * k * 0.5);
+                quiet = false;
+            }
+        }
+        if (quiet) break;
+    }
+    return p;
 }
 
 /** Turn the long way round to horizontal, then stretch sideways to fill the space. */

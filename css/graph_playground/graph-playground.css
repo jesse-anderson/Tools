@@ -10,6 +10,7 @@
     --gp-path: #4ade80;
     --gp-try: #fbbf24;
     --gp-no: #f87171;
+    --gp-wait: #60a5fa;
     --gp-edge: #71717a;
 }
 
@@ -23,6 +24,7 @@
     --gp-path: #15803d;
     --gp-try: #b45309;
     --gp-no: #b91c1c;
+    --gp-wait: #1d4ed8;
     --gp-edge: #7c8aa0;
 }
 
@@ -156,6 +158,11 @@
 .gp-arrow-path { fill: var(--gp-path); }
 .gp-arrow-try { fill: var(--gp-try); }
 .gp-arrow-no { fill: var(--gp-no); }
+.gp-arrow-wait { fill: var(--gp-wait); }
+/* A wide unseen line under each thin one makes it easy to click. */
+.gp-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.gp-rubber { stroke: var(--gp-try); stroke-width: 3; stroke-dasharray: 5 4; pointer-events: none; }
+.gp-badge { font: 700 14px 'Space Grotesk', system-ui, sans-serif; text-anchor: middle; fill: var(--text-primary); pointer-events: none; }
 
 /* States differ by line as well as color: solid for the path, short dashes
    for the one being tried, long dashes for a rejected one. */
@@ -166,6 +173,9 @@
 [data-state="try"] .gp-line { stroke: var(--gp-try); stroke-width: 3; stroke-dasharray: 4 4; marker-end: url(#gp-arrow-try); }
 [data-state="no"] .gp-line { stroke: var(--gp-no); stroke-width: 3; stroke-dasharray: 11 6; marker-end: url(#gp-arrow-no); }
 
+.gp-node[data-state="wait"] .gp-shape { fill: color-mix(in srgb, var(--gp-wait) 22%, var(--bg-card)); stroke: var(--gp-wait); stroke-width: 3; stroke-dasharray: 2 3; }
+[data-state="wait"] .gp-line { stroke: var(--gp-wait); stroke-width: 2.5; stroke-dasharray: 2 4; marker-end: url(#gp-arrow-wait); }
+
 .gp-dim .gp-node:not([data-state]),
 .gp-dim .gp-edge:not([data-state]) { opacity: 0.35; }
 
@@ -175,7 +185,31 @@
 .gp-picked { margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
 .gp-picked:empty { display: none; }
 
-.gp-player { border-top: 1px solid var(--border-color); margin-top: 12px; padding-top: 4px; }
+.gp-modes { margin: 12px 0 8px; }
+.gp-modes + div .gp-row:first-child { margin-top: 0; }
+.gp-first { margin-left: 0; }
+.gp-h3 { font-size: 1rem; margin: 12px 0 0; overflow-wrap: anywhere; }
+.gp-trail { margin: 4px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.gp-trail:empty { display: none; }
+.gp-ways,
+.gp-words { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.gp-ways { max-height: 190px; overflow-y: auto; }
+.gp-ways .gp-used { opacity: 0.7; border-style: dashed; }
+.gp-words button { font: 500 0.8125rem 'JetBrains Mono', monospace; min-height: 30px; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 4px; background: none; color: var(--text-secondary); cursor: pointer; }
+.gp-words button:hover { color: var(--text-primary); border-color: var(--accent-educational); }
+.gp-words button:focus-visible { outline: 2px solid var(--accent-educational); outline-offset: 2px; }
+.gp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+.gp-fields .gp-label { margin-top: 4px; }
+.gp-check { display: inline-flex; align-items: center; gap: 6px; font: 500 0.875rem 'Space Grotesk', system-ui, sans-serif; color: var(--text-secondary); text-transform: none; letter-spacing: 0; margin: 0; cursor: pointer; }
+.gp-check input { width: auto; margin: 0; }
+.gp-row input[type="text"] { width: auto; flex: 1 1 130px; min-width: 0; padding: 7px 10px; font-size: 0.875rem; }
+.gp-prop { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px; margin: 6px 0; }
+.gp-prop input { padding: 7px 10px; font-size: 0.875rem; font-family: 'JetBrains Mono', monospace; }
+.gp-frontier { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 6px 0; min-height: 32px; }
+.gp-frontier li { border: 1px dashed var(--gp-wait); border-radius: 4px; padding: 3px 9px; font-size: 0.875rem; }
+.gp-frontier li:first-child { border-style: solid; border-width: 2px; }
+
+.gp-player { margin-top: 4px; }
 #seek { width: 100%; padding: 0; accent-color: var(--gp-path); }
 .gp-sentence { min-height: 3em; margin: 8px 0; line-height: 1.5; }
 
@@ -253,4 +287,5 @@
     .gp-btn.small,
     .gp-row select { min-height: 44px; min-width: 44px; }
     .gp-graph { height: 340px; }
+    .gp-words button { min-height: 44px; min-width: 44px; }
 }

@@ -33,6 +33,7 @@ module.exports = defineConfig({
     'markdown-exporter.spec.cjs',
     'lamport-timestamps.spec.cjs',
     'graph-playground.spec.cjs',
+    'graph-playground-tools.spec.cjs',
     'pdf-diff.spec.cjs',
     'ai-image-detector.spec.cjs',
     'toxicology-body-burden.spec.cjs',
