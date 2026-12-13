@@ -32,7 +32,7 @@ export function layout({ nodes, edges }, places = null) {
     const degree = new Float64Array(n);
     for (const [a, b] of links.values()) { degree[a]++; degree[b]++; }
 
-    const rounds = n > 400 ? 160 : 400;
+    const rounds = n > 1500 ? 90 : n > 400 ? 160 : 400;
     const dx = new Float64Array(n);
     const dy = new Float64Array(n);
     for (let round = 0; round < rounds; round++) {
@@ -84,40 +84,53 @@ export function layout({ nodes, edges }, places = null) {
  * as a relationship that does not exist.
  */
 function untangle(points, links) {
-    const p = points.map((q) => [...q]);
-    const push = (i, dx, dy) => { p[i][0] += dx; p[i][1] += dy; };
+    const n = points.length;
+    // A big drawing is crowded whatever we do, so it skips this pass to stay quick.
+    if (n > 900) return points;
+    // Flat typed arrays and squared distances, so the common far-apart pair costs no square root.
+    const px = Float64Array.from(points, (q) => q[0]);
+    const py = Float64Array.from(points, (q) => q[1]);
+    const A2 = APART * APART;
+    const C2 = CLEAR * CLEAR;
     // Clearing lines looks at every node and line, so a large graph gets fewer rounds.
-    const most = Math.min(1000, Math.ceil(8e6 / (points.length * (links.length + points.length / 2) || 1)));
+    const most = Math.min(1000, Math.ceil(8e6 / (n * (links.length + n / 2) || 1)));
     for (let round = 0; round < most; round++) {
         let quiet = true;
-        for (let i = 0; i < p.length; i++) {
-            for (let j = i + 1; j < p.length; j++) {
-                const [dx, dy] = [p[i][0] - p[j][0], p[i][1] - p[j][1]];
-                const d = Math.hypot(dx, dy) || 1;
-                if (d >= APART) continue;
+        for (let i = 0; i < n; i++) {
+            const xi = px[i];
+            const yi = py[i];
+            for (let j = i + 1; j < n; j++) {
+                let dx = xi - px[j];
+                let dy = yi - py[j];
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= A2 || d2 === 0) continue;
+                const d = Math.sqrt(d2);
                 const k = (APART - d) / d * 0.25;
-                push(i, dx * k, dy * k);
-                push(j, -dx * k, -dy * k);
+                dx *= k; dy *= k;
+                px[i] += dx; py[i] += dy; px[j] -= dx; py[j] -= dy;
                 quiet = false;
             }
             for (const [a, b] of links) {
                 if (a === i || b === i) continue;
-                const [lx, ly] = [p[b][0] - p[a][0], p[b][1] - p[a][1]];
-                const t = ((p[i][0] - p[a][0]) * lx + (p[i][1] - p[a][1]) * ly) / (lx * lx + ly * ly || 1);
+                const lx = px[b] - px[a];
+                const ly = py[b] - py[a];
+                const t = ((px[i] - px[a]) * lx + (py[i] - py[a]) * ly) / (lx * lx + ly * ly || 1);
                 if (t <= 0.05 || t >= 0.95) continue;
-                const [dx, dy] = [p[i][0] - p[a][0] - t * lx, p[i][1] - p[a][1] - t * ly];
-                const d = Math.hypot(dx, dy) || 1;
-                if (d >= CLEAR) continue;
+                let dx = px[i] - px[a] - t * lx;
+                let dy = py[i] - py[a] - t * ly;
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= C2) continue;
+                const d = Math.sqrt(d2) || 1;
                 const k = (CLEAR - d) / d * 0.2;
-                push(i, dx * k, dy * k);
-                push(a, -dx * k * 0.5, -dy * k * 0.5);
-                push(b, -dx * k * 0.5, -dy * k * 0.5);
+                dx *= k; dy *= k;
+                px[i] += dx; py[i] += dy;
+                px[a] -= dx * 0.5; py[a] -= dy * 0.5; px[b] -= dx * 0.5; py[b] -= dy * 0.5;
                 quiet = false;
             }
         }
         if (quiet) break;
     }
-    return p;
+    return Array.from({ length: n }, (_, i) => [px[i], py[i]]);
 }
 
 /** Turn the long way round to horizontal, then stretch sideways to fill the space. */
