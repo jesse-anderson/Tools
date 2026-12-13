@@ -26,7 +26,7 @@ export function walkPanel(ctx) {
             const e = graph.edges[trail.edges[i]];
             return ctx.who(n) + (e ? (e.from === n ? ` -${e.type}-> ` : ` <-${e.type}- `) : '');
         }).join('');
-        $('walkWays').replaceChildren(...shown.map((w) => {
+        $('walkWays').replaceChildren(...shown.slice(0, 200).map((w) => {
             const e = graph.edges[w.edge];
             const b = button(`${w.out ? `${e.type} to` : `${e.type} from`} ${ctx.who(w.to)}`, () => follow(w));
             const more = propText(e.props);
@@ -49,6 +49,7 @@ export function walkPanel(ctx) {
         if (started) nodes.set(here, 'try');
         const edges = new Map(shown.map((w) => [w.edge, 'wait']));
         for (const e of trail.edges) edges.set(e, 'path');
+        ctx.need(trail.nodes.slice(-MAX_HOPS - 1));
         ctx.view.mark({ nodes, edges, dim: started });
     }
 

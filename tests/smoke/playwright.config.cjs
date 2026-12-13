@@ -34,6 +34,7 @@ module.exports = defineConfig({
     'lamport-timestamps.spec.cjs',
     'graph-playground.spec.cjs',
     'graph-playground-tools.spec.cjs',
+    'graph-playground-import.spec.cjs',
     'pdf-diff.spec.cjs',
     'ai-image-detector.spec.cjs',
     'toxicology-body-burden.spec.cjs',

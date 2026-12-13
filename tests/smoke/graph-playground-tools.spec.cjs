@@ -326,12 +326,15 @@ test('a graph file opens as it was saved, and a bad one is refused', async ({ pa
   expect(download.suggestedFilename()).toBe('social-network.graph.json');
   const text = await readDownloadText(download);
   const before = await page.evaluate(() => window.GraphPlayground.current().graph);
-  const upload = (body) => page.setInputFiles('#mineFile', { name: 'g.json', mimeType: 'application/json', buffer: Buffer.from(body) });
+  const upload = (body) => page.setInputFiles('#importFiles', { name: 'g.json', mimeType: 'application/json', buffer: Buffer.from(body) });
+  await page.click('#mineOpen');
   await upload(text);
   await expect(page.locator('#mineName')).toHaveValue('Social network');
   expect(await page.evaluate(() => window.GraphPlayground.current().graph)).toEqual(before);
+  await page.click('#mineOpen');
   await upload('not json');
-  await expect(page.locator('#mineProblem')).toContainText('it is not JSON');
+  await expect(page.locator('#importProblem')).toContainText('not a graph saved from this page');
+  await page.click('#importClose');
   const cleaned = await page.evaluate(() => window.GraphPlayground.cleanState({
     graph: { nodes: [{ label: ' A ', props: { ok: 1, f: { float: 2 }, bad: [1], huge: 1e300, __proto__x: null } }, null], edges: [{ from: 0, to: 9, type: 'X' }, { from: 0, to: 1 }] }, at: [[0, 'x']]
   }));

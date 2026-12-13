@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
 ============================================
-GRAPH PLAYGROUND v0.3.0
+GRAPH PLAYGROUND v0.4.0
 ============================================
 Description: Query a small property graph in a subset of Cypher, watch
 the search run step by step on the drawing, and read the SQL that would
@@ -12,6 +12,10 @@ Dependencies:
     Copyright Jesse Anderson, all rights reserved. Licensed for use on
     tools.jesse-anderson.net only. Not covered by this repository's
     GPL-3.0 license. Terms: js/graph_playground/WASM/LICENSE.txt
+- SheetJS Community Edition 0.20.3 (reads workbooks)
+    js/vendor/dataset_diff/xlsx.full.min.js, shared with Dataset Diff
+    https://sheetjs.com/
+    Apache License 2.0: js/vendor/dataset_diff/LICENSE-sheetjs.txt
 - Space Grotesk, Latin subset (the page font, embedded in saved pictures)
     js/vendor/space_grotesk/space-grotesk-latin.woff2
     https://github.com/floriankarsten/space-grotesk
@@ -35,6 +39,8 @@ Features:
 - Breadth first, depth first and fewest hops, with the queue or stack shown
 - Build and edit graphs, with undo, saved in this browser or as files
 - Drawings saved as SVG or PNG
+- CSV files as nodes and relationships, and Excel workbooks as a graph of
+  their formulas, up to 20,000 nodes with part of it drawn
 
 Last Updated: December 2026
 ============================================
@@ -117,9 +123,8 @@ Last Updated: December 2026
                     </div>
                     <div class="gp-row">
                         <button type="button" class="gp-btn small" id="mineNew">New graph</button>
-                        <button type="button" class="gp-btn small" id="mineOpen">Open file</button>
+                        <button type="button" class="gp-btn small" id="mineOpen">Open a file</button>
                         <button type="button" class="gp-btn small" id="mineSave">Save file</button>
-                        <input type="file" id="mineFile" accept=".json,application/json" hidden>
                     </div>
                     <p class="gp-error" id="mineProblem" role="alert" hidden></p>
 
@@ -154,6 +159,11 @@ Last Updated: December 2026
                     </div>
                     <svg class="gp-graph" id="graph" role="img" aria-labelledby="graphTitle graphDesc" preserveAspectRatio="xMidYMid meet"></svg>
                     <p class="gp-hint" id="graphDesc"></p>
+                    <div class="gp-row" id="capRow" hidden>
+                        <label class="gp-inline gp-first" for="cap">Draw at most</label>
+                        <select id="cap"><option>200</option><option>500</option><option>1000</option><option>2000</option></select>
+                        <span class="gp-hint">nodes. More is slower to draw and to move.</span>
+                    </div>
                     <div class="gp-legend" id="legend"></div>
                     <p class="gp-picked" id="picked" aria-live="polite"></p>
 
@@ -280,6 +290,7 @@ Last Updated: December 2026
                     </details>
                 </div>
                 <div role="tabpanel" id="paneData" aria-labelledby="tabData" hidden>
+                    <p class="gp-hint" id="dataNote"></p>
                     <h3 class="gp-label">Nodes</h3>
                     <div class="gp-scroll gp-tall"><table class="gp-table" id="nodeTable"></table></div>
                     <h3 class="gp-label">Relationships</h3>
@@ -288,6 +299,33 @@ Last Updated: December 2026
             </section>
 
             <div class="gp-row"><button type="button" class="gp-btn" id="viewLicenses">View Licenses</button></div>
+
+            <dialog class="gp-dialog gp-wide" id="importDialog" aria-labelledby="importTitle">
+                <div class="gp-row gp-between">
+                    <h2 class="gp-h2" id="importTitle">Open a file</h2>
+                    <button type="button" class="gp-btn" id="importClose">Close</button>
+                </div>
+                <p class="gp-hint">A CSV file of relationships, with a column for each end, is enough. Add a second file to describe the nodes. An Excel workbook can become a graph of its formulas. Files are read in this browser and sent nowhere.</p>
+                <div class="gp-row">
+                    <button type="button" class="gp-btn primary" id="importPick">Choose files</button>
+                    <span class="gp-hint">CSV, TSV, Excel, ODS, or a graph saved from here. Up to 20 MB each.</span>
+                    <input type="file" id="importFiles" multiple hidden accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xlsb,.xls,.ods,.json">
+                </div>
+                <details class="gp-fold"><summary>Or paste rows</summary>
+                    <textarea id="importPaste" rows="4" spellcheck="false" aria-label="Rows to add" placeholder="from,to&#10;Ana,Ben"></textarea>
+                    <button type="button" class="gp-btn small" id="importPasteAdd">Add these rows</button>
+                </details>
+                <p class="gp-error" id="importProblem" role="alert" hidden></p>
+                <div id="importAsBox" hidden>
+                    <label class="gp-label" for="importAs">Read this workbook as</label>
+                    <select id="importAs"><option value="formulas">a graph of its formulas, cell by cell</option><option value="lists">lists of nodes and relationships</option></select>
+                    <label class="gp-check"><input type="checkbox" id="importSheets"> Add a node for each sheet, tied to every cell on it</label>
+                </div>
+                <div id="importPlans"></div>
+                <p id="importState" aria-live="polite"></p>
+                <ul class="gp-notes" id="importNotes"></ul>
+                <button type="button" class="gp-btn primary" id="importMake" disabled>Open this graph</button>
+            </dialog>
 
             <dialog class="gp-dialog" id="licenseDialog" aria-labelledby="licenseTitle">
                 <div class="gp-row gp-between">
@@ -298,6 +336,8 @@ Last Updated: December 2026
                 <p>Copyright Jesse Anderson, all rights reserved. Licensed for use on tools.jesse-anderson.net only. Not covered by this repository's GPL-3.0 license. <a class="text-link" href="../js/graph_playground/WASM/LICENSE.txt">Read the terms</a>.</p>
                 <p>Its source is not published. The page and its JavaScript are GPL-3.0, like the rest of the site.</p>
                 <p class="gp-hint" id="engineBuild"></p>
+                <h3 class="gp-label">SheetJS Community Edition 0.20.3</h3>
+                <p>Reads workbooks. Apache License 2.0. <a class="text-link" href="../js/vendor/dataset_diff/LICENSE-sheetjs.txt">Read the license</a>. Source: <a class="text-link" href="https://sheetjs.com/" rel="noopener">sheetjs.com</a></p>
                 <h3 class="gp-label">Space Grotesk</h3>
                 <p>The page font, carried inside saved pictures. SIL Open Font License 1.1. <a class="text-link" href="../js/vendor/space_grotesk/OFL.txt">Read the license</a>. Source: <a class="text-link" href="https://github.com/floriankarsten/space-grotesk" rel="noopener">github.com/floriankarsten/space-grotesk</a></p>
                 <h3 class="gp-label">Names</h3>

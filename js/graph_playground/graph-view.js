@@ -22,6 +22,13 @@ const SHAPES = [
     (g) => el('path', { d: `M${-R} ${-R / 2}L0 ${-R - 2}L${R} ${-R / 2}V${R / 2}L0 ${R + 2}L${-R} ${R / 2}Z`, class: 'gp-shape' }, g)
 ];
 
+/** A name short enough to draw. A long cell name keeps its address, not its sheet. */
+function brief(full) {
+    if (full.length <= 18) return full;
+    const cell = /!([A-Z]{1,3}\d{1,7})$/.exec(full);
+    return cell ? cell[1] : `${full.slice(0, 17)}…`;
+}
+
 /**
  * Callbacks: onNode(i), onEdge(i), onGround([x, y]) for clicks, onMove() after a
  * drag, onConnect(from, to) when a line is drawn in connect mode.
@@ -33,6 +40,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let edgeEls = [];
     let bends = [];
     let touching = [];   // Per node, its relationships.
+    let drawnNodes = [];
+    let drawnEdges = [];
     let box = { x: 0, y: 0, w: 100, h: 100 };
     let widest = 100;
     let scale = 1;
@@ -79,13 +88,13 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const next = Math.min(Math.max(unit * 0.8, 1), 2.5);
         if (Math.abs(next - scale) < 0.02) return;
         scale = next;
-        graph.nodes.forEach((_, i) => place(i));
-        graph.edges.forEach((_, i) => route(i));
+        drawnNodes.forEach(place);
+        drawnEdges.forEach(route);
     }
 
     function fit() {
-        const xs = at.length ? at.map((p) => p[0]) : [0];
-        const ys = at.length ? at.map((p) => p[1]) : [0];
+        const xs = drawnNodes.length ? drawnNodes.map((i) => at[i][0]) : [0];
+        const ys = drawnNodes.length ? drawnNodes.map((i) => at[i][1]) : [0];
         const pad = 60;
         const [w, h] = [Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad];
         // One or two nodes should not fill the screen.
@@ -105,11 +114,17 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         return true;
     }
 
-    /** keep leaves the zoom and position as they are, for a graph being edited. */
-    function show(next, positions, { keep = false } = {}) {
+    /**
+     * keep leaves the zoom and position as they are, for a graph being edited.
+     * A node with no position is not drawn, and edges lists the relationships to
+     * draw when that is not all of them.
+     */
+    function show(next, positions, { keep = false, edges = null } = {}) {
         stopSettling();
         graph = next;
-        at = positions.map((p) => [...p]);
+        at = graph.nodes.map((_, i) => (positions[i] ? [...positions[i]] : null));
+        drawnNodes = at.flatMap((p, i) => (p ? [i] : []));
+        drawnEdges = edges ?? graph.edges.map((_, i) => i);
         svg.replaceChildren();
         const defs = el('defs', {}, svg);
         for (const kind of ['plain', 'path', 'try', 'no', 'wait']) {
@@ -123,7 +138,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         // Relationships between the same two nodes fan out.
         const groups = new Map();
         touching = graph.nodes.map(() => []);
-        graph.edges.forEach(({ from, to }, i) => {
+        drawnEdges.forEach((i) => {
+            const { from, to } = graph.edges[i];
             const k = `${Math.min(from, to)} ${Math.max(from, to)}`;
             if (!groups.has(k)) groups.set(k, []);
             groups.get(k).push(i);
@@ -139,30 +155,33 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             });
         }
         const labels = [...new Set(graph.nodes.map((n) => n.label))];
-        const named = graph.edges.length <= MAX_EDGE_LABELS;
-        edgeEls = graph.edges.map((e, i) => {
+        const named = drawnEdges.length <= MAX_EDGE_LABELS;
+        edgeEls = [];
+        for (const i of drawnEdges) {
+            const e = graph.edges[i];
             const g = el('g', { class: 'gp-edge', 'data-edge': i }, edgeLayer);
             el('title', {}, g).textContent = describe(e);
             const hit = el('path', { class: 'gp-hit' }, g);
             const line = el('path', { class: 'gp-line' }, g);
             const text = named ? el('text', { class: 'gp-edge-text' }, g) : null;
             if (text) text.textContent = e.type;
-            return { g, line, hit, text };
-        });
-        nodeEls = graph.nodes.map((n, i) => {
+            edgeEls[i] = { g, line, hit, text };
+        }
+        nodeEls = [];
+        for (const i of drawnNodes) {
+            const n = graph.nodes[i];
             const k = labels.indexOf(n.label);
             const g = el('g', { class: `gp-node gp-c${k % 6}`, 'data-node': i }, nodeLayer);
             el('title', {}, g).textContent = describe(n);
             SHAPES[k % SHAPES.length](g);
             const text = el('text', { y: R + 14, class: 'gp-node-text' }, g);
-            const full = name(n);
-            text.textContent = full.length > 18 ? `${full.slice(0, 17)}…` : full;
-            return g;
-        });
+            text.textContent = brief(name(n));
+            nodeEls[i] = g;
+        }
         marked = [];
         svg.classList.remove('gp-dim');
-        graph.nodes.forEach((_, i) => place(i));
-        graph.edges.forEach((_, i) => route(i));
+        drawnNodes.forEach(place);
+        drawnEdges.forEach(route);
         if (keep) setBox(); else fit();
     }
 
@@ -193,7 +212,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
      */
     function settle() {
         frame = 0;
-        const shift = at.map((p, i) => [p[0] - home[i][0], p[1] - home[i][1]]);
+        const shift = at.map((p, i) => p && [p[0] - home[i][0], p[1] - home[i][1]]);
         const moved = new Set();
         touching.forEach((list, i) => {
             if (i === drag?.node || !list.length) return;
@@ -233,7 +252,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const node = ev.target.closest('[data-node]');
         const edge = ev.target.closest('[data-edge]');
         stopSettling();
-        home = at.map((p) => [...p]);
+        home = at.map((p) => p && [...p]);
         drag = { node: node ? Number(node.dataset.node) : null, edge: edge ? Number(edge.dataset.edge) : null, last: toGraph(ev.clientX, ev.clientY), from: [ev.clientX, ev.clientY], moved: false };
     });
 
@@ -290,5 +309,5 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     }, { passive: false });
     new ResizeObserver(setBox).observe(svg);
 
-    return { show, mark, fit, zoom, mode, positions: () => at.map(([x, y]) => [Math.round(x), Math.round(y)]), middle: () => [box.x + box.w / 2, box.y + box.h / 2] };
+    return { show, mark, fit, zoom, mode, drawn: (i) => Boolean(at[i]), positions: () => at.map((p) => p && [Math.round(p[0]), Math.round(p[1])]), middle: () => [box.x + box.w / 2, box.y + box.h / 2] };
 }

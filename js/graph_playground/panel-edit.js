@@ -71,6 +71,8 @@ export function editPanel(ctx) {
     }
 
     function draw() {
+        for (const id of ['editAdd', 'editConnect']) $(id).disabled = ctx.fixed;
+        if (ctx.fixed) { chosen = null; $('editForm').hidden = true; $('editUndo').disabled = $('editRedo').disabled = true; $('editHint').textContent = `This graph is too large to edit here. The limit is ${LIMITS.nodes} nodes and ${LIMITS.edges.toLocaleString('en-US')} relationships.`; ctx.view.mark(); return; }
         const now = item();
         if (!now) { chosen = null; shown = null; }
         $('editUndo').disabled = !ctx.canUndo();
@@ -115,7 +117,7 @@ export function editPanel(ctx) {
         changed: draw,
         node: (i) => choose('node', i),
         edge: (i) => choose('edge', i),
-        ground(point) { if (chosen || $('editConnect').checked) choose(null); else newNode(point); },
+        ground(point) { if (ctx.fixed) return; if (chosen || $('editConnect').checked) choose(null); else newNode(point); },
         // A relationship from a node to itself is added with the form, not by a slip of the mouse.
         connect(from, to) { if (from !== to) connect(from, to); }
     };

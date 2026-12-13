@@ -8,12 +8,16 @@ import { LIMITS, cleanState } from './graph-edit.js';
 import { GraphEngine } from './graph-engine.js';
 import { layout } from './graph-layout.js';
 import { savePicture } from './graph-picture.js';
+import { pickNodes, subgraph } from './graph-subset.js';
 import { createPlayer } from './graph-player.js';
 import { search } from './graph-search.js';
 import { readSteps } from './graph-steps.js';
 import { createView } from './graph-view.js';
-import { toCypher, ways } from './graph-walk.js';
+import { literal, toCypher, ways } from './graph-walk.js';
+import { formulaGraph, references } from './import-formulas.js';
+import { BIG, buildGraph, guess, parseCsv } from './import-tables.js';
 import { editPanel } from './panel-edit.js';
+import { importPanel } from './panel-import.js';
 import { searchPanel } from './panel-search.js';
 import { walkPanel } from './panel-walk.js';
 import { SAMPLES, nodeName } from './samples.js';
@@ -22,6 +26,8 @@ const MAX_EVENTS = 20000;
 const MAX_ROWS = 10000;
 const SHOWN_ROWS = 500;
 const MAX_UNDO = 100;
+const LISTED = 500;          // Rows shown of a graph's own tables.
+const EDGES_PER_NODE = 3;    // Relationships drawn for each node of the drawing limit.
 
 const projects = createProjectStore({
     storageKey: 'graphPlayground.graphs.v1',
@@ -47,6 +53,8 @@ const view = createView($('graph'), {
 
 let store = projects.emptyStore();
 let mine = null;                                   // The saved graph that is open, or null for a sample.
+let loose = null;                                  // { name, about } for a graph too large to keep or edit.
+let looseState = null;
 let sample = SAMPLES[0];
 let state = { graph: { nodes: [], edges: [] }, at: [] };
 let past = [];
@@ -57,6 +65,8 @@ let run = null;                                    // { text, result, sql, steps
 let turn = 0;                                      // Drops an answer that arrives after a newer question.
 
 const who = (i) => nodeName(state.graph.nodes[i]);
+const title = () => (loose ? loose.name : mine ? mine.name : sample.name);
+const partial = () => loose !== null && state.graph.nodes.length > Number($('cap').value);
 
 // ---------- Values ----------
 
@@ -82,9 +92,10 @@ function fillTable(table, columns, rows, onRow) {
 // ---------- The open graph ----------
 
 function legend() {
-    const labels = [...new Set(state.graph.nodes.map((n) => n.label))];
-    $('legend').replaceChildren(...labels.map((label) => {
-        const drawn = $('graph').querySelector(`[data-node="${state.graph.nodes.findIndex((n) => n.label === label)}"]`);
+    const first = new Map();
+    state.graph.nodes.forEach((n, i) => { if (view.drawn(i) && !first.has(n.label)) first.set(n.label, i); });
+    $('legend').replaceChildren(...[...first].slice(0, 12).map(([label, i]) => {
+        const drawn = $('graph').querySelector(`[data-node="${i}"]`);
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.setAttribute('viewBox', '-24 -24 48 48');
         svg.setAttribute('aria-hidden', 'true');
@@ -115,29 +126,75 @@ function words() {
     }, '')));
 }
 
+/** Questions worth asking of a workbook, if that is what this is. */
+function workbookQueries({ nodes, edges }) {
+    const list = new Map();
+    const reads = new Map();
+    const read = new Set();
+    for (const e of edges) if (e.type === 'REFERS_TO') { reads.set(e.from, (reads.get(e.from) ?? 0) + 1); read.add(e.to); }
+    if (!reads.size) return list;
+    // A formula that nothing else reads is a result. Take the one that reads the most.
+    const [top] = [...reads].filter(([i]) => !read.has(i)).sort((a, b) => b[1] - a[1])[0] ?? [...reads][0];
+    const { name } = nodes[top].props;
+    if (typeof name === 'string') {
+        const cell = literal(name);
+        list.set(`What ${name} reads`, `MATCH (c:Cell {name: ${cell}})-[:REFERS_TO]->(input:Cell)\nRETURN input.name, input.holds, input.value, input.formula`);
+        list.set(`What is behind ${name}, up to 3 steps`, `MATCH (c:Cell {name: ${cell}})-[:REFERS_TO*1..3]->(input:Cell)\nRETURN DISTINCT input.name, input.holds, input.value`);
+    }
+    list.set('Cells that the most formulas read', 'MATCH (f:Cell)-[:REFERS_TO]->(c:Cell)\nRETURN c.name, c.holds, count(*) AS read_by\nORDER BY read_by DESC, c.name\nLIMIT 20');
+    return list;
+}
+
 /** For a graph with no starter queries of its own, one for each shape in it. */
 function generalQueries({ nodes, edges }) {
-    const list = new Map();
+    const list = workbookQueries({ nodes, edges });
     edges.forEach((e, i) => {
         const title = `${nodes[e.from].label} ${e.type} ${nodes[e.to].label}`;
-        if (!list.has(title) && list.size < 4) list.set(title, toCypher({ nodes, edges }, { nodes: [e.from, e.to], edges: [i] }, false));
+        if (!list.has(title) && list.size < 5) list.set(title, toCypher({ nodes, edges }, { nodes: [e.from, e.to], edges: [i] }, false));
     });
     nodes.forEach((n, i) => { const title = `Every ${n.label}`; if (!list.has(title) && list.size < 6) list.set(title, toCypher({ nodes, edges }, { nodes: [i], edges: [] }, false)); });
     return [...list].map(([title, text]) => ({ title, text }));
 }
+
+/** Draw all of the graph, or the part of it around focus. */
+function draw({ keep = false, focus = [] } = {}) {
+    const { nodes, edges } = state.graph;
+    const part = partial();
+    const sizes = `${count(nodes.length, 'node')}, ${count(edges.length, 'relationship')}.`;
+    const how = 'Scroll or pinch to zoom, drag the background to move around, and drag a node to pull it.';
+    $('capRow').hidden = !loose;
+    if (!part) {
+        if (loose) state = { graph: state.graph, at: layout(state.graph) };
+        view.show(state.graph, state.at, { keep });
+        $('graphDesc').textContent = `${sizes} ${how}`;
+    } else {
+        const cap = Number($('cap').value);
+        const ids = pickNodes(state.graph, cap, focus);
+        const piece = subgraph(state.graph, ids, cap * EDGES_PER_NODE);
+        const at = [];
+        layout(piece.graph).forEach((p, i) => { at[ids[i]] = p; });
+        view.show(state.graph, at, { edges: piece.edgeIds });
+        const left = piece.left ? ` ${count(piece.left, 'relationship')} between them ${piece.left === 1 ? 'is' : 'are'} not drawn.` : '';
+        $('graphDesc').textContent = `Showing ${ids.length.toLocaleString('en-US')} of ${sizes}${left} Queries use all of it, and the drawing moves to whatever you look at. ${how}`;
+    }
+    legend();
+}
+
+/** Make sure these nodes are drawn, moving the drawing to them if not. */
+function need(ids) { if (partial() && ids.some((i) => !view.drawn(i))) draw({ focus: ids }); }
 
 /** Show state everywhere. keep holds the view still while editing. */
 async function refresh({ keep = false } = {}) {
     const { nodes, edges } = state.graph;
     const asked = ++turn;
     clearAnswer();
-    view.show(state.graph, state.at, { keep });
-    legend();
+    draw({ keep });
     words();
-    $('graphDesc').textContent = `${count(nodes.length, 'node')}, ${count(edges.length, 'relationship')}. Scroll or pinch to zoom, drag the background to move around, and drag a node to pull it.`;
-    fillTable($('nodeTable'), ['Label', 'Name', 'Properties'], nodes.map((n) => [n.label, nodeName(n), propText(n.props)]), (i) => mode.node(i));
-    fillTable($('edgeTable'), ['From', 'Type', 'To', 'Properties'], edges.map((e) => [who(e.from), e.type, who(e.to), propText(e.props)]), (i) => mode.edge(i));
-    queries = mine ? generalQueries(state.graph) : sample.queries;
+    const long = Math.max(nodes.length, edges.length) > LISTED;
+    $('dataNote').textContent = long ? `The first ${LISTED} of each are listed.` : '';
+    fillTable($('nodeTable'), ['Label', 'Name', 'Properties'], nodes.slice(0, LISTED).map((n) => [n.label, nodeName(n), propText(n.props)]), (i) => { need([i]); mode.node(i); });
+    fillTable($('edgeTable'), ['From', 'Type', 'To', 'Properties'], edges.slice(0, LISTED).map((e) => [who(e.from), e.type, who(e.to), propText(e.props)]), (i) => { need([edges[i].from, edges[i].to]); mode.edge(i); });
+    queries = mine || loose ? generalQueries(state.graph) : sample.queries;
     $('starters').replaceChildren(...queries.map((q, i) => {
         const b = button(q.title, () => starter(i), '');
         b.setAttribute('aria-pressed', 'false');
@@ -157,18 +214,19 @@ async function refresh({ keep = false } = {}) {
 function listGraphs() {
     const option = ([value, textContent]) => make('option', { value, textContent });
     const group = (label, list) => make('optgroup', { label }, ...list.map(option));
-    $('sample').replaceChildren(group('Samples', SAMPLES.map((s) => [s.id, s.name])), ...(store.projects.length ? [group('My graphs', store.projects.map((p) => [`mine:${p.id}`, p.name]))] : []));
-    $('sample').value = mine ? `mine:${mine.id}` : sample.id;
+    $('sample').replaceChildren(group('Samples', SAMPLES.map((s) => [s.id, s.name])), ...(store.projects.length ? [group('My graphs', store.projects.map((p) => [`mine:${p.id}`, p.name]))] : []), ...(looseState ? [group('Opened for now', [['loose', looseState.name]])] : []));
+    $('sample').value = loose ? 'loose' : mine ? `mine:${mine.id}` : sample.id;
     $('mineRow').hidden = !mine;
     if (mine) $('mineName').value = mine.name;
-    $('sampleAbout').textContent = mine ? 'Yours. It is kept in this browser as you change it, and goes nowhere else.' : sample.about;
+    $('sampleAbout').textContent = loose ? `Larger than ${LIMITS.nodes} nodes or ${LIMITS.edges.toLocaleString('en-US')} relationships, so it can be explored but not edited, and it is gone when you close the page.` : mine ? 'Yours. It is kept in this browser as you change it, and goes nowhere else.' : sample.about;
 }
 
 async function open(id) {
     const own = id.startsWith('mine:') ? projects.getProject(store, id.slice(5)) : null;
     mine = own;
-    if (!own) sample = SAMPLES.find((s) => s.id === id) ?? SAMPLES[0];
-    const from = own ? own.draft : { graph: cleanState({ graph: sample.graph }).graph, at: null };
+    loose = id === 'loose' ? looseState : null;
+    if (!own && !loose) sample = SAMPLES.find((s) => s.id === id) ?? SAMPLES[0];
+    const from = loose ? { graph: loose.graph, at: [] } : own ? own.draft : { graph: cleanState({ graph: sample.graph }).graph, at: null };
     state = { graph: from.graph, at: from.at ?? layout(from.graph, own ? null : sample.places) };
     past = [];
     future = [];
@@ -200,6 +258,7 @@ function adopt(name, next) {
 
 /** Every edit comes through here. Editing a sample makes a copy first. */
 function change(next) {
+    if (loose) return false;
     if (!mine && !adopt(`My ${sample.name.toLowerCase()}`, next)) return false;
     past = [...past.slice(1 - MAX_UNDO), { graph: state.graph, at: view.positions() }];
     future = [];
@@ -221,6 +280,7 @@ function apply(next) {
 }
 
 function moved() {
+    if (loose) return;
     state = { graph: state.graph, at: view.positions() };
     keep();
 }
@@ -320,6 +380,7 @@ function pickRow(i) {
     const paths = run.result.paths[i].map(split);
     const behind = run.result.matches[i];
     const [nodes, edges] = [paths.flatMap((p) => p.nodes), paths.flatMap((p) => p.edges)];
+    need(nodes.slice(0, 60));
     view.mark({ nodes: new Map(nodes.map((n) => [n, 'path'])), edges: new Map(edges.map((e) => [e, 'path'])), dim: true });
     if (behind !== 1) {
         $('picked').textContent = behind ? `${count(behind, 'match', 'matches')} behind this row.${behind > paths.length ? ` The first ${paths.length} are drawn.` : ''}` : 'Nothing matched, and this row says so.';
@@ -415,6 +476,7 @@ const stepsMode = {
     node(i) {
         player.pause();
         unmarkRows();
+        need([i]);
         const near = ways(state.graph, i);
         view.mark({ nodes: new Map([...near.map((w) => [w.to, 'try']), [i, 'path']]), edges: new Map(near.map((w) => [w.edge, 'try'])), dim: true });
         let used = '';
@@ -436,6 +498,7 @@ const stepsMode = {
             + `${count(seen.filter((x) => x.kind === 'row').length, 'match', 'matches')} found.${result.eventsCut ? ' The recording is cut short. The results are not.' : ''}`;
         $('sentence').textContent = s ? s.text : opening();
         if (!s) { view.mark(); return; }
+        need([...s.path.nodes, ...(s.also ? [] : [s.node])].filter((n) => n !== null));
         const nodes = new Map(s.path.nodes.map((n) => [n, 'path']));
         const edges = new Map(s.path.edges.map((e) => [e, 'path']));
         if (s.kind === 'no') {
@@ -451,7 +514,10 @@ const stepsMode = {
 };
 
 const ctx = {
-    view, name: nodeName, who, change, showPlayer,
+    view, name: nodeName, who, change, showPlayer, need,
+    /** Nodes to offer in a list: all of them, or the ones drawn. */
+    choices: () => state.graph.nodes.flatMap((_, i) => (partial() && !view.drawn(i) ? [] : [i])),
+    get fixed() { return loose !== null; },
     get graph() { return state.graph; },
     get state() { return state; },
     canUndo: () => past.length > 0,
@@ -480,19 +546,33 @@ const chooseMode = tabList($('modes'), (tab) => {
 
 // ---------- Files ----------
 
-async function openFile(file) {
-    if (!file) return;
-    if (file.size > projects.MAX_FILE_BYTES) { say('That file is too large to be a graph from this page.'); return; }
-    const read = projects.projectFromFile(await file.text());
-    if (!read.ok) { say(read.message); return; }
-    if (!adopt(read.name, read.state)) return;
-    keepStore();
-    await open(`mine:${mine.id}`);
-}
-
 function keepStore() { if (!projects.persistStore(localStorage, store)) say('This browser did not save the graph. Use Save file to keep it.'); }
 
-const stem = () => fileStem(mine ? mine.name : sample.name, 'graph');
+const stem = () => fileStem(title(), 'graph');
+
+const small = ({ nodes, edges }) => nodes.length <= LIMITS.nodes && edges.length <= LIMITS.edges;
+
+/** Open a graph that was brought in: kept if it is small enough, held otherwise. */
+async function take(name, next) {
+    const clean = cleanState(next, BIG);
+    if (small(clean.graph)) {
+        if (!adopt(name, clean)) return;
+        keepStore();
+        await open(`mine:${mine.id}`);
+        return;
+    }
+    looseState = { name: projects.cleanName(name), graph: clean.graph };
+    await open('loose');
+}
+
+/** A graph saved from this page. Returns false if it is something else. */
+async function openGraphFile(text) {
+    let raw;
+    try { raw = JSON.parse(text); } catch (e) { return false; }
+    if (raw?.format !== projects.FILE_FORMAT || raw.version !== 1 || !Array.isArray(raw.state?.graph?.nodes)) return false;
+    await take(raw.name, raw.state);
+    return true;
+}
 
 async function save(kind, ending, type) { downloadBlob(new Blob([(await engine.export(kind)).text], { type }), `${stem()}.${ending}`); }
 
@@ -520,11 +600,13 @@ async function init() {
         open(sample.id);
     });
     $('mineDelete').addEventListener('blur', () => { delete $('mineDelete').dataset.armed; $('mineDelete').textContent = 'Delete'; });
-    $('mineOpen').addEventListener('click', () => $('mineFile').click());
-    $('mineFile').addEventListener('change', async () => { const [file] = $('mineFile').files; await openFile(file); $('mineFile').value = ''; });
+    const bring = importPanel({ take: (name, graph) => take(name, { graph, at: null }), openGraphFile });
+    $('mineOpen').addEventListener('click', bring.open);
+    $('cap').addEventListener('change', () => { draw(); mode.changed(); });
     $('mineSave').addEventListener('click', () => {
-        const name = mine ? mine.name : sample.name;
-        downloadBlob(new Blob([projects.projectToFile({ name, draft: { graph: state.graph, at: view.positions() } })], { type: 'application/json' }), `${stem()}.graph.json`);
+        const at = loose ? null : view.positions();
+        const file = { format: projects.FILE_FORMAT, version: 1, name: title(), state: { graph: state.graph, at } };
+        downloadBlob(new Blob([JSON.stringify(file, null, loose ? 0 : 1)], { type: 'application/json' }), `${stem()}.graph.json`);
     });
 
     $('run').addEventListener('click', () => { chooseMode($('modeSteps')); ask(); });
@@ -563,6 +645,6 @@ async function init() {
     document.documentElement.dataset.ready = 'true';
 }
 
-window.GraphPlayground = { SAMPLES, LIMITS, engine, layout, nodeName, readSteps, search, toCypher, ways, view, cleanState, current: () => state };
+window.GraphPlayground = { subgraph, parseCsv, guess, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, search, toCypher, ways, view, cleanState, take, current: () => state };
 
 init();

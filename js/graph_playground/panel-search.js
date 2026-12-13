@@ -18,9 +18,9 @@ export function searchPanel(ctx) {
 
     function options() {
         const n = ctx.graph.nodes.length;
-        const names = ctx.graph.nodes.map((_, i) => [i, ctx.who(i)]).sort((a, b) => a[1].localeCompare(b[1]));
         start = Math.min(start, Math.max(n - 1, 0));
         if (end >= n || end === start) end = n > 1 ? (start === n - 1 ? 0 : n - 1) : 0;
+        const names = [...new Set([...ctx.choices(), ...(n ? [start, end] : [])])].map((i) => [i, ctx.who(i)]).sort((a, b) => a[1].localeCompare(b[1]));
         fillSelect($('searchStart'), names, start);
         fillSelect($('searchEnd'), names, end);
     }
@@ -47,8 +47,7 @@ export function searchPanel(ctx) {
         changed() { options(); run(); },
         node(i) {
             if ($('searchKind').value === 'fewest' && setEnd) { end = i; setEnd = false; } else { start = i; setEnd = true; }
-            $('searchStart').value = String(start);
-            $('searchEnd').value = String(end);
+            options();
             run();
         },
         edge() {},
@@ -59,6 +58,7 @@ export function searchPanel(ctx) {
             const more = (s?.waiting.length ?? 0) - 12;
             if (more > 0) $('frontier').append(make('li', { textContent: `and ${more} more` }));
             $('counts').textContent = `Step ${i + 1} of ${found.steps.length}. ${count(s?.seen.length ?? 0, 'node')} visited, ${s?.waiting.length ?? 0} waiting.`;
+            ctx.need([(s?.path ? s.path.nodes : null) ?? s?.at ?? start].flat());
             if (!s) {
                 $('sentence').textContent = 'Press Step or Play.';
                 ctx.view.mark({ nodes: new Map([[start, 'try'], ...($('searchKind').value === 'fewest' ? [[end, 'wait']] : [])]) });

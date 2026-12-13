@@ -3,6 +3,7 @@
 const SPACING = 90;
 const REACH = SPACING * 3.2;
 // Closest two nodes may sit, and closest a node may sit to a line that is not its own.
+const NONE = [];
 const APART = 64;
 const CLEAR = 30;
 // The drawing area is wider than it is tall.
@@ -31,14 +32,20 @@ export function layout({ nodes, edges }, places = null) {
     const degree = new Float64Array(n);
     for (const [a, b] of links.values()) { degree[a]++; degree[b]++; }
 
-    const rounds = 400;
+    const rounds = n > 400 ? 160 : 400;
     const dx = new Float64Array(n);
     const dy = new Float64Array(n);
     for (let round = 0; round < rounds; round++) {
         dx.fill(0);
         dy.fill(0);
+        // Only nodes in the same or a neighboring square are close enough to matter.
+        const squares = new Map();
+        const cx = (i) => Math.floor(x[i] / REACH);
+        const cy = (i) => Math.floor(y[i] / REACH);
+        for (let i = 0; i < n; i++) { const k = cx(i) * 100003 + cy(i); if (squares.has(k)) squares.get(k).push(i); else squares.set(k, [i]); }
         for (let i = 0; i < n; i++) {
-            for (let j = i + 1; j < n; j++) {
+            for (let s = 0; s < 9; s++) for (const j of squares.get((cx(i) + (s % 3) - 1) * 100003 + cy(i) + Math.floor(s / 3) - 1) ?? NONE) {
+                if (j <= i) continue;
                 const ax = x[i] - x[j];
                 const ay = y[i] - y[j];
                 const d2 = Math.max(ax * ax + ay * ay, 1);
@@ -79,7 +86,9 @@ export function layout({ nodes, edges }, places = null) {
 function untangle(points, links) {
     const p = points.map((q) => [...q]);
     const push = (i, dx, dy) => { p[i][0] += dx; p[i][1] += dy; };
-    for (let round = 0; round < 200; round++) {
+    // Clearing lines looks at every node and line, so a large graph gets fewer rounds.
+    const most = Math.min(200, Math.ceil(8e6 / (points.length * (links.length + points.length / 2) || 1)));
+    for (let round = 0; round < most; round++) {
         let quiet = true;
         for (let i = 0; i < p.length; i++) {
             for (let j = i + 1; j < p.length; j++) {

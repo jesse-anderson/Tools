@@ -26,19 +26,19 @@ export function formatValue(v) {
     return parseValue(v) === v ? v : `'${v}'`;
 }
 
-function cleanValue(v) {
-    if (typeof v === 'string') return v.slice(0, LIMITS.text);
+function cleanValue(v, text) {
+    if (typeof v === 'string') return v.slice(0, text);
     if (typeof v === 'boolean') return v;
     if (typeof v === 'number' && Number.isFinite(v) && (Number.isSafeInteger(v) || !Number.isInteger(v))) return v;
     if (v && typeof v === 'object' && Number.isSafeInteger(v.float)) return { float: v.float };
     return null;
 }
 
-export function cleanProps(raw) {
+export function cleanProps(raw, { keys, text } = LIMITS) {
     const out = {};
-    for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? raw : {}).slice(0, LIMITS.keys)) {
+    for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? raw : {}).slice(0, keys)) {
         const key = cleanName(k);
-        const value = cleanValue(v);
+        const value = cleanValue(v, text);
         // An object key that is all digits would move to the front.
         if (key && key !== '__proto__' && value !== null) out[key] = value;
     }
@@ -46,13 +46,13 @@ export function cleanProps(raw) {
 }
 
 /** Anything from storage or a file, made into a valid state. */
-export function cleanState(raw) {
+export function cleanState(raw, limits = LIMITS) {
     const g = raw?.graph ?? {};
     const list = (x) => (Array.isArray(x) ? x : []);
-    const nodes = list(g.nodes).slice(0, LIMITS.nodes).map((n) => ({ label: cleanName(n?.label) || 'Node', props: cleanProps(n?.props) }));
+    const nodes = list(g.nodes).slice(0, limits.nodes).map((n) => ({ label: cleanName(n?.label) || 'Node', props: cleanProps(n?.props, limits) }));
     const fits = (i) => Number.isInteger(i) && i >= 0 && i < nodes.length;
-    const edges = list(g.edges).filter((e) => fits(e?.from) && fits(e?.to)).slice(0, LIMITS.edges)
-        .map((e) => ({ from: e.from, to: e.to, type: cleanName(e.type) || 'LINKS', props: cleanProps(e.props) }));
+    const edges = list(g.edges).filter((e) => fits(e?.from) && fits(e?.to)).slice(0, limits.edges)
+        .map((e) => ({ from: e.from, to: e.to, type: cleanName(e.type) || 'LINKS', props: cleanProps(e.props, limits) }));
     const spot = (p) => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v) && Math.abs(v) < 1e5);
     const at = list(raw?.at);
     return { graph: { nodes, edges }, at: at.length >= nodes.length && at.slice(0, nodes.length).every(spot) ? at.slice(0, nodes.length).map(([x, y]) => [Math.round(x), Math.round(y)]) : null };

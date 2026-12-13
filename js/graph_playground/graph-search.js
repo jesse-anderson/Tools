@@ -14,6 +14,9 @@ export function neighborhood({ nodes, edges }, follow) {
     return (n) => lists[n].flatMap((x) => [...(follow === 'in' ? [] : x.out), ...(follow === 'out' ? [] : x.in)]);
 }
 
+// A large graph would fill memory with copies of the queue.
+export const MAX_STEPS = 400;
+
 const some = (names) => (names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', '));
 
 /**
@@ -33,7 +36,9 @@ export function search(graph, { kind, start, end = null, follow = 'out' }, name)
     // Entries are { node, via, depth }. The next one to take is first.
     let waiting = [{ node: start, via: null, depth: 0 }];
 
-    const add = (text, at, path = null) => {
+    let dropped = 0;
+    const add = (text, at, path = null, last = false) => {
+        if (!last && steps.length >= MAX_STEPS) { dropped++; return; }
         steps.push({
             text, at, path,
             seen: [...seen],
@@ -63,6 +68,7 @@ export function search(graph, { kind, start, end = null, follow = 'out' }, name)
         add(`${took} ${names.length ? `${stack ? 'Not visited yet' : 'New'} from here: ${some(names)}. ${stack ? (names.length > 1 ? 'They go on top.' : 'It goes on top.') : names.length > 1 ? 'They join the back.' : 'It joins the back.'}` : 'Nothing new from here.'}`, now.node);
     }
 
+    const skipped = () => (dropped ? ` ${dropped.toLocaleString('en-US')} steps before this one are not shown.` : '');
     let path = null;
     if (kind === 'fewest') {
         if (seen.has(end)) {
@@ -75,8 +81,8 @@ export function search(graph, { kind, start, end = null, follow = 'out' }, name)
             }
             waiting = [];
             const hops = path.edges.length;
-            add(`Take ${who(end)} from the front of the queue. That is the goal: ${hops} ${hops === 1 ? 'hop' : 'hops'}, by way of ${path.nodes.map(who).join(', ')}.`, end, path);
-        } else add(`The queue is empty and ${who(end)} was never reached.`, null);
-    } else add(`Nothing is waiting, so the search is over. It visited ${visits.length} of ${graph.nodes.length} nodes.`, null);
+            add(`Take ${who(end)} from the front of the queue. That is the goal: ${hops} ${hops === 1 ? 'hop' : 'hops'}, by way of ${some(path.nodes.map(who))}.${skipped()}`, end, path, true);
+        } else add(`The queue is empty and ${who(end)} was never reached.${skipped()}`, null, null, true);
+    } else add(`Nothing is waiting, so the search is over. It visited ${visits.length} of ${graph.nodes.length} nodes.${skipped()}`, null, null, true);
     return { steps, visits, path };
 }
