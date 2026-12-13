@@ -9,17 +9,21 @@ const EXPORT = { tables: 0, sql: 1, cypher: 2 };
 
 const utf8 = new TextEncoder();
 let engine = null;
+// The page says whether it is the top window; the three address readings below
+// come straight from this worker's own location, which shares the page's origin.
+let topWindow = false;
 
 async function start() {
     const response = await fetch(new URL('./WASM/graph_engine.wasm', import.meta.url));
     if (!response.ok) throw new Error(`The graph engine did not load (${response.status}).`);
     const page = {
-        origin(ptr, room) {
-            const text = utf8.encode(`${self.location.protocol}//${self.location.hostname}`);
+        reading(which, ptr, room) {
+            const text = utf8.encode([self.location.protocol, self.location.hostname, self.location.href][which] ?? '');
             if (text.length > room) return 0;
             new Uint8Array(engine.memory.buffer, ptr, text.length).set(text);
             return text.length;
-        }
+        },
+        at_top: () => (topWindow ? 1 : 0)
     };
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), { page });
     engine = instance.exports;
@@ -109,8 +113,9 @@ function request(op, data) {
 
 const ready = start();
 
-self.addEventListener('message', async ({ data: { id, op, data } }) => {
+self.addEventListener('message', async ({ data: { id, op, data, top } }) => {
     try {
+        topWindow = top === true;
         await ready;
         const result = request(op, data);
         self.postMessage({ id, result }, result.events ? [result.events.buffer] : []);

@@ -33,7 +33,8 @@ export class GraphEngine {
         const id = this.#next++;
         return new Promise((resolve, reject) => {
             this.#waiting.set(id, { resolve, reject });
-            this.#worker.postMessage({ id, op, data });
+            // The worker reads the address itself; only whether this is the top window comes from here.
+            this.#worker.postMessage({ id, op, data, top: self.top === self.self });
         });
     }
 
