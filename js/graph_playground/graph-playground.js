@@ -104,6 +104,7 @@ function words() {
     const list = [
         ...first(nodes.map((n) => `:${quote(n.label)}`), 8),
         ...first(edges.map((e) => `-[:${quote(e.type)}]->`), 8),
+        ...(nodes.length ? ['count(*)'] : []),
         ...first([...nodes, ...edges].flatMap((x) => Object.keys(x.props).map((k) => `.${quote(k)}`)), 10)
     ];
     $('words').replaceChildren(...list.map((text) => button(text, () => {
@@ -296,15 +297,19 @@ async function ask() {
 const STOPPED = { rows: `Stopped at ${count(MAX_ROWS, 'row')}, so this list is not complete.`, steps: 'Stopped at the step limit, so this list is not complete.' };
 
 function showResults() {
-    const { columns, rows, stop: why, notices, nodesChecked, edgesTried } = run.result;
+    const { columns, rows, matches, stop: why, notices, nodesChecked, edgesTried } = run.result;
     const shown = rows.slice(0, SHOWN_ROWS);
+    const behind = matches.reduce((a, b) => a + b, 0);
     $('resultSummary').textContent = [
-        `${count(rows.length, 'row')}, after checking ${count(nodesChecked, 'node')} and trying ${count(edgesTried, 'relationship')}.`,
-        STOPPED[why] ?? '', rows.length > shown.length ? `The first ${SHOWN_ROWS} are listed.` : '', rows.length ? 'Choose a row to see its path.' : ''
+        `${count(rows.length, 'row')}${behind === rows.length ? '' : ` from ${count(behind, 'match', 'matches')}`}, after checking ${count(nodesChecked, 'node')} and trying ${count(edgesTried, 'relationship')}.`,
+        STOPPED[why] ?? '', rows.length > shown.length ? `The first ${SHOWN_ROWS} are listed.` : '', behind ? 'Choose a row to see its path.' : ''
     ].filter(Boolean).join(' ');
     $('queryNotes').replaceChildren(...notices.map((n) => make('li', { textContent: n })));
     fillTable($('results'), columns, shown.map((r) => r.map(show)), pickRow);
 }
+
+/** A match is its nodes and then its relationships, one fewer. */
+function split(path) { const n = (path.length + 1) / 2; return { nodes: path.slice(0, n), edges: path.slice(n) }; }
 
 function unmarkRows() { for (const tr of $('results').querySelectorAll('tr.on')) tr.classList.remove('on'); }
 
@@ -312,10 +317,14 @@ function pickRow(i) {
     player.pause();
     unmarkRows();
     $('results').tBodies[0].rows[i].classList.add('on');
-    const places = run.result.nodeSpans.length;
-    const path = run.result.paths[i];
-    const [nodes, edges] = [path.slice(0, places), path.slice(places)];
+    const paths = run.result.paths[i].map(split);
+    const behind = run.result.matches[i];
+    const [nodes, edges] = [paths.flatMap((p) => p.nodes), paths.flatMap((p) => p.edges)];
     view.mark({ nodes: new Map(nodes.map((n) => [n, 'path'])), edges: new Map(edges.map((e) => [e, 'path'])), dim: true });
+    if (behind !== 1) {
+        $('picked').textContent = behind ? `${count(behind, 'match', 'matches')} behind this row.${behind > paths.length ? ` The first ${paths.length} are drawn.` : ''}` : 'Nothing matched, and this row says so.';
+        return;
+    }
     $('picked').textContent = nodes.map((n, k) => {
         if (k === edges.length) return who(n);
         const e = state.graph.edges[edges[k]];
@@ -345,7 +354,9 @@ function showSql() {
         return;
     }
     $('sqlSummary').textContent = 'Point at a part of either one to see its counterpart.';
-    $('sqlCypher').replaceChildren(...marked(text, sql.parts.map((p) => ({ from: p.query[0], to: p.query[1], key: p.kind + p.index }))));
+    // A walk has two pieces of SQL and one place in the query.
+    const once = sql.parts.filter((p, i) => sql.parts.findIndex((x) => x.kind === p.kind && x.index === p.index) === i);
+    $('sqlCypher').replaceChildren(...marked(text, once.map((p) => ({ from: p.query[0], to: p.query[1], key: p.kind + p.index }))));
     $('sqlText').replaceChildren(...marked(sql.sql, [
         ...sql.parts.map((p) => ({ from: p.sql[0], to: p.sql[1], key: p.kind + p.index })),
         ...sql.once.map(([from, to]) => ({ from, to, className: 'gp-once' }))
@@ -408,8 +419,7 @@ const stepsMode = {
         view.mark({ nodes: new Map([...near.map((w) => [w.to, 'try']), [i, 'path']]), edges: new Map(near.map((w) => [w.edge, 'try'])), dim: true });
         let used = '';
         if (run) {
-            const places = run.result.nodeSpans.length;
-            const rows = run.result.paths.flatMap((p, r) => (p.slice(0, places).includes(i) ? [r] : []));
+            const rows = run.result.paths.flatMap((list, r) => (list.some((p) => split(p).nodes.includes(i)) ? [r] : []));
             for (const r of rows) $('results').tBodies[0]?.rows[r]?.classList.add('on');
             used = `, and is in ${count(rows.length, 'row')} of the results`;
         }
@@ -430,7 +440,7 @@ const stepsMode = {
         const edges = new Map(s.path.edges.map((e) => [e, 'path']));
         if (s.kind === 'no') {
             // A rejected node may already be on the path, as when a circle fails to close.
-            if (!nodes.has(s.node)) nodes.set(s.node, 'no');
+            for (const n of s.also ?? [s.node]) if (!nodes.has(n)) nodes.set(n, 'no');
             if (s.edge !== null) edges.set(s.edge, 'no');
         } else if (s.kind === 'yes') {
             nodes.set(s.node, 'try');

@@ -179,7 +179,7 @@ test('a walk becomes a query that finds that walk', async ({ page }) => {
           const text = toCypher(s.graph, trail, pinned);
           const r = await engine.query(text, { maxRows: 1000000 });
           const path = [...trail.nodes, ...trail.edges].join();
-          if (r.error || (r.stop === 'complete' && !r.paths.some((p) => p.join() === path))) out.push(`${text} ${JSON.stringify(r.error)}`);
+          if (r.error || (r.stop === 'complete' && !r.paths.flat().some((p) => p.join() === path))) out.push(`${text} ${JSON.stringify(r.error)}`);
         }
       }
     }
@@ -206,6 +206,40 @@ test('a walk becomes a query that finds that walk', async ({ page }) => {
   await expect(page.locator('#modeSteps')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#resultSummary')).toContainText('2 rows');
   expect(await cells(page)).toContainEqual(['Ana', 'Ben', 'Dev']);
+});
+
+test('a counted row shows every match behind it, and a walk is stepped along', async ({ page }) => {
+  await open(page);
+  await page.click('text=Who is known by the most people');
+  await expect(page.locator('#resultSummary')).toContainText('8 rows from 12 matches');
+  expect((await cells(page))[0]).toEqual(['Ben', '3']);
+  await page.locator('#results tbody tr').first().click();
+  await expect(page.locator('#picked')).toHaveText('3 matches behind this row.');
+  expect([await states(page, 'node'), await states(page, 'edge')]).toEqual([['path', 'path', 'path', 'path'], ['path', 'path', 'path']]);
+  await page.locator('#seek').press('End');
+  await page.click('#stepBack');
+  await ask(page, 'MATCH (a:Person) WHERE a.age > 99 RETURN count(*) AS n');
+  expect(await cells(page)).toEqual([['0']]);
+  await page.locator('#results tbody tr').first().click();
+  await expect(page.locator('#picked')).toContainText('Nothing matched');
+
+  await page.selectOption('#sample', 'workbook');
+  await page.click('text=Every typed number behind Margin');
+  await expect(page.locator('#resultSummary')).toContainText('5 rows from');
+  // The first step covers every cell that is not the one asked for.
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toContainText(/^None of these \d+ nodes can start a match/);
+  await page.click('#stepOn');
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toContainText('That is step 1 of the walk along -[:REFERS_TO*]->');
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toContainText('The walk could stop at');
+  await page.click('#tabSql');
+  await expect(page.locator('#sqlText')).toContainText('WITH RECURSIVE');
+  // Two pieces of SQL answer to the one star, which is shown once.
+  await expect(page.locator('#sqlCypher')).toHaveText(await page.inputValue('#query'));
+  await page.locator('#sqlCypher [data-part="rel0"]').focus();
+  await expect(page.locator('#sqlText .on')).toHaveCount(2);
 });
 
 test('editing a sample makes a copy, undo works, and it is there after a reload', async ({ page }) => {

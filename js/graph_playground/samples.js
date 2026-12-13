@@ -68,6 +68,8 @@ export const SAMPLES = [
                 notice: 'Nobody is paired with themselves, because one match never uses a relationship twice. Open the SQL tab to see the line that has to say so.' },
             { title: 'A circle of three', text: 'MATCH (a:Person)-[:KNOWS]->(b:Person)-[:KNOWS]->(c:Person)-[:KNOWS]->(a)\nRETURN a.name, b.name, c.name',
                 notice: 'Using a twice makes the path return to its start. There is one circle, and it shows up three times, once from each person in it.' },
+            { title: 'Who is known by the most people', text: 'MATCH (a:Person)-[:KNOWS]->(b:Person)\nRETURN b.name AS person, count(*) AS known_by\nORDER BY known_by DESC, person',
+                notice: 'There is no GROUP BY. Cypher groups by whatever you return that is not a summary. Choose a row to see every match it counts.' },
             { title: 'Who has no age on record', text: 'MATCH (p:Person)\nWHERE NOT p.age > 30\nRETURN p.name, p.age',
                 notice: 'Eli is missing. With no age, the comparison is neither true nor false, so NOT does not rescue it. Add OR p.age IS NULL.' }
         ]
@@ -80,6 +82,8 @@ export const SAMPLES = [
                 notice: 'A pattern without an arrow matches in either direction.' },
             { title: 'Where to change lines', text: 'MATCH (:Station)-[a:CONNECTS]-(s:Station)-[b:CONNECTS]-(:Station)\nWHERE a.line < b.line\nRETURN DISTINCT s.name, a.line, b.line\nORDER BY s.name',
                 notice: 'Using < and not <> keeps each pair of lines once.' },
+            { title: 'Within two stops of Museum', text: "MATCH (:Station {name: 'Museum'})-[:CONNECTS*1..2]-(s:Station)\nRETURN DISTINCT s.name\nORDER BY s.name",
+                notice: 'The star lets one relationship stand for a walk, here of one or two steps.' },
             { title: 'Airport to Central', text: "MATCH (:Station {name: 'Airport'})-[a:CONNECTS]-(x:Station)-[b:CONNECTS]-(y:Station)-[c:CONNECTS]-(:Station {name: 'Central'})\nRETURN x.name, y.name, a.minutes, b.minutes, c.minutes",
                 notice: 'Three stops take 14 minutes. The express is a single hop and takes 25. Fewest hops is not the same as fastest.' }
         ]
@@ -92,6 +96,8 @@ export const SAMPLES = [
                 notice: 'One step only. The cells those cells read are another step away.' },
             { title: 'What breaks if I change this', text: "MATCH (c:Cell {name: 'Inputs!B2'})<-[:REFERS_TO]-(uses:Cell)\nRETURN uses.name, uses.holds, uses.formula",
                 notice: 'Same relationship, arrow reversed. That is the question people ask before they edit a cell.' },
+            { title: 'Every typed number behind Margin', text: "MATCH (c:Cell {name: 'Summary!B5'})-[:REFERS_TO*]->(input:Cell)\nWHERE input.formula IS NULL\nRETURN DISTINCT input.name, input.holds, input.value\nORDER BY input.name",
+                notice: 'A star with no numbers goes as far as it can. In SQL this takes a recursive query. Compare the two in the SQL tab.' },
             { title: 'Formulas that cross sheets', text: 'MATCH (s:Sheet)<-[:ON_SHEET]-(c:Cell)-[:REFERS_TO]->(d:Cell)-[:ON_SHEET]->(t:Sheet)\nWHERE s <> t\nRETURN c.name, c.formula, d.name',
                 notice: 'Two nodes can be compared directly, with no id column in sight.' },
             { title: 'Numbers typed in by hand', text: 'MATCH (c:Cell)\nWHERE c.formula IS NULL\nRETURN c.name, c.holds, c.value',
@@ -107,7 +113,11 @@ export const SAMPLES = [
             { title: 'Who needs ms', text: "MATCH (p:Package)-[:DEPENDS_ON]->(:Package {name: 'ms'})\nRETURN p.name, p.version",
                 notice: 'Step through it twice, starting from each end. The answer is the same and the work is not.' },
             { title: 'Three steps down', text: "MATCH (:Package {name: 'express'})-[:DEPENDS_ON]->(a:Package)-[:DEPENDS_ON]->(b:Package)-[:DEPENDS_ON]->(c:Package)\nRETURN DISTINCT c.name\nORDER BY c.name",
-                notice: 'A pattern like this has a fixed length. Everything below express, however deep, needs a different kind of question.' },
+                notice: 'A pattern like this has a fixed length. The next one does not.' },
+            { title: 'What stops working without ms', text: "MATCH (p:Package)-[:DEPENDS_ON*]->(:Package {name: 'ms'})\nRETURN DISTINCT p.name\nORDER BY p.name",
+                notice: 'Any number of steps, so this finds the packages that never mention ms and need it all the same.' },
+            { title: 'Most needed packages', text: 'MATCH (p:Package)-[:DEPENDS_ON]->(q:Package)\nRETURN q.name, count(*) AS needed_by\nORDER BY needed_by DESC, q.name\nLIMIT 10',
+                notice: 'Counting arrows that come in is the simplest measure of importance in a graph.' },
             { title: 'Licenses other than MIT', text: "MATCH (p:Package)\nWHERE p.license <> 'MIT'\nRETURN p.name, p.license\nORDER BY p.license, p.name",
                 notice: 'A pattern can be a single node. Then Cypher and SQL look much the same.' }
         ]

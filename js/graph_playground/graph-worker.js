@@ -84,7 +84,7 @@ function call(op, w) {
     const bytes = engine.memory.buffer.slice(reply + 12, reply + total);
     engine.release(reply, total);
     const result = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 0, jsonLength)));
-    // Three words an event: kind and depth, node, relationship.
+    // Three words an event: kind, depth and path length packed, node, relationship.
     if (eventCount) result.events = new Uint32Array(bytes.slice(jsonLength));
     return result;
 }

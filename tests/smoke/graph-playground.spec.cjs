@@ -104,10 +104,12 @@ test('the steps add up to the answer, from either end', async ({ page }) => {
           if (r.startedLast) { n.reverse(); e.reverse(); }
           return [...n, ...e].join();
         }));
-        if (!r.paths.every((p) => found.has(p.join()))) out.push(`${where}: a row has no matching step`);
-        if (!/DISTINCT/.test(q.text) && found.size !== r.rows.length) out.push(`${where}: ${found.size} steps for ${r.rows.length} rows`);
+        const all = r.paths.flat();
+        if (!all.every((p) => found.has(p.join()))) out.push(`${where}: a match has no step`);
+        const total = r.matches.reduce((a, b) => a + b, 0);
+        if (found.size !== total && !/LIMIT/.test(q.text)) out.push(`${where}: ${found.size} steps for ${total} matches`);
         // The part shown for a fitting node must name that node's own label.
-        const wrong = steps.find((x) => x.kind === 'yes' && !q.text.slice(...r.nodeSpans[x.part.index]).includes(`:${s.graph.nodes[x.node].label}`) && q.text.slice(...r.nodeSpans[x.part.index]).includes(':'));
+        const wrong = steps.find((x) => x.kind === 'yes' && x.part.kind === 'node' && !q.text.slice(...r.nodeSpans[x.part.index]).includes(`:${s.graph.nodes[x.node].label}`) && q.text.slice(...r.nodeSpans[x.part.index]).includes(':'));
         if (wrong) out.push(`${where}: wrong part at "${wrong.text}"`);
         for (const x of steps) {
           const joined = x.path.edges.every((e, i) => { const g = s.graph.edges[e]; const ends = [x.path.nodes[i], x.path.nodes[i + 1]]; return (g.from === ends[0] && g.to === ends[1]) || (g.to === ends[0] && g.from === ends[1]); });
