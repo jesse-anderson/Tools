@@ -7,3 +7,4 @@ data/dataset_diff/*.csv -text
 # CRLF, the hashes change and the parses break, while Linux CI passes.
 js/vendor/ocr_text_extractor/** -text
 data/wfh_calculator/*.csv -text
+data/graph_playground/*.csv -text

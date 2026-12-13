@@ -1,0 +1,9 @@
+rhea_id,enzyme,ec,cell_direction,rhea_equation,chebi_ids
+RHEA:16845,Citrate synthase,2.3.3.1,forward,oxaloacetate + acetyl-CoA + H2O = citrate + CoA + H(+),CHEBI:16452;CHEBI:57288;CHEBI:15377;CHEBI:16947;CHEBI:57287;CHEBI:15378
+RHEA:10336,Aconitase,4.2.1.3,forward,citrate = D-threo-isocitrate,CHEBI:16947;CHEBI:15562
+RHEA:23632,Isocitrate dehydrogenase,1.1.1.41,forward,D-threo-isocitrate + NAD(+) = 2-oxoglutarate + CO2 + NADH,CHEBI:15562;CHEBI:57540;CHEBI:16810;CHEBI:16526;CHEBI:57945
+RHEA:27786,Oxoglutarate dehydrogenase,1.2.1.105,forward,2-oxoglutarate + NAD(+) + CoA = succinyl-CoA + CO2 + NADH,CHEBI:16810;CHEBI:57540;CHEBI:57287;CHEBI:57292;CHEBI:16526;CHEBI:57945
+RHEA:22120,Succinyl-CoA synthetase,6.2.1.4,reverse,GTP + succinate + CoA = succinyl-CoA + GDP + phosphate,CHEBI:37565;CHEBI:30031;CHEBI:57287;CHEBI:57292;CHEBI:58189;CHEBI:43474
+RHEA:13713,Succinate dehydrogenase,1.3.5.1,forward,a ubiquinone + succinate = a ubiquinol + fumarate,CHEBI:16389;CHEBI:30031;CHEBI:17976;CHEBI:29806
+RHEA:12460,Fumarase,4.2.1.2,reverse,(S)-malate = fumarate + H2O,CHEBI:15589;CHEBI:29806;CHEBI:15377
+RHEA:21432,Malate dehydrogenase,1.1.1.37,forward,(S)-malate + NAD(+) = oxaloacetate + NADH + H(+),CHEBI:15589;CHEBI:57540;CHEBI:16452;CHEBI:57945;CHEBI:15378

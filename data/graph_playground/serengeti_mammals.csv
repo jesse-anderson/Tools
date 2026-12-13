@@ -1,0 +1,33 @@
+code,common_name,species,family,order,class,gbif_key
+ACIJUB,Cheetah,Acinonyx jubatus,Felidae,Carnivora,Mammalia,2435270
+AEPMEL,Impala,Aepyceros melampus,Bovidae,Artiodactyla,Mammalia,2441144
+ALCBUS,Hartebeest,Alcelaphus buselaphus,Bovidae,Artiodactyla,Mammalia,5220185
+CANAUR,Golden jackal,Canis aureus,Canidae,Carnivora,Mammalia,5219219
+CANMES,Black-backed jackal,Canis mesomelas,Canidae,Carnivora,Mammalia,5219216
+CARCAR,Caracal,Caracal caracal,Felidae,Carnivora,Mammalia,2435010
+CONTAU,Wildebeest,Connochaetes taurinus,Bovidae,Artiodactyla,Mammalia,2441105
+CROCRO,Spotted hyena,Crocuta crocuta,Hyaenidae,Carnivora,Mammalia,5218781
+DAMKOR,Topi,Damaliscus korrigum,Bovidae,Artiodactyla,Mammalia,7261430
+EQUBUR,Plains zebra,Equus quagga,Equidae,Perissodactyla,Mammalia,2440892
+GAZGRA,Grant's gazelle,Nanger granti,Bovidae,Artiodactyla,Mammalia,7261447
+GAZTHO,Thomson's gazelle,Eudorcas thomsonii,Bovidae,Artiodactyla,Mammalia,7261427
+GIRCAM,Giraffe,Giraffa camelopardalis,Giraffidae,Artiodactyla,Mammalia,2441205
+HETBRU,Bush hyrax,Heterohyrax brucei,Procaviidae,Hyracoidea,Mammalia,2437073
+HIPAMP,Hippopotamus,Hippopotamus amphibius,Hippopotamidae,Artiodactyla,Mammalia,2441247
+KOBELL,Waterbuck,Kobus ellipsiprymnus,Bovidae,Artiodactyla,Mammalia,5220160
+LEPSER,Serval,Leptailurus serval,Felidae,Carnivora,Mammalia,2435172
+LOXAFR,African elephant,Loxodonta africana,Elephantidae,Proboscidea,Mammalia,2435350
+LYCPIC,African wild dog,Lycaon pictus,Canidae,Carnivora,Mammalia,5219317
+MADKIR,Kirk's dik-dik,Madoqua kirkii,Bovidae,Artiodactyla,Mammalia,2441001
+OUROUR,Oribi,Ourebia ourebi,Bovidae,Artiodactyla,Mammalia,2441135
+PANLEO,Lion,Panthera leo,Felidae,Carnivora,Mammalia,5219404
+PANPAR,Leopard,Panthera pardus,Felidae,Carnivora,Mammalia,5219436
+PAPANU,Olive baboon,Papio anubis,Cercopithecidae,Primates,Mammalia,5707341
+PEDCAP,Springhare,Pedetes capensis,Pedetidae,Rodentia,Mammalia,5219942
+PHAAET,Warthog,Phacochoerus africanus,Suidae,Artiodactyla,Mammalia,2441212
+PROCAP,Rock hyrax,Procavia capensis,Procaviidae,Hyracoidea,Mammalia,5219598
+REDRED,Bohor reedbuck,Redunca redunca,Bovidae,Artiodactyla,Mammalia,2441038
+RHAPUM,Four-striped grass mouse,Rhabdomys pumilio,Muridae,Rodentia,Mammalia,2438736
+SYNCAF,African buffalo,Syncerus caffer,Bovidae,Artiodactyla,Mammalia,2441034
+TAUORY,Eland,Taurotragus oryx,Bovidae,Artiodactyla,Mammalia,5220167
+TRASCR,Bushbuck,Tragelaphus scriptus,Bovidae,Artiodactyla,Mammalia,5220182

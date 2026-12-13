@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
 ============================================
-GRAPH PLAYGROUND v0.4.0
+GRAPH PLAYGROUND v0.5.0
 ============================================
 Description: Query a small property graph in a subset of Cypher, watch
 the search run step by step on the drawing, and read the SQL that would
@@ -29,7 +29,8 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
 
 Features:
 - Sample graphs: a social network, a transit map, a workbook's formulas,
-  and a real npm dependency tree
+  a real npm dependency tree, the citric acid cycle, synthesis gas
+  chemistry and the Serengeti food web, with sources
 - MATCH, WHERE, RETURN, DISTINCT, ORDER BY, SKIP and LIMIT, with paths of
   up to five relationships, walks of any length (*1..5), and count, sum,
   avg, min and max
@@ -142,7 +143,7 @@ Last Updated: December 2026
                     <p class="gp-error" id="queryError" role="alert" hidden></p>
                     <p class="gp-notice" id="starterNotice" hidden></p>
                     <ul class="gp-notes" id="queryNotes"></ul>
-                    <p class="disclaimer">This runs a small part of Cypher on small graphs, to show how matching works. Its step counts are its own: Neo4j and other databases plan and index queries and would often work in another order. The samples are for learning, and all but the package list are invented. Provided as-is, without warranty, and used at your own risk. See the <a href="../tools.html#siteDisclaimer">site-wide notice</a>.</p>
+                    <p class="disclaimer">This runs a small part of Cypher on small graphs, to show how matching works. Its step counts are its own: Neo4j and other databases plan and index queries and would often work in another order. The samples are for learning, and three are invented: the social network, the transit map and the workbook. The others come from published data, listed under View Licenses. They show how graphs work and are not a reference for biology or process design. Provided as-is, without warranty, and used at your own risk. See the <a href="../tools.html#siteDisclaimer">site-wide notice</a>.</p>
                 </section>
 
                 <section class="gp-panel" aria-labelledby="graphTitle">
@@ -344,6 +345,12 @@ Last Updated: December 2026
                 <p>Cypher and Neo4j are trademarks of Neo4j, Inc. This page is not affiliated with or endorsed by Neo4j.</p>
                 <h3 class="gp-label">Package sample</h3>
                 <p>Package names, versions, licenses and dependency ranges come from the public npm registry.</p>
+                <h3 class="gp-label">Citric acid cycle sample</h3>
+                <p>Reactions from <a class="text-link" href="https://www.rhea-db.org" rel="noopener">Rhea</a>, formulas and charges from <a class="text-link" href="https://www.ebi.ac.uk/chebi/" rel="noopener">ChEBI</a>, both <a class="text-link" href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>. Two reactions are turned around to run as they do in the cycle, and enzyme names were added.</p>
+                <h3 class="gp-label">Synthesis gas sample</h3>
+                <p>Equations and heats from <a class="text-link" href="https://doi.org/10.1039/d4su00647j" rel="noopener">a 2025 paper on making methanol and ammonia together</a> (<a class="text-link" href="https://creativecommons.org/licenses/by/3.0/" rel="noopener">CC BY 3.0</a>) and <a class="text-link" href="https://doi.org/10.3390/ma12233902" rel="noopener">a 2019 review of methanol synthesis</a> (CC BY 4.0). Ammonia synthesis is doubled to whole numbers, heat included.</p>
+                <h3 class="gp-label">Serengeti food web sample</h3>
+                <p>Feeding links from <a class="text-link" href="https://doi.org/10.1371/journal.pcbi.1002321" rel="noopener">Baskerville and others, 2011</a>, classification from the <a class="text-link" href="https://doi.org/10.15468/39omei" rel="noopener">GBIF backbone taxonomy</a>, both CC BY 4.0. Plants are reduced to a count for each animal, and English names were added.</p>
             </dialog>
         </main>
 

@@ -25,7 +25,7 @@ test('the engine file is the released one and carries its terms', () => {
   expect(bytes.toString('latin1')).not.toMatch(/[A-Z]:\\|[\\/]Users[\\/]/);
 });
 
-test('every starter query runs, returns rows, and has SQL', async ({ page }) => {
+test('every starter query runs, returns rows, and has SQL or the reason there is none', async ({ page }) => {
   const problems = await open(page);
   const bad = await page.evaluate(async () => {
     const { SAMPLES, engine } = window.GraphPlayground;
@@ -36,7 +36,7 @@ test('every starter query runs, returns rows, and has SQL', async ({ page }) => 
       for (const q of s.queries) {
         const r = await engine.query(q.text);
         const sql = await engine.sql(q.text);
-        if (r.error || !r.rows.length || r.stop !== 'complete' || r.notices.length || !sql.sql) out.push(`${s.id}: ${q.title} ${JSON.stringify(r.error ?? sql)}`);
+        if (r.error || !r.rows.length || r.stop !== 'complete' || r.notices.length || !(sql.sql || (/\[:\w+\|/.test(q.text) && sql.untranslated.includes('several types')))) out.push(`${s.id}: ${q.title} ${JSON.stringify(r.error ?? sql)}`);
       }
     }
     return out;

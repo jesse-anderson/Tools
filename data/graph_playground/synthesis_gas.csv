@@ -1,0 +1,9 @@
+reaction,equation_as_printed,heat_kj_as_printed,equation_used,heat_kj_used,doi
+Steam reforming,CH4 + H2O <-> CO + 3H2,205.9,CH4 + H2O = CO + 3 H2,205.9,10.1039/d4su00647j
+Ethane reforming,C2H6 + 2H2O -> 2CO + 5H2,346.6,C2H6 + 2 H2O = 2 CO + 5 H2,346.6,10.1039/d4su00647j
+Propane reforming,C3H8 + 3H2O -> 3CO + 7H2,499.0,C3H8 + 3 H2O = 3 CO + 7 H2,499.0,10.1039/d4su00647j
+Partial oxidation,CH4 + O2 -> CO + H2 + H2O,-277.9,CH4 + O2 = CO + H2 + H2O,-277.9,10.1039/d4su00647j
+Water-gas shift,CO + H2O <-> CO2 + H2,-41.1,CO + H2O = CO2 + H2,-41.1,10.1039/d4su00647j
+Ammonia synthesis,1/2 N2 + 3/2 H2 <-> NH3,-45.6,N2 + 3 H2 = 2 NH3,-91.2,10.1039/d4su00647j
+CO to methanol,CO + 2 H2 <-> CH3OH,-90.8,CO + 2 H2 = CH3OH,-90.8,10.3390/ma12233902
+CO2 to methanol,CO2 + 3 H2 <-> CH3OH + H2O,-49.5,CO2 + 3 H2 = CH3OH + H2O,-49.5,10.3390/ma12233902

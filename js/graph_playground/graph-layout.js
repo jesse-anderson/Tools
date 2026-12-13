@@ -87,7 +87,7 @@ function untangle(points, links) {
     const p = points.map((q) => [...q]);
     const push = (i, dx, dy) => { p[i][0] += dx; p[i][1] += dy; };
     // Clearing lines looks at every node and line, so a large graph gets fewer rounds.
-    const most = Math.min(200, Math.ceil(8e6 / (points.length * (links.length + points.length / 2) || 1)));
+    const most = Math.min(1000, Math.ceil(8e6 / (points.length * (links.length + points.length / 2) || 1)));
     for (let round = 0; round < most; round++) {
         let quiet = true;
         for (let i = 0; i < p.length; i++) {

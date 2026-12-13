@@ -2,6 +2,7 @@
 // { nodes: [{ label, props }], edges: [{ from, to, type, props }] }.
 
 import { DEPENDS_ON, PACKAGES, PACKAGES_DATE, PACKAGES_ROOT, PACKAGES_VERSION } from './sample-packages.js';
+import { CYCLE, CYCLE_COMPOUNDS, EATS, GAS, GAS_COMPOUNDS, MAMMALS } from './sample-sourced.js';
 
 function build(define) {
     const nodes = [];
@@ -53,6 +54,40 @@ const workbook = build((node, edge) => {
 const packages = build((node, edge) => {
     for (const [name, version, license] of PACKAGES) node('Package', { name, version, license });
     for (const [from, to, range] of DEPENDS_ON) edge(from, 'DEPENDS_ON', to, { range });
+});
+
+/** Reactions as nodes. Every arrow points the way the material goes. */
+function reactions(node, edge, compounds, list) {
+    const at = new Map(compounds.map(([props, place]) => [props.name, node('Compound', props, place)]));
+    for (const { props, uses, makes, place } of list) {
+        const id = node('Reaction', props, place);
+        for (const [name, amount] of uses) edge(at.get(name), 'INPUT_TO', id, { amount });
+        for (const [name, amount] of makes) edge(id, 'PRODUCES', at.get(name), { amount });
+    }
+}
+
+const cycle = build((node, edge) => {
+    // The eight steps and what passes between them make the ring. The rest sit inside and outside it.
+    const ring = (turn, r) => [4.4 + r * Math.sin(turn * Math.PI / 4), 4.4 - 1.12 * r * Math.cos(turn * Math.PI / 4)];
+    const around = ['oxaloacetate', 'citrate', 'D-threo-isocitrate', '2-oxoglutarate', 'succinyl-CoA', 'succinate', 'fumarate', '(S)-malate'];
+    const beside = { 'acetyl-CoA': [6.8, 0.2], H2O: [3.2, 3.4], CoA: [3.9, 5.6], 'H(+)': [4.4, 0], 'NAD(+)': [5, 4.6], NADH: [6, 3.7], CO2: [7.6, 7.4], GDP: [1.3, 7.7], phosphate: [2.2, 8.4], GTP: [3.5, 8.8], ubiquinone: [0, 5.1], ubiquinol: [0, 6.5] };
+    const places = (name) => (around.includes(name) ? ring(around.indexOf(name), 3) : beside[name]);
+    reactions(node, edge, CYCLE_COMPOUNDS.map(([name, formula, charge]) => [{ name, formula, charge }, places(name)]),
+        CYCLE.map(([name, ec, rhea, uses, makes], i) => ({ props: { name, ec, rhea }, uses, makes, place: ring(i + 0.5, 3) })));
+});
+
+const gas = build((node, edge) => reactions(node, edge, GAS_COMPOUNDS.map(([name, formula]) => [{ name, formula }]),
+    GAS.map(([name, heat, uses, makes]) => ({ props: { name, heat }, uses, makes }))));
+
+const foodWeb = build((node, edge) => {
+    const groups = new Map();
+    const group = (name, rank, above) => {
+        if (!groups.has(name)) { groups.set(name, node('Group', { name, rank })); if (above) edge(groups.get(name), 'PART_OF', above()); }
+        return groups.get(name);
+    };
+    const animals = MAMMALS.map(([name, species, plants]) => node('Animal', { name, species, plants }));
+    MAMMALS.forEach(([, , , family, order], i) => edge(animals[i], 'BELONGS_TO', group(family, 'family', () => group(order, 'order', () => group('Mammalia', 'class')))));
+    for (const [eater, eaten] of EATS) edge(animals[eater], 'EATS', animals[eaten]);
 });
 
 export const SAMPLES = [
@@ -120,6 +155,58 @@ export const SAMPLES = [
                 notice: 'Counting arrows that come in is the simplest measure of importance in a graph.' },
             { title: 'Licenses other than MIT', text: "MATCH (p:Package)\nWHERE p.license <> 'MIT'\nRETURN p.name, p.license\nORDER BY p.license, p.name",
                 notice: 'A pattern can be a single node. Then Cypher and SQL look much the same.' }
+        ]
+    },
+    {
+        id: 'cycle', name: 'Citric acid cycle', ...cycle,
+        about: 'Eight reactions that cells use to burn acetyl-CoA. Compounds and reactions are both nodes, since a reaction has more than two ends. From Rhea and ChEBI (CC BY 4.0), in the direction the cycle runs.',
+        queries: [
+            { title: 'What one reaction takes and makes', text: "MATCH (a:Compound)-[i:INPUT_TO]->(r:Reaction {name: 'Citrate synthase'})-[p:PRODUCES]->(b:Compound)\nRETURN a.name, r.name, b.name",
+                notice: 'Three inputs and three products give nine rows, one for each pairing. A row is a path, not a whole reaction.' },
+            { title: 'Around the cycle', text: "MATCH (a:Compound {name: 'oxaloacetate'})-[:INPUT_TO|PRODUCES*16]->(a)\nRETURN a.name",
+                notice: 'Sixteen steps and back to the start, through all eight reactions. There is exactly one way to do it. The SQL tab says why SQL has no short form of this.' },
+            { title: 'The same trip in fewer steps', text: "MATCH (a:Compound {name: 'oxaloacetate'})-[:INPUT_TO|PRODUCES*12]->(a)\nRETURN a.name",
+                notice: 'This one cuts across through CoA, made by one step and used by another. The graph allows it and the carbon does not go that way, so a path here means shares a compound with, not turns into.' },
+            { title: 'Where NADH is made', text: "MATCH (r:Reaction)-[:PRODUCES]->(:Compound {name: 'NADH'})\nRETURN r.name, r.ec\nORDER BY r.name",
+                notice: 'Three of the eight steps. NADH carries much of the energy on to what comes next in the cell.' },
+            { title: 'Where carbon leaves', text: "MATCH (a:Compound)-[:INPUT_TO]->(r:Reaction)-[:PRODUCES]->(:Compound {name: 'CO2'})\nRETURN r.name, a.name, a.formula\nORDER BY r.name, a.name",
+                notice: 'Two carbons come in with acetyl-CoA and two leave as carbon dioxide, in two separate steps.' },
+            { title: 'Compounds in the most reactions', text: 'MATCH (c:Compound)-[:INPUT_TO|PRODUCES]-(r:Reaction)\nRETURN c.name, count(*) AS reactions\nORDER BY reactions DESC, c.name\nLIMIT 3',
+                notice: 'The helpers come first. Anyone drawing a map of metabolism has to decide what to do about them.' }
+        ]
+    },
+    {
+        id: 'gas', name: 'Synthesis gas', ...gas,
+        about: 'How natural gas becomes hydrogen, ammonia and methanol, in eight reactions. Heat is in kJ per mole as the reaction is written, and below zero means heat is given off. From two open-access papers, listed under View Licenses.',
+        queries: [
+            { title: 'Ways to make hydrogen', text: "MATCH (r:Reaction)-[p:PRODUCES]->(:Compound {name: 'hydrogen'})\nRETURN r.name, p.amount, r.heat\nORDER BY p.amount DESC, r.name",
+                notice: 'The amount is on the relationship, because it belongs to this compound in this reaction.' },
+            { title: 'From methane to ammonia', text: "MATCH (:Compound {name: 'methane'})-[:INPUT_TO]->(a:Reaction)-[:PRODUCES]->(c:Compound)-[:INPUT_TO]->(b:Reaction)-[:PRODUCES]->(:Compound {name: 'ammonia'})\nRETURN a.name, c.name, b.name",
+                notice: 'Two routes in two reactions. A path follows one ingredient, so it says nothing about the nitrogen that is also needed.' },
+            { title: 'Reactions that give off heat', text: 'MATCH (r:Reaction)\nWHERE r.heat < 0\nRETURN r.name, r.heat\nORDER BY r.heat',
+                notice: 'The three reforming reactions are missing. They take heat in, so something has to supply it.' },
+            { title: 'What carbon monoxide leads to', text: "MATCH (:Compound {name: 'carbon monoxide'})-[:INPUT_TO|PRODUCES*]->(c:Compound)\nRETURN DISTINCT c.name\nORDER BY c.name",
+                notice: 'Ammonia is listed and holds no carbon. The path to it runs through hydrogen. The feeds, such as methane, are not listed, because nothing here makes them.' },
+            { title: 'Made by one, used by another', text: 'MATCH (a:Reaction)-[:PRODUCES]->(c:Compound)-[:INPUT_TO]->(b:Reaction)\nRETURN c.name, count(*) AS pairs\nORDER BY pairs DESC, c.name',
+                notice: 'Hydrogen and carbon monoxide are the crossing points. Together they are synthesis gas.' }
+        ]
+    },
+    {
+        id: 'foodweb', name: 'Serengeti food web', ...foodWeb,
+        about: `The ${MAMMALS.length} mammals in a published Serengeti food web, who eats whom, and how they are classified. The study also has 129 plants, given here as a count for each animal. From Baskerville and others, 2011 (CC BY 4.0).`,
+        queries: [
+            { title: 'What lions eat', text: "MATCH (:Animal {name: 'Lion'})-[:EATS]->(b:Animal)\nRETURN b.name, b.species\nORDER BY b.name",
+                notice: 'Lions are on their own list. The study records lions eating lions, and a relationship may start and end at one node.' },
+            { title: 'Three levels of eating', text: 'MATCH (a:Animal)-[:EATS]->(b:Animal)-[:EATS]->(c:Animal)\nWHERE a <> b AND b <> c\nRETURN DISTINCT a.name, b.name\nORDER BY a.name, b.name',
+                notice: 'Only two hunters here eat other hunters.' },
+            { title: 'Who competes with the cheetah', text: "MATCH (:Animal {name: 'Cheetah'})-[:EATS]->(prey:Animal)<-[:EATS]-(other:Animal)\nRETURN other.name, count(*) AS shared\nORDER BY shared DESC, other.name",
+                notice: 'Two arrows into the same node. Ecologists call this competing for prey, and it is the same pattern as two people who know the same person.' },
+            { title: 'Hunters of one whole order', text: "MATCH (a:Animal)-[:EATS]->(b:Animal)-[:BELONGS_TO]->(:Group)-[:PART_OF*]->(:Group {name: 'Artiodactyla'})\nRETURN a.name, count(*) AS kinds\nORDER BY kinds DESC, a.name",
+                notice: 'One pattern uses the food web and the family tree together. The star climbs the tree however many ranks it has.' },
+            { title: 'Relatives of the giraffe', text: "MATCH (:Animal {name: 'Giraffe'})-[:BELONGS_TO]->(:Group)-[:PART_OF]->(o:Group)<-[:PART_OF]-(:Group)<-[:BELONGS_TO]-(b:Animal)\nRETURN o.name, b.name\nORDER BY b.name",
+                notice: 'Up two levels and down two, which reaches everything in the same order outside its own family.' },
+            { title: 'The widest plant diets', text: 'MATCH (a:Animal)\nWHERE a.plants > 25\nRETURN a.name, a.plants\nORDER BY a.plants DESC',
+                notice: 'The hyraxes eat more kinds of plant than the elephant does. Part of that may be how closely each animal was studied.' }
         ]
     }
 ];
