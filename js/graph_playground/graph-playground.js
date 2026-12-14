@@ -6,7 +6,7 @@ import { downloadBlob, fileStem } from '../diagram_common/export.js';
 import { $, button, count, make, onPress, propText, tabList } from './dom.js';
 import { LIMITS, cleanState } from './graph-edit.js';
 import { GraphEngine } from './graph-engine.js';
-import { layout } from './graph-layout.js';
+import { layout, seedLayout } from './graph-layout.js';
 import { savePicture } from './graph-picture.js';
 import { pickNodes, subgraph } from './graph-subset.js';
 import { createPlayer } from './graph-player.js';
@@ -156,6 +156,46 @@ function generalQueries({ nodes, edges }) {
     return [...list].map(([title, text]) => ({ title, text }));
 }
 
+// Small graphs lay out in a few milliseconds, so they are done at once; a larger
+// one is placed roughly, then settled when the worker returns its real layout.
+const quick = ({ nodes, edges }) => nodes.length <= 100 && edges.length <= 120;
+let layoutToken = 0;
+let layoutWorker = null;
+let layoutNextId = 0;
+const layoutWaiting = new Map();
+
+function startLayoutWorker() {
+    try {
+        layoutWorker = new Worker(new URL('./layout-worker.js', import.meta.url), { type: 'module' });
+        layoutWorker.addEventListener('message', ({ data: { id, at } }) => { const resolve = layoutWaiting.get(id); layoutWaiting.delete(id); resolve?.(at); });
+        layoutWorker.addEventListener('error', () => { layoutWorker = null; for (const resolve of layoutWaiting.values()) resolve(null); layoutWaiting.clear(); });
+    } catch (e) { layoutWorker = null; }
+}
+
+/** The layout off the main thread, falling back to the main thread if the worker is gone. */
+function layoutAsync(graph, places = null) {
+    if (!layoutWorker) startLayoutWorker();
+    if (!layoutWorker) return Promise.resolve(layout(graph, places));
+    const id = ++layoutNextId;
+    return new Promise((resolve) => {
+        layoutWaiting.set(id, resolve);
+        try { layoutWorker.postMessage({ id, n: graph.nodes.length, edges: graph.edges.map((e) => [e.from, e.to]), places }); }
+        catch (e) { layoutWaiting.delete(id); resolve(null); }
+    }).then((at) => at ?? layout(graph, places));
+}
+
+/**
+ * Lay out `graph` and hand the positions to `show`; a slow graph is shown at once
+ * with a rough placement and `settle` is called with the real one when it is ready.
+ * The token drops a settle whose view has since been replaced.
+ */
+function placeThen(graph, places, show, settle) {
+    const token = ++layoutToken;
+    if (quick(graph)) { show(layout(graph, places)); return; }
+    show(seedLayout(graph, places));
+    layoutAsync(graph, places).then((at) => { if (token === layoutToken) settle(at); });
+}
+
 /** Draw all of the graph, or the part of it around focus. */
 function draw({ keep = false, focus = [] } = {}) {
     const { nodes, edges } = state.graph;
@@ -164,21 +204,29 @@ function draw({ keep = false, focus = [] } = {}) {
     const how = 'Scroll or pinch to zoom, drag the background to move around, and drag a node to pull it.';
     $('capRow').hidden = !loose;
     if (!part) {
-        if (loose) state = { graph: state.graph, at: layout(state.graph) };
         const placeholder = nodes.length ? '' : 'This graph is empty. Add a node in the Edit tab, or open a file.';
-        view.show(state.graph, state.at, { keep, placeholder });
-        $('graphDesc').textContent = nodes.length ? `${sizes} ${how}` : 'This graph has nothing in it yet. Open the Edit tab to add a node, or Open a file to bring one in.';
+        const desc = () => { $('graphDesc').textContent = nodes.length ? `${sizes} ${how}` : 'This graph has nothing in it yet. Open the Edit tab to add a node, or Open a file to bring one in.'; };
+        if (!loose) {
+            // A sample or a graph being edited already has its positions; just draw them.
+            view.show(state.graph, state.at, { keep, placeholder });
+            desc();
+            legend();
+        } else {
+            placeThen(state.graph, null,
+                (at) => { state = { graph: state.graph, at }; view.show(state.graph, at, { keep, placeholder }); desc(); legend(); },
+                (at) => { state = { graph: state.graph, at }; view.reposition(at); });
+        }
     } else {
         const cap = Number($('cap').value);
         const ids = pickNodes(state.graph, cap, focus);
         const piece = subgraph(state.graph, ids, cap * EDGES_PER_NODE);
-        const at = [];
-        layout(piece.graph).forEach((p, i) => { at[ids[i]] = p; });
-        view.show(state.graph, at, { edges: piece.edgeIds });
+        const toAt = (positions) => { const at = []; positions.forEach((p, i) => { at[ids[i]] = p; }); return at; };
         const left = piece.left ? ` ${count(piece.left, 'relationship')} between them ${piece.left === 1 ? 'is' : 'are'} not drawn.` : '';
-        $('graphDesc').textContent = `Showing ${ids.length.toLocaleString('en-US')} of ${sizes}${left} Queries use all of it, and the drawing moves to whatever you look at. ${how}`;
+        const desc = () => { $('graphDesc').textContent = `Showing ${ids.length.toLocaleString('en-US')} of ${sizes}${left} Queries use all of it, and the drawing moves to whatever you look at. ${how}`; };
+        placeThen(piece.graph, null,
+            (positions) => { view.show(state.graph, toAt(positions), { edges: piece.edgeIds }); desc(); legend(); },
+            (positions) => view.reposition(toAt(positions)));
     }
-    legend();
 }
 
 /** Make sure these nodes are drawn, moving the drawing to them if not. */
@@ -228,12 +276,24 @@ async function open(id) {
     loose = id === 'loose' ? looseState : null;
     if (!own && !loose) sample = SAMPLES.find((s) => s.id === id) ?? SAMPLES[0];
     const from = loose ? { graph: loose.graph, at: [] } : own ? own.draft : { graph: cleanState({ graph: sample.graph }).graph, at: null };
-    state = { graph: from.graph, at: from.at ?? layout(from.graph, own ? null : sample.places) };
+    const places = own ? null : sample.places;
+    // Saved and loose graphs already carry positions (loose lays out its drawn part
+    // in draw). A sample or a fresh graph is laid out here: at once when small, or
+    // placed roughly and settled off the main thread when not.
+    let settle = null;
+    if (from.at) state = { graph: from.graph, at: from.at };
+    else if (quick(from.graph)) { state = { graph: from.graph, at: layout(from.graph, places) }; layoutToken++; }
+    else {
+        const token = ++layoutToken;
+        state = { graph: from.graph, at: seedLayout(from.graph, places) };
+        settle = () => layoutAsync(from.graph, places).then((at) => { if (token === layoutToken) { state = { graph: from.graph, at }; view.reposition(at); } });
+    }
     past = [];
     future = [];
     say('');
     listGraphs();
     const ready = refresh();
+    settle?.();
     $('query').value = queries[0]?.text ?? 'MATCH (a)\nRETURN a';
     if (await ready && queries.length) await starter(0);
 }
@@ -274,6 +334,7 @@ function merge(next) {
 }
 
 function apply(next) {
+    layoutToken++;   // A change cancels any layout still settling, so it cannot clobber this.
     state = next;
     keep();
     listGraphs();
@@ -282,6 +343,7 @@ function apply(next) {
 
 function moved() {
     if (loose) return;
+    layoutToken++;
     state = { graph: state.graph, at: view.positions() };
     keep();
 }

@@ -9,6 +9,18 @@ const CLEAR = 30;
 // The drawing area is wider than it is tall.
 const ASPECT = 1.55;
 
+/** An instant, rough placement shown while the full layout runs off the main thread. */
+export function seedLayout({ nodes }, places = null) {
+    const n = nodes.length;
+    if (places) return places.map(([x, y]) => [x * SPACING * 1.35, y * SPACING * 1.1]);
+    const radius = SPACING * Math.sqrt(n) * 0.6;
+    return Array.from({ length: n }, (_, i) => {
+        const turn = i * 2.399963;
+        const r = radius * Math.sqrt((i + 0.5) / n);
+        return [r * Math.cos(turn), r * Math.sin(turn)];
+    });
+}
+
 /** Returns [x, y] for every node. places, if given, are fixed positions on a coarse grid. */
 export function layout({ nodes, edges }, places = null) {
     const n = nodes.length;

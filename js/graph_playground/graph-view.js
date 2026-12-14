@@ -237,6 +237,20 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     }
 
     /**
+     * Move the drawn nodes to new positions without rebuilding anything, so
+     * highlights and selections survive. Used when the off-thread layout finishes
+     * and the quick placement is replaced by the real one. Same node set as show.
+     */
+    function reposition(positions) {
+        stopSettling();
+        at = graph.nodes.map((_, i) => (positions[i] ? [...positions[i]] : null));
+        drawnNodes.forEach(place);
+        drawnEdges.forEach(route);
+        placeLabels();
+        fit();
+    }
+
+    /**
      * nodes and edges map an id to 'path', 'try', 'no' or 'wait'. badges map a
      * node to a number drawn inside it. dim fades everything else.
      */
@@ -363,5 +377,5 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     }, { passive: false });
     new ResizeObserver(setBox).observe(svg);
 
-    return { show, mark, fit, zoom, mode, drawn: (i) => Boolean(at[i]), positions: () => at.map((p) => p && [Math.round(p[0]), Math.round(p[1])]), middle: () => [box.x + box.w / 2, box.y + box.h / 2] };
+    return { show, reposition, mark, fit, zoom, mode, drawn: (i) => Boolean(at[i]), positions: () => at.map((p) => p && [Math.round(p[0]), Math.round(p[1])]), middle: () => [box.x + box.w / 2, box.y + box.h / 2] };
 }

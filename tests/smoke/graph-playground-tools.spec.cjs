@@ -411,3 +411,27 @@ test('a new empty graph shows guidance, not a blank canvas', async ({ page }) =>
   await expect(page.locator('#graph .gp-empty')).toHaveText(/This graph is empty/);
   await expect(page.locator('#graphDesc')).toContainText('nothing in it yet');
 });
+
+test('a large graph is drawn at once and its layout settles off the main thread', async ({ page }) => {
+  await open(page);
+  expect(await page.evaluate(() => typeof window.GraphPlayground.view.reposition)).toBe('function');
+  // A graph past the editable limit is held loose and drawn in part. Start it
+  // without awaiting, so we can see the quick placement before the worker settles.
+  const done = page.evaluate(() => {
+    const n = 1500;
+    const nodes = Array.from({ length: n }, (_, i) => ({ label: 'N', props: { name: 'n' + i } }));
+    const edges = [];
+    for (let i = 0; i < n; i++) { edges.push({ from: i, to: (i + 1) % n, type: 'E', props: {} }); if (i % 2) edges.push({ from: i, to: (i * 131) % 60, type: 'H', props: {} }); }
+    return window.GraphPlayground.take('big', { graph: { nodes, edges }, at: null });
+  });
+  // The drawing appears immediately, not after the whole layout is computed.
+  await expect(page.locator('#graph [data-node]')).toHaveCount(200);
+  const seed = await page.$$eval('#graph [data-node]', (els) => els.slice(0, 10).map((e) => e.getAttribute('transform')));
+  // Shortly after, the worker's real layout replaces the quick placement.
+  await expect.poll(async () => {
+    const now = await page.$$eval('#graph [data-node]', (els) => els.slice(0, 10).map((e) => e.getAttribute('transform')));
+    return JSON.stringify(now) !== JSON.stringify(seed);
+  }, { timeout: 8000 }).toBe(true);
+  await done;
+  await expect(page.locator('#graph [data-node]')).toHaveCount(200);
+});
