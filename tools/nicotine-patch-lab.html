@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<!--
+============================================
+NICOTINE PATCH PK LAB v0.1.0
+============================================
+Description: Educational transdermal nicotine patch pharmacokinetic lab
+scaffolding for exploring plasma nicotine, skin depot release, optional
+cotinine curve, CYP2A6 metabolism, and bedtime clearance across wear schedules.
+
+Dependencies: None (Vanilla JavaScript)
+Google Fonts (JetBrains Mono, Space Grotesk) loaded from CDN.
+
+Project: Tools Hub by Jesse Anderson
+Repository: https://github.com/jesse-anderson/Tools
+License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
+
+Features:
+- Patch strength selection (7, 14, and 21 mg) and wear duration control
+- Application time and bedtime inputs with derived interval line
+- Body weight slider with kg/lb unit toggle and CYP2A6 metabolism categories
+- Advanced dermal transfer rate slider and optional cotinine curve toggle
+- Summary metric cards, accessible chart canvas, and legend
+
+Last Updated: December 2026
+============================================
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, CYP2A6 metabolism, wear duration and bedtime clearance.">
+    <link rel="canonical" href="https://tools.jesse-anderson.net/tools/nicotine-patch-lab.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Tools Hub">
+    <meta property="og:title" content="Nicotine Patch PK Lab">
+    <meta property="og:description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, CYP2A6 metabolism, wear duration and bedtime clearance.">
+    <meta property="og:url" content="https://tools.jesse-anderson.net/tools/nicotine-patch-lab.html">
+    <meta name="twitter:card" content="summary">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Nicotine Patch PK Lab | Tools Hub</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/shared.css">
+    <link rel="stylesheet" href="../css/nicotine_patch_lab/nicotine-patch-lab.css">
+</head>
+<body class="npl-page">
+    <div class="container">
+        <header>
+            <div class="header-content">
+                <div class="header-left">
+                    <a href="../tools.html" class="back-link">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <line x1="19" y1="12" x2="5" y2="12"/>
+                            <polyline points="12 19 5 12 12 5"/>
+                        </svg>
+                        Back to Tools
+                    </a>
+                </div>
+                <div class="header-right">
+                    <div class="theme-toggle">
+                        <button type="button" data-theme-toggle="light" aria-pressed="false" title="Light mode" aria-label="Light mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <circle cx="12" cy="12" r="5"/>
+                                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+                            </svg>
+                        </button>
+                        <button type="button" data-theme-toggle="dark" aria-pressed="false" title="Dark mode" aria-label="Dark mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="tool-title-row">
+                <div class="tool-icon-header biochemical" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="4" y="4" width="16" height="16" rx="3"/>
+                        <rect x="8" y="8" width="8" height="8" rx="1"/>
+                        <path d="M9.5 14c1-2.5 2-3.5 3-3.5s1.5 1 2 1.5"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Nicotine Patch PK Lab</h1>
+                    <p class="tagline">// TRANSDERMAL NICOTINE • SKIN DEPOT • CYP2A6 • CLEARANCE</p>
+                </div>
+            </div>
+        </header>
+
+        <main class="calculator-layout">
+            <details class="disclaimer-card" id="scopeDisclaimer" aria-label="Scope and liability disclaimer">
+                <summary>
+                    <span class="disclaimer-icon" aria-hidden="true">&#9888;</span>
+                    <span class="disclaimer-summary-text">
+                        <span class="disclaimer-title">An educational pharmacokinetic model. Not medical advice or dosing guidance.</span>
+                        <span class="disclaimer-lead">This page illustrates idealized transdermal nicotine kinetics and is not a basis for dosing or for deciding when a patch is safe to wear or remove. Individual metabolism varies widely. Open for the full scope limits.</span>
+                    </span>
+                    <span class="disclaimer-chevron" aria-hidden="true">&#9662;</span>
+                </summary>
+
+                <div class="disclaimer-body">
+                    <div class="disclaimer-section">
+                        <h3>What this tool actually models</h3>
+                        <p>An educational compartmental illustration of transdermal nicotine delivery, skin depot washout, optional cotinine trajectory, and bedtime clearance across patch strengths, wear duration, body weight, and CYP2A6 metabolism categories.</p>
+                        <p class="disclaimer-note">A simplified mathematical curve illustrates general behavior, not the concentration in any real person.</p>
+                    </div>
+
+                    <div class="disclaimer-section">
+                        <h3>Not checked, at all</h3>
+                        <ul>
+                            <li><strong>Individual metabolism:</strong> CYP2A6 genetics, hepatic and renal function, age, sex, pregnancy, and body composition cause wide person-to-person variation in nicotine clearance.</li>
+                            <li><strong>Skin and application factors:</strong> Skin permeability, application site, skin temperature, exercise, sweating, and adhesive contact alter transdermal delivery and depot retention.</li>
+                            <li><strong>Other nicotine sources and medicines:</strong> Smoking, vaping, gum, lozenges, pouches, concurrent medications, and enzyme inducers or inhibitors are outside the model.</li>
+                            <li><strong>Product differences:</strong> Patch brands vary in backing, release membrane, total drug content, and residual nicotine left in a removed patch.</li>
+                            <li><strong>Clinical effects and safety:</strong> Modeled curves do not predict sleep disturbance, cardiovascular risk, nicotine toxicity, withdrawal symptoms, or clinical efficacy.</li>
+                        </ul>
+                        <p class="disclaimer-note">A low modeled curve at bedtime is not evidence that a patch is safe to wear, remove early, or combine with any other product.</p>
+                    </div>
+
+                    <div class="disclaimer-section">
+                        <h3>Never use this for</h3>
+                        <ul>
+                            <li>Choosing a patch strength, setting a wear schedule, or deciding when a nicotine patch is safe to wear or remove.</li>
+                            <li>Replacing product labeling, prescribing information, or guidance from a physician or pharmacist.</li>
+                            <li>Assessing suspected nicotine poisoning or overdose; contact emergency services or a poison control center immediately.</li>
+                            <li>Any clinical, diagnostic, occupational, forensic, or regulatory conclusion.</li>
+                        </ul>
+                    </div>
+
+                    <div class="disclaimer-section">
+                        <h3>Before you rely on a result</h3>
+                        <p>Read the official labeling for your specific product and consult a qualified physician or pharmacist who knows your medical history and current medications before starting, stopping, or changing any nicotine replacement regimen.</p>
+                    </div>
+
+                    <div class="disclaimer-footer">
+                        <p><strong>No warranty. No liability. You assume all risk.</strong> This page, its curves, and its summary metrics are provided as-is and as-available, without warranty of any kind, express or implied, including accuracy, completeness, timeliness, reliability, fitness for a particular purpose, merchantability, medical or professional suitability, regulatory acceptability, or non-infringement. To the maximum extent permitted by law, the author accepts no liability for any injury, death, illness, loss, damage, cost or claim arising from use of or reliance on this page.</p>
+                        <p><strong>No professional relationship.</strong> Use of this page does not create a doctor-patient, pharmacist, toxicologist, or any other professional or advisory relationship, and nothing on it is medical, clinical, toxicological or professional advice. It is not a substitute for consultation with a qualified clinician who knows your history.</p>
+                        <p><strong>Independent verification required.</strong> Check every assumption against the product label, primary literature, and a qualified physician or pharmacist before acting on anything. The label, the clinician, and professional judgment control; where this page disagrees with them, this page is wrong.</p>
+                        <p><strong>Consequential damages excluded.</strong> To the maximum extent permitted by law, in no event will the author or maintainers be liable for any direct, indirect, incidental, special, exemplary, punitive or consequential damages, including injury, illness, adverse events, or loss of use, data, profits or business interruption, however caused and on any theory of liability, whether in contract, strict liability or tort including negligence, arising out of or in connection with this page, even if advised of the possibility of such damage.</p>
+                        <p><strong>Indemnity.</strong> By using this page you agree to indemnify and hold harmless the author and maintainers against any claim, demand, loss or expense arising out of your use of it or of anything derived from it.</p>
+                        <p><strong>Severability.</strong> If any part of this notice is held unenforceable, the remainder continues to apply, and the unenforceable part is limited to the least extent necessary rather than struck out.</p>
+                    </div>
+                </div>
+            </details>
+
+            <div class="calculator-panel">
+                <section class="panel controls-panel" aria-labelledby="controlsHeading">
+                    <div class="panel-header">
+                        <h2 id="controlsHeading">Patch &amp; Schedule Parameters</h2>
+                        <p>Configure patch strength, wear window, sleep timing, body weight, and metabolism category.</p>
+                    </div>
+
+                    <div class="controls-stack">
+                        <div class="input-group">
+                            <span class="control-label" id="patchStrengthLabel">Patch strength</span>
+                            <div class="segmented-control" id="patchStrength" role="group" aria-labelledby="patchStrengthLabel">
+                                <button type="button" class="seg-btn active" data-value="7" aria-pressed="true">7 mg</button>
+                                <button type="button" class="seg-btn" data-value="14" aria-pressed="false">14 mg</button>
+                                <button type="button" class="seg-btn" data-value="21" aria-pressed="false">21 mg</button>
+                            </div>
+                        </div>
+
+                        <div class="input-group">
+                            <div class="label-row">
+                                <label for="wearDuration">Wear duration</label>
+                                <output id="wearDurationValue" class="range-value" for="wearDuration" aria-live="polite">4 h</output>
+                            </div>
+                            <input type="range" id="wearDuration" min="1" max="16" step="0.5" value="4">
+                        </div>
+
+                        <div class="time-block">
+                            <div class="field-grid">
+                                <div class="input-group">
+                                    <label for="applyTime">Apply time</label>
+                                    <input type="time" id="applyTime" value="07:00">
+                                </div>
+                                <div class="input-group">
+                                    <label for="bedtime">Bedtime</label>
+                                    <input type="time" id="bedtime" value="22:00">
+                                </div>
+                            </div>
+                            <div class="derived-line" aria-live="polite">
+                                <span class="derived-label">Hours from application to bedtime</span>
+                                <output id="hoursToBedtime" class="derived-value" for="applyTime bedtime">—</output>
+                            </div>
+                        </div>
+
+                        <div class="input-group">
+                            <div class="label-row">
+                                <label for="bodyWeight">Body weight</label>
+                                <div class="label-controls">
+                                    <output id="bodyWeightValue" class="range-value" for="bodyWeight" aria-live="polite">76 kg</output>
+                                    <div class="segmented-control compact" id="weightUnitToggle" role="group" aria-label="Body weight unit">
+                                        <button type="button" class="seg-btn active" data-unit="kg" aria-pressed="true">kg</button>
+                                        <button type="button" class="seg-btn" data-unit="lb" aria-pressed="false">lb</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <input type="range" id="bodyWeight" min="45" max="130" step="1" value="76">
+                        </div>
+
+                        <div class="input-group">
+                            <span class="control-label" id="cyp2a6Label">CYP2A6 metabolism</span>
+                            <div class="segmented-control" id="cyp2a6Metabolism" role="group" aria-labelledby="cyp2a6Label">
+                                <button type="button" class="seg-btn" data-value="slow" aria-pressed="false">Slow</button>
+                                <button type="button" class="seg-btn active" data-value="normal" aria-pressed="true">Normal</button>
+                                <button type="button" class="seg-btn" data-value="fast" aria-pressed="false">Fast</button>
+                            </div>
+                        </div>
+
+                        <details class="fold" id="advancedControls">
+                            <summary>Advanced</summary>
+                            <div class="fold-body">
+                                <div class="input-group">
+                                    <div class="label-row">
+                                        <label for="dermalTransferRate">Dermal transfer rate</label>
+                                        <output id="dermalTransferRateValue" class="range-value" for="dermalTransferRate" aria-live="polite">0.25</output>
+                                    </div>
+                                    <input type="range" id="dermalTransferRate" min="0.18" max="0.35" step="0.01" value="0.25">
+                                </div>
+                                <label class="switch-row" for="showCotinine">
+                                    <input type="checkbox" id="showCotinine">
+                                    <span>Show cotinine curve</span>
+                                </label>
+                            </div>
+                        </details>
+                    </div>
+                </section>
+
+                <section class="panel results-panel" aria-labelledby="resultsHeading">
+                    <div class="panel-header">
+                        <h2 id="resultsHeading">Plasma Concentration &amp; Clearance</h2>
+                        <p>Summary metrics and modeled time course from patch application through bedtime.</p>
+                    </div>
+
+                    <div class="summary-cards" id="summaryCards" aria-live="polite">
+                        <div class="summary-card">
+                            <span class="summary-label">Bedtime Plasma Level</span>
+                            <span class="summary-value" id="metricBedtimePlasma">—</span>
+                            <span class="summary-unit" id="metricBedtimePlasmaUnit">ng/mL</span>
+                        </div>
+                        <div class="summary-card">
+                            <span class="summary-label">Peak Plasma</span>
+                            <span class="summary-value" id="metricPeakPlasma">—</span>
+                            <span class="summary-unit" id="metricPeakPlasmaUnit">ng/mL</span>
+                        </div>
+                        <div class="summary-card">
+                            <span class="summary-label">Skin Depot at Removal</span>
+                            <span class="summary-value" id="metricSkinDepot">—</span>
+                            <span class="summary-unit" id="metricSkinDepotUnit">mg</span>
+                        </div>
+                        <div class="summary-card">
+                            <span class="summary-label">Latest Removal for Bedtime Clearance</span>
+                            <span class="summary-value" id="metricLatestRemoval">—</span>
+                            <span class="summary-unit" id="metricLatestRemovalUnit">local time</span>
+                        </div>
+                    </div>
+
+                    <p class="disclaimer">
+                        <strong>Educational model only.</strong> This tool is not medical advice, creates no professional relationship, and is not a basis for dosing or for deciding when a patch is safe to wear or remove. Individual nicotine metabolism varies widely across people and conditions. Provided as-is, without warranty, and used at your own risk. The <a href="../tools.html#siteDisclaimer">site-wide notice</a> carries the full terms.
+                    </p>
+
+                    <div class="chart-wrap" id="chartWrap">
+                        <canvas id="pkChart" width="800" height="400" role="img" aria-label="Modeled transdermal nicotine plasma concentration curve with wear band, patch-removed marker, bedtime marker, and reference lines"></canvas>
+                    </div>
+
+                    <div class="legend" id="chartLegend" aria-label="Chart legend">
+                        <span class="legend-item">
+                            <span class="swatch swatch-nicotine" aria-hidden="true"></span>
+                            <span>Plasma nicotine</span>
+                        </span>
+                        <span class="legend-item">
+                            <span class="swatch swatch-wear" aria-hidden="true"></span>
+                            <span>Wear band</span>
+                        </span>
+                        <span class="legend-item">
+                            <span class="swatch swatch-removed" aria-hidden="true"></span>
+                            <span>Patch removed</span>
+                        </span>
+                        <span class="legend-item">
+                            <span class="swatch swatch-bedtime" aria-hidden="true"></span>
+                            <span>Bedtime</span>
+                        </span>
+                        <span class="legend-item" id="legendRefUpper">
+                            <span class="swatch swatch-ref-upper" aria-hidden="true"></span>
+                            <span>Reference line 1</span>
+                        </span>
+                        <span class="legend-item" id="legendRefLower">
+                            <span class="swatch swatch-ref-lower" aria-hidden="true"></span>
+                            <span>Reference line 2</span>
+                        </span>
+                    </div>
+                </section>
+            </div>
+
+            <aside class="sidebar">
+                <section class="sidebar-panel" aria-labelledby="howToReadHeading">
+                    <h2 id="howToReadHeading">How to read this</h2>
+                    <ul class="guide-list">
+                        <li><strong>Wear band:</strong> Shaded interval while the patch remains on the skin delivering nicotine into the dermal depot.</li>
+                        <li><strong>Patch removed marker:</strong> Marks removal time; nicotine stored in the skin depot continues entering plasma before washout dominates.</li>
+                        <li><strong>Bedtime marker:</strong> Marks your selected bedtime on the horizontal axis so you can read the modeled bedtime plasma level.</li>
+                        <li><strong>Reference lines:</strong> Horizontal guide lines provided for visual comparison against the modeled curve.</li>
+                        <li><strong>Advanced options:</strong> Adjust the dermal transfer rate or overlay the optional cotinine metabolite curve.</li>
+                    </ul>
+                </section>
+
+                <section class="sidebar-panel" aria-label="Model assumptions and limitations">
+                    <details class="fold" id="modelAssumptions">
+                        <summary>Model Assumptions &amp; Limitations</summary>
+                        <div class="fold-body">
+                            <p id="modelAssumptionsPlaceholder">Model assumptions, parameter sources, and limitations will be added with the pharmacokinetic engine.</p>
+                        </div>
+                    </details>
+                </section>
+            </aside>
+        </main>
+
+        <footer data-footer></footer>
+    </div>
+
+    <script src="../js/shared.js"></script>
+    <script type="module" src="../js/footer.js"></script>
+    <script type="module" src="../js/nicotine_patch_lab/nicotine-patch-lab.js"></script>
+</body>
+</html>
