@@ -1,0 +1,499 @@
+/* ============================================
+   Nicotine Patch PK Lab - Specific Styles
+   shared.css provides theme variables, header, footer, base inputs, and
+   the disclaimer card. All layout, panel, control, summary card, chart,
+   and sidebar styles live here. Readable text uses --text-secondary or
+   --text-primary, never --text-muted. No bare :root declarations.
+   ============================================ */
+
+.npl-page {
+    --npl-accent: var(--accent-biochemical);
+    --npl-accent-soft: rgba(222, 112, 16, 0.16);
+    --npl-nicotine: #f59e42;
+    --npl-wear: rgba(222, 112, 16, 0.24);
+    --npl-removed: #60a5fa;
+    --npl-bedtime: #a78bfa;
+    --npl-ref-upper: #f87171;
+    --npl-ref-lower: #34d399;
+}
+
+[data-theme="light"] .npl-page {
+    --npl-accent: #c25806;
+    --npl-accent-soft: rgba(194, 88, 6, 0.12);
+    --npl-nicotine: #b45309;
+    --npl-wear: rgba(194, 88, 6, 0.2);
+    --npl-removed: #1d4ed8;
+    --npl-bedtime: #6d28d9;
+    --npl-ref-upper: #b91c1c;
+    --npl-ref-lower: #047857;
+}
+
+/* Ensure HTML hidden attribute overrides class display rules. */
+.npl-page [hidden] {
+    display: none !important;
+}
+
+/* Main two-column layout; disclaimer-card spans full width via shared.css. */
+.calculator-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 24px;
+    align-items: start;
+}
+
+.calculator-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+}
+
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+}
+
+/* Panels */
+.panel,
+.sidebar-panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    padding: 24px;
+    min-width: 0;
+}
+
+.panel-header {
+    margin-bottom: 20px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-header h2,
+.sidebar-panel h2 {
+    margin: 0 0 6px;
+    font-size: 1.25rem;
+    color: var(--text-primary);
+}
+
+.panel-header p {
+    margin: 0;
+    font-size: 0.9375rem;
+    color: var(--text-secondary);
+}
+
+/* Controls */
+.controls-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+/* Override shared.css uppercase monospace label style for readable form labels. */
+.input-group label,
+.control-label {
+    display: block;
+    margin: 0;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--text-secondary);
+}
+
+.label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.label-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.range-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.input-group input[type="range"] {
+    width: 100%;
+    height: 32px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    accent-color: var(--npl-accent);
+    cursor: pointer;
+}
+
+.input-group input[type="range"]:focus {
+    box-shadow: none;
+}
+
+.input-group input[type="range"]:focus-visible {
+    outline: 2px solid var(--npl-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+.input-group input[type="time"] {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.9375rem;
+}
+
+.input-group input[type="time"]:focus {
+    outline: none;
+    border-color: var(--npl-accent);
+    box-shadow: 0 0 0 3px var(--npl-accent-soft);
+}
+
+.field-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.time-block {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.derived-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.derived-label {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.derived-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+/* Segmented controls */
+.segmented-control {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 4px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.segmented-control.compact {
+    display: inline-grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 3px;
+}
+
+.seg-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.segmented-control.compact .seg-btn {
+    min-height: 36px;
+    min-width: 44px;
+    padding: 6px 10px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8125rem;
+}
+
+.seg-btn:hover {
+    background: var(--bg-card-hover);
+    color: var(--text-primary);
+}
+
+.seg-btn.active {
+    background: var(--npl-accent-soft);
+    border-color: var(--npl-accent);
+    color: var(--text-primary);
+    font-weight: 700;
+}
+
+.seg-btn:focus-visible,
+.fold > summary:focus-visible {
+    outline: 2px solid var(--npl-accent);
+    outline-offset: 2px;
+}
+
+/* Checkbox row */
+.switch-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    margin: 0;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.875rem;
+    font-weight: 500;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.switch-row input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: var(--npl-accent);
+    cursor: pointer;
+}
+
+/* Collapsible folds (Advanced and Model Assumptions) */
+.fold {
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+}
+
+.fold > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    list-style: none;
+}
+
+.fold > summary::-webkit-details-marker {
+    display: none;
+}
+
+.fold > summary::after {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-right: 2px solid var(--text-secondary);
+    border-bottom: 2px solid var(--text-secondary);
+    transform: rotate(45deg);
+    transition: transform 0.15s ease;
+    flex-shrink: 0;
+}
+
+.fold[open] > summary {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.fold[open] > summary::after {
+    transform: rotate(225deg);
+}
+
+.fold-body {
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.fold-body p {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: var(--text-secondary);
+}
+
+/* Summary cards */
+.summary-cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.summary-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    min-width: 0;
+}
+
+.summary-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text-secondary);
+}
+
+.summary-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--text-primary);
+    margin-top: auto;
+    padding-top: 6px;
+}
+
+.summary-unit {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+/* Chart and legend */
+.chart-wrap {
+    position: relative;
+    width: 100%;
+    padding: 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+#pkChart {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    margin-top: 14px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+.legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.swatch {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 18px;
+    height: 0;
+}
+
+.swatch-nicotine {
+    border-top: 3px solid var(--npl-nicotine);
+}
+
+.swatch-wear {
+    height: 10px;
+    border-radius: 2px;
+    background: var(--npl-wear);
+    border: 1px solid var(--npl-accent);
+}
+
+.swatch-removed {
+    border-top: 2px dashed var(--npl-removed);
+}
+
+.swatch-bedtime {
+    border-top: 2px dashed var(--npl-bedtime);
+}
+
+.swatch-ref-upper {
+    border-top: 2px dotted var(--npl-ref-upper);
+}
+
+.swatch-ref-lower {
+    border-top: 2px dotted var(--npl-ref-lower);
+}
+
+/* Sidebar */
+.guide-list {
+    margin: 12px 0 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+}
+
+.guide-list strong {
+    color: var(--text-primary);
+}
+
+/* Responsive breakpoints */
+@media (max-width: 1024px) {
+    .summary-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .calculator-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .panel,
+    .sidebar-panel {
+        padding: 16px;
+    }
+
+    .field-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 480px) {
+    .summary-cards {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
