@@ -337,7 +337,27 @@ test.describe('Olsson Gisleskog 2021 (1-16 h) and cotinine models', () => {
         applyHour: 7,
         bedtimeHour: 22
       });
-      const lastZero = zeroCl.points[zeroCl.points.length - 1];
+      const overWear = api.simulate({
+        modelId: 'olsson2021_nicorette',
+        patchMg: 14,
+        wearHours: 20,
+        weightKg: 70,
+        clearanceMultiplier: 0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      const nominalBio = 14 * api.OG_BIOAVAILABILITY;
+      const foNorm = 1 - Math.exp(-api.OG_K_REL * api.OG_T_FO_END_H);
+      const foPool0 = (nominalBio * api.OG_FR1_NICORETTE) / foNorm;
+      const zoRate = (nominalBio * (1 - api.OG_FR1_NICORETTE)) / (api.OG_NOMINAL_WEAR_H - api.OG_T_ZO_START_H);
+      let maxStepMassErr = 0;
+      for (const p of zeroCl.points) {
+        const foT = Math.min(p.timeHours, 16, api.OG_T_FO_END_H);
+        const zoT = Math.max(0, Math.min(p.timeHours, 16) - api.OG_T_ZO_START_H);
+        const cumRel = foPool0 * (1 - Math.exp(-api.OG_K_REL * foT)) + zoRate * zoT;
+        const err = Math.abs((p.depotMg + p.plasmaMg) - cumRel);
+        if (err > maxStepMassErr) maxStepMassErr = err;
+      }
       return {
         c15At4h: w4.metrics.bedtimeNgPerMl,
         c15At15h: w15.metrics.bedtimeNgPerMl,
@@ -347,9 +367,10 @@ test.describe('Olsson Gisleskog 2021 (1-16 h) and cotinine models', () => {
         nicPeak: nic21.metrics.peakNgPerMl,
         invBedtime: inv21.metrics.bedtimeNgPerMl,
         nicBedtime: nic21.metrics.bedtimeNgPerMl,
-        massErr: Math.abs((lastZero.depotMg + lastZero.plasmaMg) - zeroCl.metrics.doseMg),
-        expectedBio14: 14 * api.OG_BIOAVAILABILITY,
-        actualDose14: zeroCl.metrics.doseMg
+        massErr: maxStepMassErr,
+        expectedBio14: nominalBio,
+        actualDose14: zeroCl.metrics.doseMg,
+        overWearDose14: overWear.metrics.doseMg
       };
     });
 
@@ -361,6 +382,7 @@ test.describe('Olsson Gisleskog 2021 (1-16 h) and cotinine models', () => {
     expect(out.invBedtime).toBeLessThan(out.nicBedtime);
     expect(out.massErr).toBeLessThan(1e-6);
     expectWithinPct(out.actualDose14, out.expectedBio14, 0.01);
+    expectWithinPct(out.overWearDose14, out.expectedBio14, 0.01);
   });
 
   test('parent-metabolite cotinine curve peaks above nicotine and persists past nicotine washout', async ({ page }) => {
@@ -461,9 +483,14 @@ test.describe('Nicotine Patch PK Lab page', () => {
     expect(sourcesText).toContain('10.1124/pr.57.1.3');
   });
 
-  test('disclaimer carries all required legal clauses and clears WCAG AA in both themes', async ({ page }) => {
+  test('disclaimer, controls, folds, and cards clear WCAG AA in both themes', async ({ page }) => {
     await openTool(page);
-    await page.locator('#scopeDisclaimer').evaluate((el) => { el.open = true; });
+    await page.locator('#pkModel').selectOption('linakis2017');
+    await page.locator('#wearDuration').fill('15');
+    await page.locator('#wearDuration').dispatchEvent('input');
+    await page.evaluate(() => {
+      document.querySelectorAll('details').forEach((d) => { d.open = true; });
+    });
     const footer = page.locator('#scopeDisclaimer .disclaimer-footer');
     for (const phrase of [
       'No warranty',
@@ -482,7 +509,9 @@ test.describe('Nicotine Patch PK Lab page', () => {
       page,
       '#scopeDisclaimer .disclaimer-title, #scopeDisclaimer .disclaimer-lead, ' +
         '#scopeDisclaimer .disclaimer-note, #scopeDisclaimer .disclaimer-section h3, ' +
-        '#scopeDisclaimer .disclaimer-footer, p.disclaimer, p.disclaimer a'
+        '#scopeDisclaimer .disclaimer-footer, p.disclaimer, p.disclaimer a, ' +
+        '#pkModel, #modelSourceNote, #clearanceNote, #wearExtrapolationWarning, ' +
+        '.summary-label, .summary-value, .summary-unit, .explain-live, .source-list li'
     );
   });
 });

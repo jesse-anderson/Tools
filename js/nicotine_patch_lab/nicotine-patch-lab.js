@@ -195,9 +195,11 @@ function drawChart(canvas, params, result, showCotinine) {
     }
 
     // Vertical grid lines and X-axis ticks (elapsed hours plus clock time).
+    // Widen spacing to 12 h on narrow viewports so clock labels do not overlap.
+    const xTickStep = plotW < 300 ? 12 : 6;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (let t = 0; t <= SIM_DURATION_HOURS; t += 6) {
+    for (let t = 0; t <= SIM_DURATION_HOURS; t += xTickStep) {
         const x = xScale(t);
         ctx.strokeStyle = palette.grid;
         ctx.lineWidth = 1;
@@ -396,7 +398,7 @@ function renderAll() {
         const m = model.clearanceMultipliers;
         clearanceNoteEl.textContent =
             `Slower (${m.slower.toFixed(3)}x), Typical (${m.typical.toFixed(3)}x), and Faster (${m.faster.toFixed(3)}x) ` +
-            `span one between-subject standard deviation from ${model.label.split(' — ')[0]} (${model.clearanceCvPct} %CV on clearance), not a genotype test.`;
+            `span one between-subject standard deviation from ${model.shortName} (${model.clearanceCvPct} %CV on clearance), not a genotype test.`;
     }
 
     // Live control readouts and warnings.

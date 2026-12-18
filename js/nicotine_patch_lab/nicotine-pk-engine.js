@@ -66,7 +66,8 @@ export const BISECTION_TOLERANCE_HOURS = 0.01; // h, convergence tolerance for l
 export const MODELS = Object.freeze({
     olsson2021_nicorette: Object.freeze({
         id: 'olsson2021_nicorette',
-        label: 'Olsson Gisleskog 2021 — 16 h Nicorette patch',
+        shortName: 'Olsson Gisleskog 2021',
+        label: 'Olsson Gisleskog 2021: 16 h Nicorette patch',
         citation: 'Olsson Gisleskog et al., Clin Pharmacokinet 2021 (PMC8016787), Tables 3 & 6 (Fr1 = 40.0%)',
         fittedWearHours: 16,
         extrapolationWarnHours: null,
@@ -75,7 +76,8 @@ export const MODELS = Object.freeze({
     }),
     olsson2021_invisipatch: Object.freeze({
         id: 'olsson2021_invisipatch',
-        label: 'Olsson Gisleskog 2021 — 16 h Invisipatch',
+        shortName: 'Olsson Gisleskog 2021',
+        label: 'Olsson Gisleskog 2021: 16 h Invisipatch',
         citation: 'Olsson Gisleskog et al., Clin Pharmacokinet 2021 (PMC8016787), Tables 3 & 6 (Fr1 = 71.9%)',
         fittedWearHours: 16,
         extrapolationWarnHours: null,
@@ -84,7 +86,8 @@ export const MODELS = Object.freeze({
     }),
     linakis2017: Object.freeze({
         id: 'linakis2017',
-        label: 'Linakis 2017 — 4 h matrix patch',
+        shortName: 'Linakis 2017',
+        label: 'Linakis 2017: 4 h matrix patch',
         citation: 'Linakis et al., Br J Clin Pharmacol 2017 (10.1111/bcp.13393), Table 2 (4 h wear)',
         fittedWearHours: 4,
         extrapolationWarnHours: 8,
@@ -378,7 +381,8 @@ function solveOlssonTrajectory(params, fr1) {
     const vCot = HUKKANEN_V_COT_L_PER_KG * weightKg;
     const kCot = clCot / vCot;
 
-    // Normalize the first-order pool over [0, 7.1 h] so a full 16 h wear delivers exactly F * patchMg.
+    // Implementation decision: normalize the truncated [0, 7.1 h] first-order pool and cap
+    // zero-order release at 16 h so a full 16 h patch wear delivers exactly F * patchMg.
     const nominalBio = patchMg * OG_BIOAVAILABILITY;
     const foDuration = Math.min(wearHours, OG_T_FO_END_H);
     const foNorm = 1 - Math.exp(-OG_K_REL * OG_T_FO_END_H);
@@ -386,7 +390,8 @@ function solveOlssonTrajectory(params, fr1) {
     const foDeliveredBio = foPool0 * (1 - Math.exp(-OG_K_REL * foDuration));
 
     const zoRate = (nominalBio * (1 - fr1)) / (OG_NOMINAL_WEAR_H - OG_T_ZO_START_H);
-    const zoDuration = Math.max(0, wearHours - OG_T_ZO_START_H);
+    const zoEnd = Math.min(wearHours, OG_NOMINAL_WEAR_H);
+    const zoDuration = Math.max(0, zoEnd - OG_T_ZO_START_H);
     const zoDeliveredBio = zoRate * zoDuration;
 
     const doseMg = foDeliveredBio + zoDeliveredBio;
@@ -395,12 +400,25 @@ function solveOlssonTrajectory(params, fr1) {
     const events = [wearHours];
     if (wearHours > OG_T_ZO_START_H) events.push(OG_T_ZO_START_H);
     if (wearHours > OG_T_FO_END_H) events.push(OG_T_FO_END_H);
+    if (wearHours > OG_NOMINAL_WEAR_H) events.push(OG_NOMINAL_WEAR_H);
     const times = buildTimeGrid(events);
     const points = new Array(times.length);
 
-    // State vector: [aFo, t0, t1, t2, t3, a1, a2, a3, aCot]
-    let y = [foPool0, 0, 0, 0, 0, 0, 0, 0, 0];
+    // State: patch first-order pool, skin depot (tr0) + 3 transit compartments (tr1..tr3,
+    // 4 transfers at Ktr = 3.6 /h, MTT = 1.11 h), 3-compartment systemic nicotine, cotinine.
+    let aFo = foPool0;
+    let tr0 = 0;
+    let tr1 = 0;
+    let tr2 = 0;
+    let tr3 = 0;
+    let a1 = 0;
+    let a2 = 0;
+    let a3 = 0;
+    let aCot = 0;
     let depotAtRemovalMg = 0;
+
+    const k1Sum = k10 + k12 + k13;
+    const cotFormRate = BENOWITZ_FM_COTININE * COTININE_MW_RATIO * k10;
 
     points[0] = {
         timeHours: 0,
@@ -417,48 +435,102 @@ function solveOlssonTrajectory(params, fr1) {
         const dt = t1 - t0;
         const mid = t0 + dt * 0.5;
         const foOn = wearHours > 0 && mid < Math.min(wearHours, OG_T_FO_END_H);
-        const zoOn = wearHours > 0 && mid >= OG_T_ZO_START_H && mid < wearHours;
+        const zoOn = wearHours > 0 && mid >= OG_T_ZO_START_H && mid < zoEnd;
 
         if (patchMg > 0 && wearHours > 0) {
-            const deriv = (s) => {
-                const aFo = s[0];
-                const tr0 = s[1];
-                const tr1 = s[2];
-                const tr2 = s[3];
-                const tr3 = s[4];
-                const a1 = s[5];
-                const a2 = s[6];
-                const a3 = s[7];
-                const aCot = s[8];
+            const halfDt = dt * 0.5;
+            const rZo = zoOn ? zoRate : 0;
 
-                const rFo = foOn ? OG_K_REL * aFo : 0;
-                const rZo = zoOn ? zoRate : 0;
-                const rel = rFo + rZo;
+            const rFo1 = foOn ? OG_K_REL * aFo : 0;
+            const k1Fo = -rFo1;
+            const k1T0 = (rFo1 + rZo) - OG_K_TR * tr0;
+            const k1T1 = OG_K_TR * (tr0 - tr1);
+            const k1T2 = OG_K_TR * (tr1 - tr2);
+            const k1T3 = OG_K_TR * (tr2 - tr3);
+            const k1A1 = OG_K_TR * tr3 - k1Sum * a1 + k21 * a2 + k31 * a3;
+            const k1A2 = k12 * a1 - k21 * a2;
+            const k1A3 = k13 * a1 - k31 * a3;
+            const k1Cot = cotFormRate * a1 - kCot * aCot;
 
-                return [
-                    -rFo,
-                    rel - OG_K_TR * tr0,
-                    OG_K_TR * tr0 - OG_K_TR * tr1,
-                    OG_K_TR * tr1 - OG_K_TR * tr2,
-                    OG_K_TR * tr2 - OG_K_TR * tr3,
-                    OG_K_TR * tr3 - (k10 + k12 + k13) * a1 + k21 * a2 + k31 * a3,
-                    k12 * a1 - k21 * a2,
-                    k13 * a1 - k31 * a3,
-                    BENOWITZ_FM_COTININE * COTININE_MW_RATIO * k10 * a1 - kCot * aCot
-                ];
-            };
+            const s2Fo = aFo + halfDt * k1Fo;
+            const s2T0 = tr0 + halfDt * k1T0;
+            const s2T1 = tr1 + halfDt * k1T1;
+            const s2T2 = tr2 + halfDt * k1T2;
+            const s2T3 = tr3 + halfDt * k1T3;
+            const s2A1 = a1 + halfDt * k1A1;
+            const s2A2 = a2 + halfDt * k1A2;
+            const s2A3 = a3 + halfDt * k1A3;
+            const s2Cot = aCot + halfDt * k1Cot;
 
-            const k1 = deriv(y);
-            const k2 = deriv(y.map((v, idx) => v + dt * 0.5 * k1[idx]));
-            const k3 = deriv(y.map((v, idx) => v + dt * 0.5 * k2[idx]));
-            const k4 = deriv(y.map((v, idx) => v + dt * k3[idx]));
-            y = y.map((v, idx) => Math.max(0, v + (dt / 6) * (k1[idx] + 2 * k2[idx] + 2 * k3[idx] + k4[idx])));
+            const rFo2 = foOn ? OG_K_REL * s2Fo : 0;
+            const k2Fo = -rFo2;
+            const k2T0 = (rFo2 + rZo) - OG_K_TR * s2T0;
+            const k2T1 = OG_K_TR * (s2T0 - s2T1);
+            const k2T2 = OG_K_TR * (s2T1 - s2T2);
+            const k2T3 = OG_K_TR * (s2T2 - s2T3);
+            const k2A1 = OG_K_TR * s2T3 - k1Sum * s2A1 + k21 * s2A2 + k31 * s2A3;
+            const k2A2 = k12 * s2A1 - k21 * s2A2;
+            const k2A3 = k13 * s2A1 - k31 * s2A3;
+            const k2Cot = cotFormRate * s2A1 - kCot * s2Cot;
+
+            const s3Fo = aFo + halfDt * k2Fo;
+            const s3T0 = tr0 + halfDt * k2T0;
+            const s3T1 = tr1 + halfDt * k2T1;
+            const s3T2 = tr2 + halfDt * k2T2;
+            const s3T3 = tr3 + halfDt * k2T3;
+            const s3A1 = a1 + halfDt * k2A1;
+            const s3A2 = a2 + halfDt * k2A2;
+            const s3A3 = a3 + halfDt * k2A3;
+            const s3Cot = aCot + halfDt * k2Cot;
+
+            const rFo3 = foOn ? OG_K_REL * s3Fo : 0;
+            const k3Fo = -rFo3;
+            const k3T0 = (rFo3 + rZo) - OG_K_TR * s3T0;
+            const k3T1 = OG_K_TR * (s3T0 - s3T1);
+            const k3T2 = OG_K_TR * (s3T1 - s3T2);
+            const k3T3 = OG_K_TR * (s3T2 - s3T3);
+            const k3A1 = OG_K_TR * s3T3 - k1Sum * s3A1 + k21 * s3A2 + k31 * s3A3;
+            const k3A2 = k12 * s3A1 - k21 * s3A2;
+            const k3A3 = k13 * s3A1 - k31 * s3A3;
+            const k3Cot = cotFormRate * s3A1 - kCot * s3Cot;
+
+            const s4Fo = aFo + dt * k3Fo;
+            const s4T0 = tr0 + dt * k3T0;
+            const s4T1 = tr1 + dt * k3T1;
+            const s4T2 = tr2 + dt * k3T2;
+            const s4T3 = tr3 + dt * k3T3;
+            const s4A1 = a1 + dt * k3A1;
+            const s4A2 = a2 + dt * k3A2;
+            const s4A3 = a3 + dt * k3A3;
+            const s4Cot = aCot + dt * k3Cot;
+
+            const rFo4 = foOn ? OG_K_REL * s4Fo : 0;
+            const k4Fo = -rFo4;
+            const k4T0 = (rFo4 + rZo) - OG_K_TR * s4T0;
+            const k4T1 = OG_K_TR * (s4T0 - s4T1);
+            const k4T2 = OG_K_TR * (s4T1 - s4T2);
+            const k4T3 = OG_K_TR * (s4T2 - s4T3);
+            const k4A1 = OG_K_TR * s4T3 - k1Sum * s4A1 + k21 * s4A2 + k31 * s4A3;
+            const k4A2 = k12 * s4A1 - k21 * s4A2;
+            const k4A3 = k13 * s4A1 - k31 * s4A3;
+            const k4Cot = cotFormRate * s4A1 - kCot * s4Cot;
+
+            const sixth = dt / 6;
+            aFo = Math.max(0, aFo + sixth * (k1Fo + 2 * k2Fo + 2 * k3Fo + k4Fo));
+            tr0 = Math.max(0, tr0 + sixth * (k1T0 + 2 * k2T0 + 2 * k3T0 + k4T0));
+            tr1 = Math.max(0, tr1 + sixth * (k1T1 + 2 * k2T1 + 2 * k3T1 + k4T1));
+            tr2 = Math.max(0, tr2 + sixth * (k1T2 + 2 * k2T2 + 2 * k3T2 + k4T2));
+            tr3 = Math.max(0, tr3 + sixth * (k1T3 + 2 * k2T3 + 2 * k3T3 + k4T3));
+            a1 = Math.max(0, a1 + sixth * (k1A1 + 2 * k2A1 + 2 * k3A1 + k4A1));
+            a2 = Math.max(0, a2 + sixth * (k1A2 + 2 * k2A2 + 2 * k3A2 + k4A2));
+            a3 = Math.max(0, a3 + sixth * (k1A3 + 2 * k2A3 + 2 * k3A3 + k4A3));
+            aCot = Math.max(0, aCot + sixth * (k1Cot + 2 * k2Cot + 2 * k3Cot + k4Cot));
         }
 
-        const skinDepot = y[1] + y[2] + y[3] + y[4];
-        const systemicNicotine = y[5] + y[6] + y[7];
-        const concNgPerMl = (y[5] / v1) * 1000;
-        const cotinineNgPerMl = (y[8] / vCot) * 1000;
+        const skinDepot = tr0 + tr1 + tr2 + tr3;
+        const systemicNicotine = a1 + a2 + a3;
+        const concNgPerMl = (a1 / v1) * 1000;
+        const cotinineNgPerMl = (aCot / vCot) * 1000;
 
         if (wearHours > 0 && Math.abs(t1 - wearHours) <= GRID_EPS) {
             depotAtRemovalMg = skinDepot;

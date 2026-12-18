@@ -10,8 +10,19 @@ validation benchmarks used by `js/nicotine_patch_lab/nicotine-pk-engine.js`.
 - `parameters.csv`: every fixed-effect and variability parameter used in the
   engine, mapped to its exact source study and table.
 - `benchmarks.csv`: published clinical reference figures (flip-flop half-lives,
-  mean absorption time, dose-proportionality benchmarks, and 16 h patch peaks)
-  used to sanity-check model behavior.
+  mean absorption time, dose-proportionality benchmarks, and cotinine conversion
+  factor K) used to sanity-check model behavior.
+
+## Implementation Decisions
+
+- **Olsson Gisleskog 2021 release normalization:** The first-order release
+  pathway (`K_rel = 0.15 /h` over `0-7.1 h`) is normalized over `[0, 7.1 h]` and
+  the parallel zero-order pathway (`4.1-16 h`) is capped at `16 h` so a full
+  `16 h` wear delivers exactly `F * patchMg` (`75.8%` of nominal patch strength).
+- **Linakis 2017 depot clamp:** Because Linakis's Weibull absorption rate is a
+  function of time since application rather than depot contents, absorption is
+  clamped to available input plus depot mass so the skin depot stays non-negative
+  while conserving mass.
 
 ## Raw PDFs (`sources/`)
 
