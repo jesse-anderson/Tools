@@ -37,8 +37,17 @@ export const OG_ALLOMETRIC_VOL_EXP = 1.0; // allometric exponent on V1, V2, V3
 export const OG_BIOAVAILABILITY = 0.758; // absolute transdermal bioavailability (75.8%, Table 6)
 export const OG_FR1_NICORETTE = 0.400; // first-order release fraction for Nicorette 16 h patch (Table 6)
 export const OG_FR1_INVISIPATCH = 0.719; // first-order release fraction for Nicorette Invisipatch 16 h (Table 6)
-export const OG_K_REL = 0.15; // 1/h, first-order patch release rate constant (Table 6)
-export const OG_T_FO_END_H = 7.1; // h, end of first-order patch release pathway (Table 6)
+export const OG_K_REL = 0.15; // 1/h, first-order patch release rate constant (Table 6 reports 0.146)
+// Table 6 estimates the first-order release duration as Frdur1, a fraction of the shortest
+// 16 h application. The two patches differ: Nicorette runs 0 to 7.1 h with no lag, while
+// Invisipatch starts after a 0.53 h lag and runs until 15 h (Sect. 3.5).
+export const OG_LAG1_NICORETTE_H = 0; // h, no first-order lag for the Nicorette patch
+export const OG_LAG1_INVISIPATCH_H = 0.53; // h, first-order release lag for Invisipatch (Table 6 Lag time1)
+export const OG_FRDUR1_NICORETTE = 0.445; // fraction of 16 h, Nicorette first-order duration (Table 6)
+export const OG_FRDUR1_INVISIPATCH = 0.962; // fraction of 16 h, Invisipatch first-order duration (Table 6)
+export const OG_T_FO_END_NICORETTE_H = 7.1; // h, end of Nicorette first-order release (Frdur1 x 16 h)
+export const OG_T_FO_END_INVISIPATCH_H = 15.0; // h, end of Invisipatch first-order release (Sect. 3.5)
+export const OG_T_FO_END_H = OG_T_FO_END_NICORETTE_H; // retained name, Nicorette window
 export const OG_T_ZO_START_H = 4.1; // h, start of zero-order patch release pathway (Table 6)
 export const OG_NOMINAL_WEAR_H = 16.0; // h, standard wear duration of the 16 h patches
 export const OG_K_TR = 3.6; // 1/h, skin transit rate constant across 3 transit compartments (MTT = 1.11 h)
@@ -57,6 +66,20 @@ export const COTININE_MW_RATIO = MW_COTININE / MW_NICOTINE; // mass conversion f
 export const BENOWITZ_FM_COTININE = 0.72; // mean fractional conversion of nicotine to cotinine (Benowitz & Jacob 1994)
 export const HUKKANEN_CL_COT_REF_L_PER_H = 2.70; // L/h, cotinine systemic clearance (45 mL/min at 70 kg, Hukkanen 2005)
 export const HUKKANEN_V_COT_L_PER_KG = 0.8; // L/kg, cotinine volume of distribution (Hukkanen 2005)
+
+// Per-patch first-order release windows. The two 16 h patches do not share one:
+// Invisipatch releases more of its dose this way (72% vs 40%) but spreads it over
+// 0.53 to 15 h rather than 0 to 7.1 h, which is why it absorbs slightly later.
+export const OG_RELEASE_NICORETTE = Object.freeze({
+    fr1: OG_FR1_NICORETTE,
+    foLagHours: OG_LAG1_NICORETTE_H,
+    foEndHours: OG_T_FO_END_NICORETTE_H
+});
+export const OG_RELEASE_INVISIPATCH = Object.freeze({
+    fr1: OG_FR1_INVISIPATCH,
+    foLagHours: OG_LAG1_INVISIPATCH_H,
+    foEndHours: OG_T_FO_END_INVISIPATCH_H
+});
 
 export const STEP_HOURS = 0.05; // h, fixed RK4 grid step
 export const SIM_DURATION_HOURS = 36; // h, simulation horizon
@@ -352,7 +375,10 @@ function solveLinakisTrajectory(params) {
 
 // Integrate Olsson Gisleskog et al. (2021) parallel release + 3 skin transit compartments +
 // 3-compartment systemic nicotine + Benowitz/Hukkanen cotinine compartment.
-function solveOlssonTrajectory(params, fr1) {
+function solveOlssonTrajectory(params, release) {
+    const fr1 = release.fr1;
+    const foLag = release.foLagHours;
+    const foEnd = release.foEndHours;
     const patchMg = Math.max(0, Number(params.patchMg));
     const wearHours = Math.max(0, Number(params.wearHours));
     const weightKg = Number(params.weightKg);
@@ -381,11 +407,13 @@ function solveOlssonTrajectory(params, fr1) {
     const vCot = HUKKANEN_V_COT_L_PER_KG * weightKg;
     const kCot = clCot / vCot;
 
-    // Implementation decision: normalize the truncated [0, 7.1 h] first-order pool and cap
-    // zero-order release at 16 h so a full 16 h patch wear delivers exactly F * patchMg.
+    // Implementation decision: normalize the truncated first-order pool over its own
+    // [lag, end] window and cap zero-order release at 16 h, so a full 16 h wear of either
+    // patch delivers exactly F * patchMg.
     const nominalBio = patchMg * OG_BIOAVAILABILITY;
-    const foDuration = Math.min(wearHours, OG_T_FO_END_H);
-    const foNorm = 1 - Math.exp(-OG_K_REL * OG_T_FO_END_H);
+    const foWindow = Math.max(0, foEnd - foLag);
+    const foDuration = Math.max(0, Math.min(wearHours, foEnd) - foLag);
+    const foNorm = foWindow > 0 ? 1 - Math.exp(-OG_K_REL * foWindow) : 1;
     const foPool0 = wearHours > 0 ? (nominalBio * fr1) / foNorm : 0;
     const foDeliveredBio = foPool0 * (1 - Math.exp(-OG_K_REL * foDuration));
 
@@ -399,7 +427,8 @@ function solveOlssonTrajectory(params, fr1) {
 
     const events = [wearHours];
     if (wearHours > OG_T_ZO_START_H) events.push(OG_T_ZO_START_H);
-    if (wearHours > OG_T_FO_END_H) events.push(OG_T_FO_END_H);
+    if (foLag > 0 && wearHours > foLag) events.push(foLag);
+    if (wearHours > foEnd) events.push(foEnd);
     if (wearHours > OG_NOMINAL_WEAR_H) events.push(OG_NOMINAL_WEAR_H);
     const times = buildTimeGrid(events);
     const points = new Array(times.length);
@@ -434,7 +463,7 @@ function solveOlssonTrajectory(params, fr1) {
         const t1 = times[i + 1];
         const dt = t1 - t0;
         const mid = t0 + dt * 0.5;
-        const foOn = wearHours > 0 && mid < Math.min(wearHours, OG_T_FO_END_H);
+        const foOn = wearHours > 0 && mid >= foLag && mid < Math.min(wearHours, foEnd);
         const zoOn = wearHours > 0 && mid >= OG_T_ZO_START_H && mid < zoEnd;
 
         if (patchMg > 0 && wearHours > 0) {
@@ -553,10 +582,10 @@ function solveOlssonTrajectory(params, fr1) {
 function solveTrajectory(params) {
     const modelId = params.modelId || 'linakis2017';
     if (modelId === 'olsson2021_nicorette') {
-        return solveOlssonTrajectory(params, OG_FR1_NICORETTE);
+        return solveOlssonTrajectory(params, OG_RELEASE_NICORETTE);
     }
     if (modelId === 'olsson2021_invisipatch') {
-        return solveOlssonTrajectory(params, OG_FR1_INVISIPATCH);
+        return solveOlssonTrajectory(params, OG_RELEASE_INVISIPATCH);
     }
     return solveLinakisTrajectory(params);
 }

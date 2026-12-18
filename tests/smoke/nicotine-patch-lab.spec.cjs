@@ -378,11 +378,61 @@ test.describe('Olsson Gisleskog 2021 (1-16 h) and cotinine models', () => {
     expect(out.c15At15h).toBeGreaterThan(out.c15At4h * 8);
     expect(out.endDepot15h).toBeLessThan(1e-4);
     expect(out.latestClock7mg).not.toBeNull();
-    expect(out.invPeak).toBeGreaterThan(out.nicPeak);
+    // Both patches deliver F x nominal over a full 16 h wear, so their peaks match
+    // closely; what differs is the shape, held by the release-window test below.
+    expectWithinPct(out.invPeak, out.nicPeak, 2);
     expect(out.invBedtime).toBeLessThan(out.nicBedtime);
     expect(out.massErr).toBeLessThan(1e-6);
     expectWithinPct(out.actualDose14, out.expectedBio14, 0.01);
     expectWithinPct(out.overWearDose14, out.expectedBio14, 0.01);
+  });
+
+  test('each 16 h patch uses its own first-order release window from Table 6', async ({ page }) => {
+    await openTool(page);
+    const out = await page.evaluate(() => {
+      const api = window.NicotinePatchLab;
+      const run = (modelId) => api.simulate({
+        modelId,
+        patchMg: 21,
+        wearHours: 16,
+        weightKg: 70,
+        clearanceMultiplier: 1.0,
+        applyHour: 8,
+        bedtimeHour: 23
+      });
+      const nic = run('olsson2021_nicorette');
+      const inv = run('olsson2021_invisipatch');
+      const at = (r, t) => r.points.find((p) => Math.abs(p.timeHours - t) < 1e-9).concNgPerMl;
+      return {
+        nicLag: api.OG_LAG1_NICORETTE_H,
+        invLag: api.OG_LAG1_INVISIPATCH_H,
+        nicEnd: api.OG_T_FO_END_NICORETTE_H,
+        invEnd: api.OG_T_FO_END_INVISIPATCH_H,
+        invBeforeLag: at(inv, 0.5),
+        nicBeforeLag: at(nic, 0.5),
+        invAfterLag: at(inv, 1.5),
+        nicDose: nic.metrics.doseMg,
+        invDose: inv.metrics.doseMg,
+        expectedDose: 21 * api.OG_BIOAVAILABILITY
+      };
+    });
+
+    // Table 6 gives Invisipatch a 0.53 h lag and a first-order process lasting to
+    // 15 h; Nicorette has no lag and ends at 7.1 h. Reusing one window for both
+    // overstated the Invisipatch peak by about 26%.
+    expect(out.nicLag).toBe(0);
+    expect(out.invLag).toBeCloseTo(0.53, 10);
+    expect(out.nicEnd).toBeCloseTo(7.1, 10);
+    expect(out.invEnd).toBeCloseTo(15.0, 10);
+
+    // Nothing is released from Invisipatch before its lag, while Nicorette is already going.
+    expect(out.invBeforeLag).toBe(0);
+    expect(out.nicBeforeLag).toBeGreaterThan(0);
+    expect(out.invAfterLag).toBeGreaterThan(0);
+
+    // Both still deliver exactly F x nominal over a full 16 h wear.
+    expectWithinPct(out.nicDose, out.expectedDose, 0.01);
+    expectWithinPct(out.invDose, out.expectedDose, 0.01);
   });
 
   test('parent-metabolite cotinine curve peaks above nicotine and persists past nicotine washout', async ({ page }) => {
