@@ -60,3 +60,7 @@
 !graph_playground/
 !graph_playground/README.md
 !graph_playground/*.csv
+!nicotine_patch_lab/
+!nicotine_patch_lab/README.md
+!nicotine_patch_lab/*.json
+!nicotine_patch_lab/*.csv

@@ -1,0 +1,33 @@
+source_id,model,table_or_section,parameter,value,unit,rse_or_cv,notes
+olsson_gisleskog_2021,olsson2021,Table 3,CL,67.4,L/h,RSE 4.80% / IIV 27.0% CV,Typical systemic clearance at 70 kg
+olsson_gisleskog_2021,olsson2021,Table 3,V1,117,L,RSE 13.3% / IIV 68.1% CV,Central volume at 70 kg
+olsson_gisleskog_2021,olsson2021,Table 3,Q2,38.6,L/h,RSE 5.96%,Intercompartmental clearance 2 at 70 kg
+olsson_gisleskog_2021,olsson2021,Table 3,V2,130,L,RSE 25.0%,Peripheral volume 2 at 70 kg
+olsson_gisleskog_2021,olsson2021,Table 3,Q3,216,L/h,RSE 5.45%,Intercompartmental clearance 3 at 70 kg
+olsson_gisleskog_2021,olsson2021,Table 3,V3,53.4,L,RSE 12.3% / IIV 75.4% CV,Peripheral volume 3 at 70 kg
+olsson_gisleskog_2021,olsson2021,Methods,REFERENCE_WEIGHT_KG,70.0,kg,fixed,Allometric reference weight
+olsson_gisleskog_2021,olsson2021,Methods,ALLOMETRIC_FLOW_EXP,0.75,unitless,fixed,Applied to CL Q2 Q3
+olsson_gisleskog_2021,olsson2021,Methods,ALLOMETRIC_VOL_EXP,1.0,unitless,fixed,Applied to V1 V2 V3
+olsson_gisleskog_2021,olsson2021,Table 6,F_TRANSDERMAL,0.758,fraction,RSE 4.41%,Absolute transdermal bioavailability (75.8%)
+olsson_gisleskog_2021,olsson2021,Table 6,FR1_NICORETTE,0.400,fraction,RSE 4.92%,First-order release fraction for Nicorette 16 h patch
+olsson_gisleskog_2021,olsson2021,Table 6,FR1_INVISIPATCH,0.719,fraction,RSE 2.49%,First-order release fraction for Nicorette Invisipatch 16 h
+olsson_gisleskog_2021,olsson2021,Table 6,K_REL,0.15,1/h,,First-order release rate constant from patch
+olsson_gisleskog_2021,olsson2021,Table 6,T_FO_END_H,7.1,h,,End of first-order release pathway (fraction of 16 h wear)
+olsson_gisleskog_2021,olsson2021,Table 6,T_ZO_START_H,4.1,h,,Start of parallel zero-order release pathway until patch removal
+olsson_gisleskog_2021,olsson2021,Table 6,NOMINAL_WEAR_H,16.0,h,fixed,Standard wear duration of the modeled 16 h patches
+olsson_gisleskog_2021,olsson2021,Results / Table 6,TRANSIT_COMPARTMENTS,3,count,fixed,Three skin transit compartments (4 transfers)
+olsson_gisleskog_2021,olsson2021,Results / Table 6,K_TR,3.6,1/h,,Skin transit rate constant (MTT = 4 / 3.6 = 1.11 h)
+linakis_2017,linakis2017,Table 2,WEIBULL_ALPHA,3.72,h,RSE 13%,Weibull absorption scale
+linakis_2017,linakis2017,Table 2,WEIBULL_BETA,1.53,unitless,RSE 8%,Weibull absorption shape
+linakis_2017,linakis2017,Table 2,V2_REF_L,104,L,RSE 33%,Apparent nicotine volume at 76.0 kg
+linakis_2017,linakis2017,Table 2,WEIGHT_EXPONENT,1.42,unitless,,Exponent on weight/76.0 applied to V2 only
+linakis_2017,linakis2017,Table 2,CL2_REF_L_PER_H,90.4,L/h,IIV 52% CV,Apparent nicotine clearance (not weight-scaled)
+linakis_2017,linakis2017,Methods,REFERENCE_WEIGHT_KG,76.0,kg,,Mean weight of 25-adult 4 h wear study
+linakis_2017,linakis2017,Methods,BIOAVAILABILITY,0.768,fraction,,Transdermal bioavailability used by Linakis 2017
+linakis_2017,linakis2017,Methods,HIGUCHI_REFERENCE_H,24,h,,Nominal wear period for Higuchi root-time release
+linakis_2017,linakis2017,Methods,ASSAY_LOQ_NG_PER_ML,2.5,ng/mL,,Lower limit of quantification of source nicotine assay
+linakis_2017,linakis2017,Table 2,COTININE_V3_L,112,L,RSE 12%,Apparent cotinine volume of distribution (V_cot / fm)
+linakis_2017,linakis2017,Table 2,COTININE_CL3_L_PER_H,4.07,L/h,RSE 8%,Apparent cotinine clearance (CL_cot / fm)
+benowitz_jacob_1994,cotinine,Abstract / Results,FM_NIC_TO_COT,0.72,fraction,range 0.55-0.92,Dual stable-isotope fractional conversion of nicotine to cotinine
+hukkanen_2005,cotinine,Review text,CL_COT_REF_L_PER_H,2.70,L/h,,Cotinine systemic clearance (45 mL/min at 70 kg)
+hukkanen_2005,cotinine,Review text,V_COT_L_PER_KG,0.8,L/kg,,Cotinine volume of distribution per kg body weight

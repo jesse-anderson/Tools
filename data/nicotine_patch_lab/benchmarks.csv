@@ -1,0 +1,8 @@
+source_id,metric,value,unit,conditions,notes
+gupta_1993,t_half_iv,2.0,h,Deuterium-labeled IV nicotine infusion,True systemic elimination half-life
+gupta_1993,t_half_post_removal,2.8,h,After 24 h transdermal patch removal,Prolonged apparent half-life due to skin depot flip-flop
+gupta_1993,MAT,4.2,h,24 h transdermal nicotine system,Mean absorption time
+gupta_1993,MIT,7.7,h,24 h transdermal nicotine system,Mean input time
+gupta_1993,bioavailability,0.68,fraction,24 h transdermal nicotine system,Systemically absorbed fraction of released nicotine
+gorsline_1993,dose_proportionality,linear,unitless,7 / 14 / 21 mg NicoDerm 5-day steady state,Cmax Cmin Cavg and AUC0-24 proportional to dose
+benowitz_jacob_1994,cotinine_conversion_factor_K,0.08,mg/24h per ng/mL,Range 0.047 to 0.102,Daily nicotine intake D_nic = K * steady-state plasma cotinine
