@@ -347,6 +347,17 @@ function renderAll() {
         }
     }
 
+    const depotBalanceEl = document.getElementById('depotBalanceNote');
+    if (depotBalanceEl) {
+        const endDepot = result.points[result.points.length - 1].depotMg;
+        const totalDose = result.metrics.doseMg;
+        const strandedPct = totalDose > 0 ? (endDepot / totalDose) * 100 : 0;
+        depotBalanceEl.textContent =
+            `Current run (${formatHours(state.wearHours)} wear): ` +
+            `${endDepot.toFixed(2)} mg of ${totalDose.toFixed(2)} mg bioavailable dose ` +
+            `remains in the skin depot at ${SIM_DURATION_HOURS} h (${strandedPct.toFixed(1)}% unabsorbed).`;
+    }
+
     drawChart(document.getElementById('pkChart'), params, result);
 }
 

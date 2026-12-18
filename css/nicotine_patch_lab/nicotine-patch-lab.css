@@ -392,6 +392,26 @@
     color: var(--text-primary);
 }
 
+.fold-body code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8125rem;
+    color: var(--text-primary);
+}
+
+.explain-fold {
+    margin-top: 16px;
+}
+
+.explain-live {
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8125rem;
+    color: var(--text-primary);
+}
+
 /* Summary cards */
 .summary-cards {
     display: grid;

@@ -170,7 +170,7 @@ Last Updated: December 2026
                                 <output id="wearDurationValue" class="range-value" for="wearDuration" aria-live="polite">4 h</output>
                             </div>
                             <input type="range" id="wearDuration" min="1" max="16" step="0.5" value="4">
-                            <p class="extrapolation-warning" id="wearExtrapolationWarning" role="status" aria-live="polite" hidden>Extrapolation beyond source data: the source study fitted a 4 h wear period only, so durations above 8 h extrapolate beyond the data the model was built on.</p>
+                            <p class="extrapolation-warning" id="wearExtrapolationWarning" role="status" aria-live="polite" hidden>Extrapolation beyond source data: the source study fitted a 4 h wear period only, so durations above 8 h extend beyond the data the model was built on and strand unabsorbed dose in the skin depot (see "Why the curve stays flat on long wears" below the chart).</p>
                         </div>
 
                         <div class="time-block">
@@ -288,6 +288,15 @@ Last Updated: December 2026
                             <span>Assay limit (2.5 ng/mL, lower limit of source nicotine assay)</span>
                         </span>
                     </div>
+
+                    <details class="fold explain-fold" id="longWearExplain">
+                        <summary>Why the curve stays flat on long wears (model behavior)</summary>
+                        <div class="fold-body">
+                            <p><strong>This is a mathematical artifact of extrapolating a 4 h model, not real nicotine patch kinetics.</strong> During a real multi-hour patch wear, nicotine continues crossing the skin while the patch stays on, keeping plasma elevated until removal.</p>
+                            <p>Linakis et al. (2017) fitted a <strong>4 h</strong> wear experiment using a single Weibull absorption rate anchored to application time (<code>t = 0</code>, alpha = 3.72 h, beta = 1.53). Because that rate decays toward zero well before a long wear ends, nicotine delivered into the skin depot later in a long wear is not absorbed by this equation and stays stranded in the depot compartment.</p>
+                            <p class="explain-live" id="depotBalanceNote" aria-live="polite">—</p>
+                        </div>
+                    </details>
                 </section>
             </div>
 

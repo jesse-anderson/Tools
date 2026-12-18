@@ -302,11 +302,15 @@ test.describe('Nicotine Patch PK Lab page', () => {
     await expect(page.locator('#clearanceLabel')).toHaveText('Nicotine clearance');
     await expect(page.locator('#clearanceLevel .seg-btn')).toHaveText(['Slower', 'Typical', 'Faster']);
 
-    // Extrapolation warning toggles cleanly above 8 h.
+    // Extrapolation warning and long-wear explainability fold reflect depot stranding above 8 h.
     await expect(page.locator('#wearExtrapolationWarning')).toBeHidden();
-    await page.locator('#wearDuration').fill('10');
+    await expect(page.locator('#depotBalanceNote')).toContainText('0.0% unabsorbed');
+    await page.locator('#wearDuration').fill('15');
     await page.locator('#wearDuration').dispatchEvent('input');
     await expect(page.locator('#wearExtrapolationWarning')).toBeVisible();
+    await page.locator('#longWearExplain').evaluate((el) => { el.open = true; });
+    await expect(page.locator('#depotBalanceNote')).toContainText(/2\.0[0-9] mg/);
+    await expect(page.locator('#depotBalanceNote')).toContainText(/4[5-9]\.\d% unabsorbed/);
 
     // Switching to 21 mg with 14:00 -> 22:00 bedtime yields a concrete clock time in card 4.
     await page.locator('#patchStrength .seg-btn[data-value="21"]').click();
