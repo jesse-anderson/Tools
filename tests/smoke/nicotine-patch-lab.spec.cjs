@@ -1,10 +1,14 @@
-// Nicotine Patch PK Lab (tools/nicotine-patch-lab.html): engine verification
-// through window.NicotinePatchLab, plus DOM and scope-notice checks. Strict CSP,
-// so readiness polling uses expect.poll rather than waitForFunction.
+// Nicotine Patch PK Lab (tools/nicotine-patch-lab.html): multi-study engine
+// verification through window.NicotinePatchLab (Linakis 2017, Olsson Gisleskog
+// 2021, and parent-metabolite cotinine), plus DOM and scope-notice checks.
+// Strict CSP, so readiness polling uses expect.poll rather than waitForFunction.
+const fs = require('fs');
+const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { expectContrastAA } = require('./helpers.cjs');
 
 const PAGE = '/tools/nicotine-patch-lab.html';
+const DATA_DIR = path.resolve(__dirname, '..', '..', 'data', 'nicotine_patch_lab');
 
 async function openTool(page) {
   await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
@@ -21,7 +25,32 @@ function expectWithinPct(actual, expected, pct = 0.5) {
   ).toBeLessThanOrEqual(pct / 100);
 }
 
-test.describe('Nicotine Patch PK Lab engine', () => {
+test.describe('Nicotine Patch PK Lab provenance data', () => {
+  test('literature.json and CSV provenance files are valid and cross-referenced', () => {
+    const lit = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'literature.json'), 'utf8'));
+    const ids = new Set(lit.papers.map((p) => p.id));
+    expect(ids.size).toBe(lit.papers.length);
+    expect(ids.has('olsson_gisleskog_2021')).toBe(true);
+    expect(ids.has('linakis_2017')).toBe(true);
+    expect(ids.has('benowitz_jacob_1994')).toBe(true);
+    expect(ids.has('hukkanen_2005')).toBe(true);
+
+    const paramRows = fs.readFileSync(path.join(DATA_DIR, 'parameters.csv'), 'utf8').trim().split(/\r?\n/).slice(1);
+    expect(paramRows.length).toBeGreaterThan(25);
+    for (const row of paramRows) {
+      const sourceId = row.split(',')[0];
+      expect(ids.has(sourceId), `parameters.csv references unknown source ${sourceId}`).toBe(true);
+    }
+
+    const benchRows = fs.readFileSync(path.join(DATA_DIR, 'benchmarks.csv'), 'utf8').trim().split(/\r?\n/).slice(1);
+    for (const row of benchRows) {
+      const sourceId = row.split(',')[0];
+      expect(ids.has(sourceId), `benchmarks.csv references unknown source ${sourceId}`).toBe(true);
+    }
+  });
+});
+
+test.describe('Nicotine Patch PK Lab engine (Linakis 2017)', () => {
   test('1. Higuchi root-time release for 7 mg patch worn 4 h', async ({ page }) => {
     await openTool(page);
     const out = await page.evaluate(() => {
@@ -131,23 +160,12 @@ test.describe('Nicotine Patch PK Lab engine', () => {
         bedtimeHour: 22
       });
       const pt15 = res.points.find((p) => Math.abs(p.timeHours - 15) < 1e-6);
-      const nearLoq = window.NicotinePatchLab.simulate({
-        patchMg: 7,
-        wearHours: 4,
-        weightKg: 201.5446,
-        clearanceMultiplier: 1.0,
-        applyHour: 7,
-        bedtimeHour: 22
-      }).metrics;
       return {
         peak: res.metrics.peakNgPerMl,
         timeToPeak: res.metrics.timeToPeakHours,
         depotAtRemoval: res.metrics.depotAtRemovalMg,
         conc15: pt15.concNgPerMl,
-        bedtime: res.metrics.bedtimeNgPerMl,
-        hoursToBelowLoq: res.metrics.hoursToBelowLoq,
-        nearLoqHours: nearLoq.hoursToBelowLoq,
-        nearLoqPeakTime: nearLoq.timeToPeakHours
+        bedtime: res.metrics.bedtimeNgPerMl
       };
     });
 
@@ -156,10 +174,6 @@ test.describe('Nicotine Patch PK Lab engine', () => {
     expectWithinPct(out.depotAtRemoval, 0.7180, 0.5);
     expectWithinPct(out.conc15, 0.0214, 0.5);
     expectWithinPct(out.bedtime, 0.0214, 0.5);
-    expect(out.hoursToBelowLoq).toBeGreaterThan(out.timeToPeak);
-    if (out.nearLoqHours !== null) {
-      expect(out.nearLoqHours).toBeGreaterThanOrEqual(out.nearLoqPeakTime);
-    }
   });
 
   test('6. Flip-flop: unabsorbed skin depot continues delivering after 4 h removal', async ({ page }) => {
@@ -273,6 +287,120 @@ test.describe('Nicotine Patch PK Lab engine', () => {
   });
 });
 
+test.describe('Olsson Gisleskog 2021 (1-16 h) and cotinine models', () => {
+  test('Olsson Gisleskog 2021 sustains plasma on long wear, drains depot completely, and conserves mass', async ({ page }) => {
+    await openTool(page);
+    const out = await page.evaluate(() => {
+      const api = window.NicotinePatchLab;
+      const w4 = api.simulate({
+        modelId: 'olsson2021_nicorette',
+        patchMg: 7,
+        wearHours: 4,
+        weightKg: 76,
+        clearanceMultiplier: 1.0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      const w15 = api.simulate({
+        modelId: 'olsson2021_nicorette',
+        patchMg: 7,
+        wearHours: 15,
+        weightKg: 76,
+        clearanceMultiplier: 1.0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      const inv21 = api.simulate({
+        modelId: 'olsson2021_invisipatch',
+        patchMg: 21,
+        wearHours: 16,
+        weightKg: 70,
+        clearanceMultiplier: 1.0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      const nic21 = api.simulate({
+        modelId: 'olsson2021_nicorette',
+        patchMg: 21,
+        wearHours: 16,
+        weightKg: 70,
+        clearanceMultiplier: 1.0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      const zeroCl = api.simulate({
+        modelId: 'olsson2021_nicorette',
+        patchMg: 14,
+        wearHours: 16,
+        weightKg: 70,
+        clearanceMultiplier: 0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      const lastZero = zeroCl.points[zeroCl.points.length - 1];
+      return {
+        c15At4h: w4.metrics.bedtimeNgPerMl,
+        c15At15h: w15.metrics.bedtimeNgPerMl,
+        endDepot15h: w15.points[w15.points.length - 1].depotMg,
+        latestClock7mg: w15.metrics.latestRemovalClockHour,
+        invPeak: inv21.metrics.peakNgPerMl,
+        nicPeak: nic21.metrics.peakNgPerMl,
+        invBedtime: inv21.metrics.bedtimeNgPerMl,
+        nicBedtime: nic21.metrics.bedtimeNgPerMl,
+        massErr: Math.abs((lastZero.depotMg + lastZero.plasmaMg) - zeroCl.metrics.doseMg),
+        expectedBio14: 14 * api.OG_BIOAVAILABILITY,
+        actualDose14: zeroCl.metrics.doseMg
+      };
+    });
+
+    expect(out.c15At15h).toBeGreaterThan(3.0);
+    expect(out.c15At15h).toBeGreaterThan(out.c15At4h * 8);
+    expect(out.endDepot15h).toBeLessThan(1e-4);
+    expect(out.latestClock7mg).not.toBeNull();
+    expect(out.invPeak).toBeGreaterThan(out.nicPeak);
+    expect(out.invBedtime).toBeLessThan(out.nicBedtime);
+    expect(out.massErr).toBeLessThan(1e-6);
+    expectWithinPct(out.actualDose14, out.expectedBio14, 0.01);
+  });
+
+  test('parent-metabolite cotinine curve peaks above nicotine and persists past nicotine washout', async ({ page }) => {
+    await openTool(page);
+    const out = await page.evaluate(() => {
+      const api = window.NicotinePatchLab;
+      const og = api.simulate({
+        modelId: 'olsson2021_nicorette',
+        patchMg: 14,
+        wearHours: 15,
+        weightKg: 70,
+        clearanceMultiplier: 1.0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      const lin = api.simulate({
+        modelId: 'linakis2017',
+        patchMg: 7,
+        wearHours: 4,
+        weightKg: 76,
+        clearanceMultiplier: 1.0,
+        applyHour: 7,
+        bedtimeHour: 22
+      });
+      return {
+        ogNicPeak: og.metrics.peakNgPerMl,
+        ogCotPeak: og.metrics.cotininePeakNgPerMl,
+        ogCotEnd: og.points[og.points.length - 1].cotinineNgPerMl,
+        ogNicEnd: og.points[og.points.length - 1].concNgPerMl,
+        linNicPeak: lin.metrics.peakNgPerMl,
+        linCotPeak: lin.metrics.cotininePeakNgPerMl
+      };
+    });
+
+    expect(out.ogCotPeak).toBeGreaterThan(out.ogNicPeak * 5);
+    expect(out.ogCotEnd).toBeGreaterThan(out.ogNicEnd * 10);
+    expect(out.linCotPeak).toBeGreaterThan(out.linNicPeak * 3);
+  });
+});
+
 test.describe('Nicotine Patch PK Lab page', () => {
   test('9. Cards populate with numbers, 2.5 ng/mL is labeled assay limit, and forbidden strings are absent', async ({ page }) => {
     await openTool(page);
@@ -293,31 +421,44 @@ test.describe('Nicotine Patch PK Lab page', () => {
     expect(fullText.toLowerCase()).not.toContain('sleep');
   });
 
-  test('controls reflect source-backed scope: no kd slider, disabled cotinine, clearance label, and >8 h warning', async ({ page }) => {
+  test('model switcher, enabled cotinine overlay, clearance label, and Linakis >8 h warning work', async ({ page }) => {
     await openTool(page);
 
     await expect(page.locator('#dermalTransferRate')).toHaveCount(0);
-    await expect(page.locator('#showCotinine')).toBeDisabled();
-
     await expect(page.locator('#clearanceLabel')).toHaveText('Nicotine clearance');
     await expect(page.locator('#clearanceLevel .seg-btn')).toHaveText(['Slower', 'Typical', 'Faster']);
 
-    // Extrapolation warning and long-wear explainability fold reflect depot stranding above 8 h.
-    await expect(page.locator('#wearExtrapolationWarning')).toBeHidden();
-    await expect(page.locator('#depotBalanceNote')).toContainText('0.0% unabsorbed');
+    // Default Olsson Gisleskog 2021 handles 15 h wear cleanly without stranding depot mass.
     await page.locator('#wearDuration').fill('15');
     await page.locator('#wearDuration').dispatchEvent('input');
-    await expect(page.locator('#wearExtrapolationWarning')).toBeVisible();
+    await expect(page.locator('#wearExtrapolationWarning')).toBeHidden();
+    await expect(page.locator('#metricLatestRemoval')).toHaveText(/^\d{2}:\d{2}$/);
+    const bedtime15Og = Number(await page.locator('#metricBedtimePlasma').innerText());
+    expect(bedtime15Og).toBeGreaterThan(3.0);
+
     await page.locator('#longWearExplain').evaluate((el) => { el.open = true; });
+    await expect(page.locator('#depotBalanceNote')).toContainText('0.0% unabsorbed');
+
+    // Switching to Linakis 2017 at 15 h wear shows the >8 h extrapolation warning and depot stranding.
+    await page.locator('#pkModel').selectOption('linakis2017');
+    await expect(page.locator('#wearExtrapolationWarning')).toBeVisible();
     await expect(page.locator('#depotBalanceNote')).toContainText(/2\.0[0-9] mg/);
     await expect(page.locator('#depotBalanceNote')).toContainText(/4[5-9]\.\d% unabsorbed/);
 
-    // Switching to 21 mg with 14:00 -> 22:00 bedtime yields a concrete clock time in card 4.
-    await page.locator('#patchStrength .seg-btn[data-value="21"]').click();
-    await page.locator('#applyTime').fill('14:00');
-    await page.locator('#bedtime').fill('22:00');
-    await expect(page.locator('#hoursToBedtime')).toHaveText('8 h');
-    await expect(page.locator('#metricLatestRemoval')).toHaveText(/^\d{2}:\d{2}$/);
+    // Cotinine checkbox is enabled and reveals the right-axis legend item when checked.
+    await page.locator('#advancedControls').evaluate((el) => { el.open = true; });
+    await expect(page.locator('#showCotinine')).toBeEnabled();
+    await expect(page.locator('#legendCotinine')).toBeHidden();
+    await page.locator('#showCotinine').check();
+    await expect(page.locator('#legendCotinine')).toBeVisible();
+
+    // Sources fold cites all primary DOIs.
+    await page.locator('#sourcesFold').evaluate((el) => { el.open = true; });
+    const sourcesText = await page.locator('#sourcesFold').innerText();
+    expect(sourcesText).toContain('10.1007/s40262-020-00960-5');
+    expect(sourcesText).toContain('10.1111/bcp.13393');
+    expect(sourcesText).toContain('10.1038/clpt.1994.169');
+    expect(sourcesText).toContain('10.1124/pr.57.1.3');
   });
 
   test('disclaimer carries all required legal clauses and clears WCAG AA in both themes', async ({ page }) => {

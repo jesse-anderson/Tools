@@ -1,5 +1,5 @@
-// UI controller and canvas chart renderer for the Nicotine Patch PK Lab.
-// Re-exports the pure engine on window.NicotinePatchLab for verification specs.
+// UI controller and theme-aware canvas chart renderer for the Nicotine Patch PK Lab.
+// Re-exports the pure multi-study engine on window.NicotinePatchLab for verification specs.
 
 import {
     WEIBULL_ALPHA,
@@ -11,11 +11,38 @@ import {
     BIOAVAILABILITY,
     HIGUCHI_REFERENCE_H,
     ASSAY_LOQ_NG_PER_ML,
+    LINAKIS_COT_V3_L,
+    LINAKIS_COT_CL3_L_PER_H,
     CLEARANCE_MULTIPLIERS,
+    OG_CL_REF_L_PER_H,
+    OG_V1_REF_L,
+    OG_Q2_REF_L_PER_H,
+    OG_V2_REF_L,
+    OG_Q3_REF_L_PER_H,
+    OG_V3_REF_L,
+    OG_REFERENCE_WEIGHT_KG,
+    OG_ALLOMETRIC_FLOW_EXP,
+    OG_ALLOMETRIC_VOL_EXP,
+    OG_BIOAVAILABILITY,
+    OG_FR1_NICORETTE,
+    OG_FR1_INVISIPATCH,
+    OG_K_REL,
+    OG_T_FO_END_H,
+    OG_T_ZO_START_H,
+    OG_NOMINAL_WEAR_H,
+    OG_K_TR,
+    OG_CLEARANCE_MULTIPLIERS,
+    MW_NICOTINE,
+    MW_COTININE,
+    COTININE_MW_RATIO,
+    BENOWITZ_FM_COTININE,
+    HUKKANEN_CL_COT_REF_L_PER_H,
+    HUKKANEN_V_COT_L_PER_KG,
     STEP_HOURS,
     SIM_DURATION_HOURS,
     MAX_WEAR_HOURS,
     BISECTION_TOLERANCE_HOURS,
+    MODELS,
     releasedMg,
     bioavailableDoseMg,
     weibullRate,
@@ -27,6 +54,7 @@ import {
 const KG_PER_LB = 0.45359237; // exact international avoirdupois pound in kg
 
 const state = {
+    modelId: 'olsson2021_nicorette',
     patchMg: 7,
     wearHours: 4,
     applyHour: 7,
@@ -34,11 +62,15 @@ const state = {
     weightKg: 76,
     weightUnit: 'kg',
     clearanceKey: 'typical',
-    clearanceMultiplier: CLEARANCE_MULTIPLIERS.typical
+    showCotinine: false
 };
 
 let lastResult = null;
 let lastParams = null;
+
+function currentModel() {
+    return MODELS[state.modelId] || MODELS.olsson2021_nicorette;
+}
 
 function parseTimeInput(value, fallbackHour) {
     if (typeof value !== 'string' || !value.includes(':')) return fallbackHour;
@@ -78,6 +110,7 @@ function readThemePalette() {
         text: readVar('--npl-chart-text'),
         textStrong: readVar('--npl-chart-text-strong'),
         nicotine: readVar('--npl-nicotine'),
+        cotinine: readVar('--npl-cotinine'),
         wear: readVar('--npl-wear'),
         removed: readVar('--npl-removed'),
         bedtime: readVar('--npl-bedtime'),
@@ -85,8 +118,9 @@ function readThemePalette() {
     };
 }
 
-function niceYMax(rawMax) {
-    const floorMax = Math.max(rawMax, ASSAY_LOQ_NG_PER_ML * 1.25);
+function niceYMax(rawMax, floorVal) {
+    const floorMax = Math.max(rawMax, floorVal);
+    if (!(floorMax > 0)) return 10;
     const magnitude = Math.pow(10, Math.floor(Math.log10(floorMax)));
     const normalized = floorMax / magnitude;
     let step;
@@ -99,7 +133,7 @@ function niceYMax(rawMax) {
     return step * magnitude;
 }
 
-function drawChart(canvas, params, result) {
+function drawChart(canvas, params, result, showCotinine) {
     if (!canvas || !result) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -113,16 +147,18 @@ function drawChart(canvas, params, result) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const palette = readThemePalette();
-    const pad = { top: 28, right: 24, bottom: 52, left: 58 };
+    const pad = { top: 28, right: showCotinine ? 62 : 24, bottom: 52, left: 58 };
     const plotW = cssWidth - pad.left - pad.right;
     const plotH = cssHeight - pad.top - pad.bottom;
 
     ctx.fillStyle = palette.bg;
     ctx.fillRect(0, 0, cssWidth, cssHeight);
 
-    const yMax = niceYMax(result.metrics.peakNgPerMl * 1.15);
+    const yMax = niceYMax(result.metrics.peakNgPerMl * 1.15, ASSAY_LOQ_NG_PER_ML * 1.25);
+    const cotYMax = niceYMax(result.metrics.cotininePeakNgPerMl * 1.15, 10);
     const xScale = (t) => pad.left + (t / SIM_DURATION_HOURS) * plotW;
     const yScale = (c) => pad.top + plotH - (c / yMax) * plotH;
+    const cotYScale = (c) => pad.top + plotH - (c / cotYMax) * plotH;
 
     // Shaded wear band from application to removal.
     if (params.wearHours > 0) {
@@ -131,11 +167,10 @@ function drawChart(canvas, params, result) {
         ctx.fillRect(pad.left, pad.top, wearX1 - pad.left, plotH);
     }
 
-    // Horizontal grid lines and Y-axis ticks.
+    // Horizontal grid lines and Y-axis ticks (left = nicotine, optional right = cotinine).
     const yTickCount = 5;
     ctx.font = '11px "JetBrains Mono", monospace';
     ctx.textBaseline = 'middle';
-    ctx.textAlign = 'right';
     for (let i = 0; i <= yTickCount; i++) {
         const val = (yMax * i) / yTickCount;
         const y = yScale(val);
@@ -147,8 +182,16 @@ function drawChart(canvas, params, result) {
         ctx.lineTo(pad.left + plotW, y);
         ctx.stroke();
 
+        ctx.textAlign = 'right';
         ctx.fillStyle = palette.text;
         ctx.fillText(val >= 10 ? val.toFixed(0) : val.toFixed(1), pad.left - 8, y);
+
+        if (showCotinine) {
+            const cotVal = (cotYMax * i) / yTickCount;
+            ctx.textAlign = 'left';
+            ctx.fillStyle = palette.cotinine;
+            ctx.fillText(cotVal >= 10 ? cotVal.toFixed(0) : cotVal.toFixed(1), pad.left + plotW + 8, y);
+        }
     }
 
     // Vertical grid lines and X-axis ticks (elapsed hours plus clock time).
@@ -175,9 +218,13 @@ function drawChart(canvas, params, result) {
     ctx.moveTo(pad.left, pad.top);
     ctx.lineTo(pad.left, pad.top + plotH);
     ctx.lineTo(pad.left + plotW, pad.top + plotH);
+    if (showCotinine) {
+        ctx.moveTo(pad.left + plotW, pad.top);
+        ctx.lineTo(pad.left + plotW, pad.top + plotH);
+    }
     ctx.stroke();
 
-    // Y-axis title.
+    // Left Y-axis title.
     ctx.save();
     ctx.translate(16, pad.top + plotH / 2);
     ctx.rotate(-Math.PI / 2);
@@ -187,6 +234,19 @@ function drawChart(canvas, params, result) {
     ctx.fillStyle = palette.text;
     ctx.fillText('Plasma nicotine (ng/mL)', 0, 0);
     ctx.restore();
+
+    // Optional right Y-axis title for cotinine.
+    if (showCotinine) {
+        ctx.save();
+        ctx.translate(cssWidth - 14, pad.top + plotH / 2);
+        ctx.rotate(Math.PI / 2);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '12px "Space Grotesk", sans-serif';
+        ctx.fillStyle = palette.cotinine;
+        ctx.fillText('Plasma cotinine (ng/mL)', 0, 0);
+        ctx.restore();
+    }
 
     // Horizontal reference line at ASSAY_LOQ_NG_PER_ML (2.5 ng/mL).
     const loqY = yScale(ASSAY_LOQ_NG_PER_ML);
@@ -250,6 +310,24 @@ function drawChart(canvas, params, result) {
     );
     ctx.restore();
 
+    // Optional cotinine curve on secondary right axis.
+    if (showCotinine) {
+        ctx.save();
+        ctx.strokeStyle = palette.cotinine;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 3]);
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        result.points.forEach((pt, idx) => {
+            const x = xScale(pt.timeHours);
+            const y = cotYScale(pt.cotinineNgPerMl);
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+    }
+
     // Plasma nicotine curve.
     ctx.save();
     ctx.strokeStyle = palette.nicotine;
@@ -291,11 +369,15 @@ function updateWeightReadout() {
 }
 
 function renderAll() {
+    const model = currentModel();
+    const clearanceMultiplier = model.clearanceMultipliers[state.clearanceKey] ?? 1.0;
+
     const params = {
+        modelId: state.modelId,
         patchMg: state.patchMg,
         wearHours: state.wearHours,
         weightKg: state.weightKg,
-        clearanceMultiplier: state.clearanceMultiplier,
+        clearanceMultiplier,
         applyHour: state.applyHour,
         bedtimeHour: state.bedtimeHour
     };
@@ -305,18 +387,36 @@ function renderAll() {
     lastResult = result;
     window.NicotinePatchLab.lastResult = result;
 
+    // Model source and clearance spread notes.
+    const modelNoteEl = document.getElementById('modelSourceNote');
+    if (modelNoteEl) modelNoteEl.textContent = model.citation;
+
+    const clearanceNoteEl = document.getElementById('clearanceNote');
+    if (clearanceNoteEl) {
+        const m = model.clearanceMultipliers;
+        clearanceNoteEl.textContent =
+            `Slower (${m.slower.toFixed(3)}x), Typical (${m.typical.toFixed(3)}x), and Faster (${m.faster.toFixed(3)}x) ` +
+            `span one between-subject standard deviation from ${model.label.split(' — ')[0]} (${model.clearanceCvPct} %CV on clearance), not a genotype test.`;
+    }
+
     // Live control readouts and warnings.
     const wearOut = document.getElementById('wearDurationValue');
     if (wearOut) wearOut.textContent = formatHours(state.wearHours);
 
     const warn = document.getElementById('wearExtrapolationWarning');
-    if (warn) warn.hidden = state.wearHours <= 8;
+    if (warn) {
+        warn.hidden = !(model.extrapolationWarnHours !== null && state.wearHours > model.extrapolationWarnHours);
+    }
 
     const elapsedOut = document.getElementById('hoursToBedtime');
     const elapsedHours = hoursBetweenClockTimes(state.applyHour, state.bedtimeHour);
     if (elapsedOut) elapsedOut.textContent = formatHours(elapsedHours);
 
     updateWeightReadout();
+
+    // Legend toggle for cotinine.
+    const cotLegend = document.getElementById('legendCotinine');
+    if (cotLegend) cotLegend.hidden = !state.showCotinine;
 
     // Summary cards.
     const bedtimeEl = document.getElementById('metricBedtimePlasma');
@@ -353,12 +453,12 @@ function renderAll() {
         const totalDose = result.metrics.doseMg;
         const strandedPct = totalDose > 0 ? (endDepot / totalDose) * 100 : 0;
         depotBalanceEl.textContent =
-            `Current run (${formatHours(state.wearHours)} wear): ` +
+            `Current run (${model.label}, ${formatHours(state.wearHours)} wear): ` +
             `${endDepot.toFixed(2)} mg of ${totalDose.toFixed(2)} mg bioavailable dose ` +
             `remains in the skin depot at ${SIM_DURATION_HOURS} h (${strandedPct.toFixed(1)}% unabsorbed).`;
     }
 
-    drawChart(document.getElementById('pkChart'), params, result);
+    drawChart(document.getElementById('pkChart'), params, result, state.showCotinine);
 }
 
 function wireSegmentedGroup(containerId, onSelect) {
@@ -379,10 +479,22 @@ function wireSegmentedGroup(containerId, onSelect) {
 }
 
 function initTool() {
+    const modelSelect = document.getElementById('pkModel');
     const wearInput = document.getElementById('wearDuration');
     const applyInput = document.getElementById('applyTime');
     const bedtimeInput = document.getElementById('bedtime');
     const weightInput = document.getElementById('bodyWeight');
+    const cotinineCheck = document.getElementById('showCotinine');
+
+    if (modelSelect) {
+        state.modelId = MODELS[modelSelect.value] ? modelSelect.value : 'olsson2021_nicorette';
+        modelSelect.addEventListener('change', () => {
+            if (MODELS[modelSelect.value]) {
+                state.modelId = modelSelect.value;
+                renderAll();
+            }
+        });
+    }
 
     if (wearInput) {
         state.wearHours = Number(wearInput.value) || 4;
@@ -420,6 +532,14 @@ function initTool() {
         });
     }
 
+    if (cotinineCheck) {
+        state.showCotinine = Boolean(cotinineCheck.checked);
+        cotinineCheck.addEventListener('change', () => {
+            state.showCotinine = Boolean(cotinineCheck.checked);
+            renderAll();
+        });
+    }
+
     wireSegmentedGroup('patchStrength', (btn) => {
         state.patchMg = Number(btn.dataset.value);
     });
@@ -429,14 +549,12 @@ function initTool() {
     });
 
     wireSegmentedGroup('clearanceLevel', (btn) => {
-        const key = btn.dataset.value;
-        state.clearanceKey = key;
-        state.clearanceMultiplier = CLEARANCE_MULTIPLIERS[key] ?? CLEARANCE_MULTIPLIERS.typical;
+        state.clearanceKey = btn.dataset.value;
     });
 
     // Redraw canvas when theme or viewport changes.
     const themeObserver = new MutationObserver(() => {
-        drawChart(document.getElementById('pkChart'), lastParams, lastResult);
+        drawChart(document.getElementById('pkChart'), lastParams, lastResult, state.showCotinine);
     });
     themeObserver.observe(document.documentElement, {
         attributes: true,
@@ -444,7 +562,7 @@ function initTool() {
     });
 
     window.addEventListener('resize', () => {
-        drawChart(document.getElementById('pkChart'), lastParams, lastResult);
+        drawChart(document.getElementById('pkChart'), lastParams, lastResult, state.showCotinine);
     });
 
     renderAll();
@@ -461,11 +579,38 @@ window.NicotinePatchLab = {
     BIOAVAILABILITY,
     HIGUCHI_REFERENCE_H,
     ASSAY_LOQ_NG_PER_ML,
+    LINAKIS_COT_V3_L,
+    LINAKIS_COT_CL3_L_PER_H,
     CLEARANCE_MULTIPLIERS,
+    OG_CL_REF_L_PER_H,
+    OG_V1_REF_L,
+    OG_Q2_REF_L_PER_H,
+    OG_V2_REF_L,
+    OG_Q3_REF_L_PER_H,
+    OG_V3_REF_L,
+    OG_REFERENCE_WEIGHT_KG,
+    OG_ALLOMETRIC_FLOW_EXP,
+    OG_ALLOMETRIC_VOL_EXP,
+    OG_BIOAVAILABILITY,
+    OG_FR1_NICORETTE,
+    OG_FR1_INVISIPATCH,
+    OG_K_REL,
+    OG_T_FO_END_H,
+    OG_T_ZO_START_H,
+    OG_NOMINAL_WEAR_H,
+    OG_K_TR,
+    OG_CLEARANCE_MULTIPLIERS,
+    MW_NICOTINE,
+    MW_COTININE,
+    COTININE_MW_RATIO,
+    BENOWITZ_FM_COTININE,
+    HUKKANEN_CL_COT_REF_L_PER_H,
+    HUKKANEN_V_COT_L_PER_KG,
     STEP_HOURS,
     SIM_DURATION_HOURS,
     MAX_WEAR_HOURS,
     BISECTION_TOLERANCE_HOURS,
+    MODELS,
     releasedMg,
     bioavailableDoseMg,
     weibullRate,

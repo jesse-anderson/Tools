@@ -3,13 +3,14 @@
    shared.css provides theme variables, header, footer, base inputs, and
    the disclaimer card. All layout, panel, control, summary card, chart,
    and sidebar styles live here. Readable text uses --text-secondary or
-   --text-primary, never --text-muted. No bare :root declarations.
+   --text-primary. No bare :root declarations.
    ============================================ */
 
 .npl-page {
     --npl-accent: var(--accent-biochemical);
     --npl-accent-soft: rgba(222, 112, 16, 0.16);
     --npl-nicotine: #f59e42;
+    --npl-cotinine: #34d399;
     --npl-wear: rgba(222, 112, 16, 0.22);
     --npl-removed: #60a5fa;
     --npl-bedtime: #a78bfa;
@@ -25,6 +26,7 @@
     --npl-accent: #c25806;
     --npl-accent-soft: rgba(194, 88, 6, 0.12);
     --npl-nicotine: #b45309;
+    --npl-cotinine: #047857;
     --npl-wear: rgba(194, 88, 6, 0.16);
     --npl-removed: #1d4ed8;
     --npl-bedtime: #6d28d9;
@@ -117,6 +119,25 @@
     letter-spacing: normal;
     text-transform: none;
     color: var(--text-secondary);
+}
+
+.input-group select {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 36px 10px 12px;
+    background-color: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+.input-group select:focus {
+    outline: none;
+    border-color: var(--npl-accent);
+    box-shadow: 0 0 0 3px var(--npl-accent-soft);
 }
 
 .field-note {
@@ -290,12 +311,6 @@
 }
 
 /* Checkbox row */
-.disabled-option {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
 .switch-row {
     display: flex;
     align-items: center;
@@ -311,11 +326,6 @@
     cursor: pointer;
 }
 
-.switch-row.is-disabled {
-    color: var(--text-secondary);
-    cursor: not-allowed;
-}
-
 .switch-row input[type="checkbox"] {
     width: 20px;
     height: 20px;
@@ -326,11 +336,7 @@
     cursor: pointer;
 }
 
-.switch-row input[type="checkbox"]:disabled {
-    cursor: not-allowed;
-}
-
-/* Collapsible folds (Advanced and Model Assumptions) */
+/* Collapsible folds (Advanced, Explainability, Model Assumptions, Sources) */
 .fold {
     border: 1px solid var(--border-color);
     border-radius: 8px;
@@ -409,6 +415,21 @@
     border: 1px solid var(--border-color);
     font-family: 'JetBrains Mono', monospace;
     font-size: 0.8125rem;
+    color: var(--text-primary);
+}
+
+.source-list {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+}
+
+.source-list strong {
     color: var(--text-primary);
 }
 
@@ -495,6 +516,10 @@
 
 .swatch-nicotine {
     border-top: 3px solid var(--npl-nicotine);
+}
+
+.swatch-cotinine {
+    border-top: 2.5px dashed var(--npl-cotinine);
 }
 
 .swatch-wear {

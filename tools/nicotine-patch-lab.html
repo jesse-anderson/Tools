@@ -1,12 +1,13 @@
 <!DOCTYPE html>
 <!--
 ============================================
-NICOTINE PATCH PK LAB v0.2.0
+NICOTINE PATCH PK LAB v0.3.0
 ============================================
-Description: Educational transdermal nicotine patch pharmacokinetic model
-based on Linakis MW et al., Br J Clin Pharmacol 2017;83:2709-2717
-(DOI 10.1111/bcp.13393), showing plasma nicotine, skin depot release,
-nicotine clearance variability, and the 2.5 ng/mL source assay limit.
+Description: Educational multi-study transdermal nicotine patch pharmacokinetic
+model implementing Olsson Gisleskog et al. (2021, Clin Pharmacokinet 60:541-561,
+PMC8016787) for 1-16 h patch wear and Linakis et al. (2017, Br J Clin Pharmacol
+83:2709-2717) for 4 h matrix-patch wear, with parent-metabolite cotinine kinetics
+(Linakis 2017; Benowitz & Jacob 1994; Hukkanen et al. 2005).
 
 Dependencies: None (Vanilla JavaScript)
 Google Fonts (JetBrains Mono, Space Grotesk) loaded from CDN.
@@ -16,13 +17,15 @@ Repository: https://github.com/jesse-anderson/Tools
 License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
 
 Features:
-- Higuchi root-time release and Weibull transdermal absorption solved with RK4
+- Selectable published PK models: Olsson Gisleskog 2021 (16 h Nicorette &
+  Invisipatch, 3-compartment + 3 skin transit compartments) and Linakis 2017
+  (4 h matrix patch, Higuchi + Weibull 1-compartment)
 - Patch strength selection (7, 14, and 21 mg) and 1 to 16 h wear slider
-- Extrapolation notice above 8 h wear beyond the 4 h source study period
+- Optional dual-axis plasma cotinine curve from published parent-metabolite kinetics
 - Application and bedtime clocks with midnight-wrapping elapsed interval
-- Body weight scaling on apparent volume with kg/lb display toggle
-- Nicotine clearance levels spanning one between-subject SD (52 %CV)
-- Interactive canvas chart with wear band, removal, bedtime, and 2.5 ng/mL assay limit
+- Body weight scaling with kg/lb display toggle and 1 SD clearance variability
+- Interactive theme-aware canvas chart with wear band, removal, bedtime, and
+  2.5 ng/mL source assay limit reference line
 
 Last Updated: December 2026
 ============================================
@@ -31,12 +34,12 @@ Last Updated: December 2026
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, nicotine clearance, wear duration and assay limit timing.">
+    <meta name="description" content="Transdermal nicotine patch pharmacokinetics lab: compare published 16 h and 4 h patch models, skin depot, cotinine curve, clearance and assay limit timing.">
     <link rel="canonical" href="https://tools.jesse-anderson.net/tools/nicotine-patch-lab.html">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools Hub">
     <meta property="og:title" content="Nicotine Patch PK Lab">
-    <meta property="og:description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, nicotine clearance, wear duration and assay limit timing.">
+    <meta property="og:description" content="Transdermal nicotine patch pharmacokinetics lab: compare published 16 h and 4 h patch models, skin depot, cotinine curve, clearance and assay limit timing.">
     <meta property="og:url" content="https://tools.jesse-anderson.net/tools/nicotine-patch-lab.html">
     <meta name="twitter:card" content="summary">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
@@ -86,7 +89,7 @@ Last Updated: December 2026
                 </div>
                 <div>
                     <h1>Nicotine Patch PK Lab</h1>
-                    <p class="tagline">// TRANSDERMAL NICOTINE • SKIN DEPOT • CLEARANCE • ASSAY LIMIT</p>
+                    <p class="tagline">// TRANSDERMAL NICOTINE • SKIN DEPOT • COTININE • CLEARANCE</p>
                 </div>
             </div>
         </header>
@@ -97,7 +100,7 @@ Last Updated: December 2026
                     <span class="disclaimer-icon" aria-hidden="true">&#9888;</span>
                     <span class="disclaimer-summary-text">
                         <span class="disclaimer-title">An educational pharmacokinetic model. Not medical advice or dosing guidance.</span>
-                        <span class="disclaimer-lead">This page illustrates idealized transdermal nicotine kinetics and is not a basis for dosing or for deciding when a patch is safe to wear or remove. Individual metabolism varies widely. Open for the full scope limits.</span>
+                        <span class="disclaimer-lead">This page illustrates idealized transdermal nicotine kinetics from published population studies and is not a basis for dosing or for deciding when a patch is safe to wear or remove. Individual metabolism varies widely. Open for the full scope limits.</span>
                     </span>
                     <span class="disclaimer-chevron" aria-hidden="true">&#9662;</span>
                 </summary>
@@ -105,14 +108,14 @@ Last Updated: December 2026
                 <div class="disclaimer-body">
                     <div class="disclaimer-section">
                         <h3>What this tool actually models</h3>
-                        <p>An educational population pharmacokinetic model of transdermal nicotine delivery, skin depot washout, and bedtime plasma levels across patch strengths, wear duration, body weight, and nicotine clearance levels fitted in Linakis et al. (2017).</p>
+                        <p>Published population pharmacokinetic models of transdermal nicotine delivery, skin depot transit, optional cotinine metabolite trajectory, and bedtime plasma levels from Olsson Gisleskog et al. (2021) and Linakis et al. (2017), kept separate rather than pooled.</p>
                         <p class="disclaimer-note">A simplified mathematical curve illustrates general population behavior, not the concentration in any real person.</p>
                     </div>
 
                     <div class="disclaimer-section">
                         <h3>Not checked, at all</h3>
                         <ul>
-                            <li><strong>Individual metabolism:</strong> Genetic variation in nicotine-metabolizing enzymes, hepatic and renal function, age, sex, pregnancy, and body composition cause wide person-to-person variation in nicotine clearance.</li>
+                            <li><strong>Individual metabolism:</strong> Genetic variation in nicotine-metabolizing enzymes, hepatic and renal function, age, sex, pregnancy, and body composition cause wide person-to-person variation in nicotine and cotinine clearance.</li>
                             <li><strong>Skin and application factors:</strong> Skin permeability, application site, skin temperature, exercise, sweating, and adhesive contact alter transdermal delivery and depot retention.</li>
                             <li><strong>Other nicotine sources and medicines:</strong> Smoking, vaping, gum, lozenges, pouches, concurrent medications, and enzyme inducers or inhibitors are outside the model.</li>
                             <li><strong>Product differences:</strong> Patch brands vary in backing, release membrane, total drug content, and residual nicotine left in a removed patch.</li>
@@ -151,10 +154,20 @@ Last Updated: December 2026
                 <section class="panel" aria-labelledby="controlsHeading">
                     <div class="panel-header">
                         <h2 id="controlsHeading">Patch &amp; Schedule Parameters</h2>
-                        <p>Configure patch strength, wear duration, application and bedtime clocks, body weight, and nicotine clearance.</p>
+                        <p>Choose a published pharmacokinetic model, then configure patch strength, wear duration, clocks, body weight, and nicotine clearance.</p>
                     </div>
 
                     <div class="controls-stack">
+                        <div class="input-group">
+                            <label for="pkModel">Published PK model</label>
+                            <select id="pkModel">
+                                <option value="olsson2021_nicorette" selected>Olsson Gisleskog 2021: 16 h Nicorette patch (3-comp + skin transit)</option>
+                                <option value="olsson2021_invisipatch">Olsson Gisleskog 2021: 16 h Invisipatch (faster early release)</option>
+                                <option value="linakis2017">Linakis 2017: 4 h matrix patch (Higuchi + Weibull)</option>
+                            </select>
+                            <p class="field-note" id="modelSourceNote" aria-live="polite">Olsson Gisleskog et al., Clin Pharmacokinet 2021 (PMC8016787), Tables 3 &amp; 6: fitted across 16 h patches with parallel first- and zero-order release plus 3 skin transit compartments.</p>
+                        </div>
+
                         <div class="input-group">
                             <span class="control-label" id="patchStrengthLabel">Patch strength</span>
                             <div class="segmented-control" id="patchStrength" role="group" aria-labelledby="patchStrengthLabel">
@@ -170,7 +183,7 @@ Last Updated: December 2026
                                 <output id="wearDurationValue" class="range-value" for="wearDuration" aria-live="polite">4 h</output>
                             </div>
                             <input type="range" id="wearDuration" min="1" max="16" step="0.5" value="4">
-                            <p class="extrapolation-warning" id="wearExtrapolationWarning" role="status" aria-live="polite" hidden>Extrapolation beyond source data: the source study fitted a 4 h wear period only, so durations above 8 h extend beyond the data the model was built on and strand unabsorbed dose in the skin depot (see "Why the curve stays flat on long wears" below the chart).</p>
+                            <p class="extrapolation-warning" id="wearExtrapolationWarning" role="status" aria-live="polite" hidden>Extrapolation beyond source data: Linakis et al. (2017) fitted a 4 h wear period only, so durations above 8 h extend beyond the fitted data and strand unabsorbed dose in the skin depot. Switch to Olsson Gisleskog 2021 for full 1 to 16 h wear kinetics.</p>
                         </div>
 
                         <div class="time-block">
@@ -207,23 +220,21 @@ Last Updated: December 2026
                         <div class="input-group">
                             <span class="control-label" id="clearanceLabel">Nicotine clearance</span>
                             <div class="segmented-control" id="clearanceLevel" role="group" aria-labelledby="clearanceLabel">
-                                <button type="button" class="seg-btn" data-value="slower" data-multiplier="0.613" aria-pressed="false">Slower</button>
-                                <button type="button" class="seg-btn active" data-value="typical" data-multiplier="1.000" aria-pressed="true">Typical</button>
-                                <button type="button" class="seg-btn" data-value="faster" data-multiplier="1.631" aria-pressed="false">Faster</button>
+                                <button type="button" class="seg-btn" data-value="slower" aria-pressed="false">Slower</button>
+                                <button type="button" class="seg-btn active" data-value="typical" aria-pressed="true">Typical</button>
+                                <button type="button" class="seg-btn" data-value="faster" aria-pressed="false">Faster</button>
                             </div>
-                            <p class="field-note">These options span one between-subject standard deviation from the source model (52 %CV on clearance), not a genotype test.</p>
+                            <p class="field-note" id="clearanceNote">These options span one between-subject standard deviation from the selected model (27 %CV in Olsson Gisleskog 2021; 52 %CV in Linakis 2017), not a genotype test.</p>
                         </div>
 
                         <details class="fold" id="advancedControls">
                             <summary>Advanced</summary>
                             <div class="fold-body">
-                                <div class="disabled-option">
-                                    <label class="switch-row is-disabled" for="showCotinine">
-                                        <input type="checkbox" id="showCotinine" disabled>
-                                        <span>Show cotinine curve</span>
-                                    </label>
-                                    <p class="field-note">Unavailable: the nicotine-to-cotinine conversion fraction is not settled by the source study, so the cotinine curve is not modeled.</p>
-                                </div>
+                                <label class="switch-row" for="showCotinine">
+                                    <input type="checkbox" id="showCotinine">
+                                    <span>Show cotinine curve (right axis)</span>
+                                </label>
+                                <p class="field-note" id="cotinineNote">Overlays primary metabolite plasma cotinine (ng/mL) on a secondary right axis. Olsson Gisleskog 2021 pairs with Benowitz &amp; Jacob (1994) 72% conversion and Hukkanen et al. (2005) cotinine CL (45 mL/min) and Vd (0.8 L/kg); Linakis 2017 uses its published Table 2 apparent cotinine parameters (CL3 = 4.07 L/h, V3 = 112 L).</p>
                             </div>
                         </details>
                     </div>
@@ -263,13 +274,17 @@ Last Updated: December 2026
                     </p>
 
                     <div class="chart-wrap" id="chartWrap">
-                        <canvas id="pkChart" width="800" height="400" role="img" aria-label="Modeled transdermal nicotine plasma concentration curve with wear band, patch-removed marker, bedtime marker, and 2.5 ng/mL assay limit reference line"></canvas>
+                        <canvas id="pkChart" width="800" height="400" role="img" aria-label="Modeled transdermal nicotine plasma concentration curve with wear band, patch-removed marker, bedtime marker, 2.5 ng/mL assay limit reference line, and optional cotinine curve"></canvas>
                     </div>
 
                     <div class="legend" id="chartLegend" aria-label="Chart legend">
                         <span class="legend-item">
                             <span class="swatch swatch-nicotine" aria-hidden="true"></span>
                             <span>Plasma nicotine</span>
+                        </span>
+                        <span class="legend-item" id="legendCotinine" hidden>
+                            <span class="swatch swatch-cotinine" aria-hidden="true"></span>
+                            <span>Plasma cotinine (right axis)</span>
                         </span>
                         <span class="legend-item">
                             <span class="swatch swatch-wear" aria-hidden="true"></span>
@@ -290,10 +305,10 @@ Last Updated: December 2026
                     </div>
 
                     <details class="fold explain-fold" id="longWearExplain">
-                        <summary>Why the curve stays flat on long wears (model behavior)</summary>
+                        <summary>How wear duration and skin depot behave across models</summary>
                         <div class="fold-body">
-                            <p><strong>This is a mathematical artifact of extrapolating a 4 h model, not real nicotine patch kinetics.</strong> During a real multi-hour patch wear, nicotine continues crossing the skin while the patch stays on, keeping plasma elevated until removal.</p>
-                            <p>Linakis et al. (2017) fitted a <strong>4 h</strong> wear experiment using a single Weibull absorption rate anchored to application time (<code>t = 0</code>, alpha = 3.72 h, beta = 1.53). Because that rate decays toward zero well before a long wear ends, nicotine delivered into the skin depot later in a long wear is not absorbed by this equation and stays stranded in the depot compartment.</p>
+                            <p><strong>Olsson Gisleskog et al. (2021) covers the full 1 to 16 h wear range.</strong> Its parallel first-order and zero-order patch release feeds three compartment-proportional skin transit compartments (<code>Ktr = 3.6 /h</code>, mean transit time 1.11 h), so plasma remains elevated while the patch stays on and the skin depot drains completely into blood after removal.</p>
+                            <p><strong>Linakis et al. (2017) was fitted to a 4 h wear only.</strong> Its Weibull absorption rate is anchored to application time (<code>t = 0</code>, alpha = 3.72 h, beta = 1.53), so past 8 h the rate decays toward zero before a long wear ends, stranding unabsorbed dose in the depot. That flat tail in Linakis mode is a mathematical extrapolation artifact, not real nicotine patch kinetics.</p>
                             <p class="explain-live" id="depotBalanceNote" aria-live="polite">—</p>
                         </div>
                     </details>
@@ -304,11 +319,12 @@ Last Updated: December 2026
                 <section class="sidebar-panel" aria-labelledby="howToReadHeading">
                     <h2 id="howToReadHeading">How to read this</h2>
                     <ul class="guide-list">
-                        <li><strong>Wear band:</strong> Shaded interval while the patch remains on the skin delivering the Higuchi-released bioavailable dose into the skin depot.</li>
-                        <li><strong>Patch removed marker:</strong> Marks removal time; unabsorbed nicotine remaining in the skin depot continues entering plasma afterward.</li>
+                        <li><strong>Published PK model:</strong> Compare Olsson Gisleskog 2021 (16 h patches, 3-compartment + skin transit) against Linakis 2017 (4 h matrix patch, Higuchi + Weibull). Models are kept separate and never pooled.</li>
+                        <li><strong>Wear band:</strong> Shaded interval while the patch remains on the skin delivering nicotine into the skin depot.</li>
+                        <li><strong>Patch removed marker:</strong> Marks removal time; unabsorbed nicotine in the skin depot continues entering plasma afterward.</li>
                         <li><strong>Bedtime marker:</strong> Marks your selected bedtime on the horizontal axis so you can read the modeled bedtime plasma level.</li>
-                        <li><strong>Assay limit (2.5 ng/mL):</strong> Lower limit of quantification of the source study's nicotine assay, shown as a measurement benchmark rather than a clinical threshold.</li>
-                        <li><strong>Nicotine clearance:</strong> Slower, Typical, and Faster span one between-subject standard deviation in clearance from the source study, not a genotype test.</li>
+                        <li><strong>Assay limit (2.5 ng/mL):</strong> Lower limit of quantification of the Linakis 2017 nicotine assay, shown as a measurement benchmark rather than a clinical threshold.</li>
+                        <li><strong>Cotinine curve:</strong> Enable in Advanced to overlay the longer-lived primary metabolite cotinine on the right axis.</li>
                     </ul>
                 </section>
 
@@ -316,10 +332,27 @@ Last Updated: December 2026
                     <details class="fold" id="modelAssumptions">
                         <summary>Model Assumptions &amp; Limitations</summary>
                         <div class="fold-body">
-                            <p><strong>Primary source:</strong> Parameters come from Linakis MW et al., "Population pharmacokinetic model of transdermal nicotine delivered from a matrix-type patch", <em>Br J Clin Pharmacol</em> 2017;83:2709-2717 (DOI 10.1111/bcp.13393), Table 2 and Methods. That study gave 25 adults a 7 mg/24 h Nicotine Transdermal System worn for 4 h, then removed, with plasma sampled to 28 h and a mean weight of 76.0 kg.</p>
-                            <p><strong>Release, absorption, and scaling:</strong> Released mass follows Higuchi root-time kinetics over the 24 h nominal period with 76.8% transdermal bioavailability, entering the skin depot at a constant rate during wear and absorbing out via a Weibull rate (alpha = 3.72 h, beta = 1.53). Apparent volume scales with weight (104 L at 76.0 kg, exponent 1.42); apparent clearance (90.4 L/h) is not weight-scaled, matching the source study.</p>
-                            <p><strong>Clearance spread and clamping:</strong> Slower (0.613x), Typical (1.000x), and Faster (1.631x) span one between-subject standard deviation from the paper's 52 %CV variability on clearance. Because the published Weibull rate depends only on time since application, this implementation clamps absorption to available depot mass so the depot never becomes negative; wear durations above 8 h extrapolate beyond the 4 h fitted wear period.</p>
-                            <p><strong>Assay limit and cotinine:</strong> The 2.5 ng/mL horizontal reference line is the lower limit of the source study's nicotine assay. The cotinine curve is disabled because the nicotine-to-cotinine conversion fraction is not settled by the source.</p>
+                            <p><strong>Olsson Gisleskog et al. (2021):</strong> Pooled population PK analysis of 930 healthy smokers across 29 studies (<em>Clin Pharmacokinet</em> 2021;60:541-561, PMC8016787). Uses a 3-compartment IV-anchored nicotine model (CL = 67.4 L/h, V1 = 117 L, Q2 = 38.6 L/h, V2 = 130 L, Q3 = 216 L/h, V3 = 53.4 L at 70 kg; allometric exponents 0.75 on flows and 1.0 on volumes; IIV CL = 27.0 %CV) paired with Table 6 transdermal parameters (F = 75.8%, Krel = 0.15 /h up to 7.1 h, zero-order release from 4.1 h until removal, Fr1 = 40.0% for Nicorette or 71.9% for Invisipatch, 3 skin transit compartments at Ktr = 3.6 /h).</p>
+                            <p><strong>Linakis et al. (2017):</strong> Population model of 25 adults wearing a 7 mg/24 h matrix patch for 4 h with sampling to 28 h and mean weight 76.0 kg (<em>Br J Clin Pharmacol</em> 2017;83:2709-2717). Uses Higuchi root-time release over 24 h, 76.8% bioavailability, Weibull absorption (alpha = 3.72 h, beta = 1.53), weight-scaled V2 (104 L, exponent 1.42), unscaled CL2 (90.4 L/h, 52 %CV), and a non-negative depot clamp. Wear durations above 8 h extrapolate past its 4 h fit.</p>
+                            <p><strong>Cotinine kinetics:</strong> In Olsson Gisleskog mode, cotinine uses Benowitz &amp; Jacob (1994) mean fractional conversion (72%, range 55-92%) with Hukkanen et al. (2005) clearance (45 mL/min = 2.70 L/h at 70 kg, allometrically scaled) and volume (0.8 L/kg), adjusted by molar mass ratio (176.22 / 162.23). In Linakis mode, cotinine uses Linakis Table 2 apparent parameters (CL3 = 4.07 L/h, V3 = 112 L).</p>
+                            <p><strong>Single-patch scope:</strong> Both models simulate a single patch application starting from zero baseline nicotine and cotinine; multi-day steady-state accumulation is not modeled here.</p>
+                        </div>
+                    </details>
+                </section>
+
+                <section class="sidebar-panel" aria-label="Sources and published benchmarks">
+                    <details class="fold" id="sourcesFold">
+                        <summary>Sources &amp; Published Benchmarks</summary>
+                        <div class="fold-body">
+                            <ul class="source-list">
+                                <li><strong>Olsson Gisleskog PO et al. (2021).</strong> Nicotine Population Pharmacokinetics in Healthy Smokers After Intravenous, Oral, Buccal and Transdermal Administration. <em>Clin Pharmacokinet</em> 60:541-561. DOI: 10.1007/s40262-020-00960-5 (PMC8016787).</li>
+                                <li><strong>Linakis MW et al. (2017).</strong> Population pharmacokinetic model of transdermal nicotine delivered from a matrix-type patch. <em>Br J Clin Pharmacol</em> 83:2709-2717. DOI: 10.1111/bcp.13393.</li>
+                                <li><strong>Benowitz NL, Jacob P 3rd (1994).</strong> Metabolism of nicotine to cotinine studied by a dual stable isotope method. <em>Clin Pharmacol Ther</em> 56(5):483-493. DOI: 10.1038/clpt.1994.169 (PMID 7955812). Mean conversion 72% (range 55-92%).</li>
+                                <li><strong>Hukkanen J, Jacob P 3rd, Benowitz NL (2005).</strong> Metabolism and Disposition Kinetics of Nicotine. <em>Pharmacol Rev</em> 57(1):79-115. DOI: 10.1124/pr.57.1.3. Cotinine CL ~45 mL/min, Vd ~0.8 L/kg.</li>
+                                <li><strong>Gupta SK, Benowitz NL et al. (1993).</strong> Bioavailability and absorption kinetics of nicotine following application of a transdermal system. <em>Br J Clin Pharmacol</em> 36(3):221-227. DOI: 10.1111/j.1365-2125.1993.tb04221.x (PMC1364642). Flip-flop benchmark: 2.0 h IV vs 2.8 h post-removal half-life, MAT 4.2 h, MIT 7.7 h.</li>
+                                <li><strong>Gorsline J, Gupta SK, Dye D, Rolf CN (1993).</strong> Steady-state pharmacokinetics and dose relationship of nicotine delivered from Nicoderm. <em>J Clin Pharmacol</em> 33(2):161-168. DOI: 10.1002/j.1552-4604.1993.tb03938.x (PMID 8440766). Linear dose proportionality across 7, 14, and 21 mg patches.</li>
+                                <li><strong>Fant RV et al. (2000).</strong> A pharmacokinetic crossover study to compare the absorption characteristics of three transdermal nicotine patches. <em>Pharmacol Biochem Behav</em> 67(3):479-486. DOI: 10.1016/s0091-3057(00)00399-3 (PMID 11164075).</li>
+                            </ul>
                         </div>
                     </details>
                 </section>
