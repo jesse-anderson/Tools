@@ -330,19 +330,20 @@ function renderAll() {
     if (depotEl) depotEl.textContent = result.metrics.depotAtRemovalMg.toFixed(2);
 
     if (latestEl && latestUnitEl) {
-        const latestHours = latestRemovalHours(params, ASSAY_LOQ_NG_PER_ML);
-        if (latestHours !== null) {
-            latestEl.textContent = formatClockTime(result.metrics.latestRemovalClockHour);
+        const latestClock = result.metrics.latestRemovalClockHour;
+        if (latestClock !== null) {
+            const latestHours = (((latestClock - params.applyHour) % 24) + 24) % 24;
+            latestEl.textContent = formatClockTime(latestClock);
             latestUnitEl.textContent = `local time (${formatHours(latestHours)} wear)`;
+        } else if (ASSAY_LOQ_NG_PER_ML < 0) {
+            latestEl.textContent = 'Not reachable';
+            latestUnitEl.textContent = `above ${ASSAY_LOQ_NG_PER_ML.toFixed(1)} ng/mL even at 0 h`;
+        } else if (result.metrics.bedtimeNgPerMl > ASSAY_LOQ_NG_PER_ML) {
+            latestEl.textContent = `Up to ${MAX_WEAR_HOURS} h`;
+            latestUnitEl.textContent = `<= ${ASSAY_LOQ_NG_PER_ML.toFixed(1)} ng/mL at ${MAX_WEAR_HOURS} h; above at current wear`;
         } else {
-            const zeroWearBedtime = simulate({ ...params, wearHours: 0 }).metrics.bedtimeNgPerMl;
-            if (zeroWearBedtime > ASSAY_LOQ_NG_PER_ML) {
-                latestEl.textContent = 'Not reachable';
-                latestUnitEl.textContent = `above ${ASSAY_LOQ_NG_PER_ML.toFixed(1)} ng/mL even at 0 h`;
-            } else {
-                latestEl.textContent = `Up to ${MAX_WEAR_HOURS} h`;
-                latestUnitEl.textContent = `already <= ${ASSAY_LOQ_NG_PER_ML.toFixed(1)} ng/mL across 0-${MAX_WEAR_HOURS} h`;
-            }
+            latestEl.textContent = `Up to ${MAX_WEAR_HOURS} h`;
+            latestUnitEl.textContent = `already <= ${ASSAY_LOQ_NG_PER_ML.toFixed(1)} ng/mL across 0-${MAX_WEAR_HOURS} h`;
         }
     }
 

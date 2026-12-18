@@ -102,8 +102,8 @@ function solveTrajectory(params) {
     const wearHours = Math.max(0, Number(params.wearHours));
     const weightKg = Number(params.weightKg);
     const clearanceMultiplier = Number(params.clearanceMultiplier);
-    const applyHour = Number(params.applyHour || 0);
-    const bedtimeHour = Number(params.bedtimeHour || 0);
+    const applyHour = Number(params.applyHour ?? 0);
+    const bedtimeHour = Number(params.bedtimeHour ?? 0);
 
     const v2 = V2_REF_L * Math.pow(weightKg / REFERENCE_WEIGHT_KG, WEIGHT_EXPONENT);
     const cl2 = CL2_REF_L_PER_H * clearanceMultiplier;
@@ -270,7 +270,7 @@ export function latestRemovalHours(params, targetNgPerMl) {
 export function simulate(params) {
     const result = solveTrajectory(params);
     const latestHours = latestRemovalHours(params, ASSAY_LOQ_NG_PER_ML);
-    const applyHour = Number(params.applyHour || 0);
+    const applyHour = Number(params.applyHour ?? 0);
     result.metrics.latestRemovalClockHour = latestHours === null
         ? null
         : (((applyHour + latestHours) % 24) + 24) % 24;

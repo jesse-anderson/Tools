@@ -228,6 +228,34 @@ test.describe('Nicotine Patch PK Lab engine', () => {
     expect(out.clSlow.bedtimeNgPerMl).toBeGreaterThan(out.clTypical.bedtimeNgPerMl);
     expect(out.clTypical.bedtimeNgPerMl).toBeGreaterThan(out.clFast.bedtimeNgPerMl);
   });
+
+  test('latestRemovalHours bisects within 0.01 h and returns null for boundary cases', async ({ page }) => {
+    await openTool(page);
+    const out = await page.evaluate(() => {
+      const api = window.NicotinePatchLab;
+      const base = {
+        patchMg: 21,
+        wearHours: 4,
+        weightKg: 76,
+        clearanceMultiplier: 1.0,
+        applyHour: 14,
+        bedtimeHour: 22
+      };
+      const solved = api.latestRemovalHours(base, 2.5);
+      const concAtSolved = api.simulate({ ...base, wearHours: solved }).metrics.bedtimeNgPerMl;
+      const concJustAbove = api.simulate({ ...base, wearHours: solved + 0.01 }).metrics.bedtimeNgPerMl;
+      const alreadyMet = api.latestRemovalHours({ ...base, patchMg: 7, applyHour: 7, bedtimeHour: 22 }, 2.5);
+      const impossible = api.latestRemovalHours(base, -1);
+      return { solved, concAtSolved, concJustAbove, alreadyMet, impossible };
+    });
+
+    expect(out.solved).toBeGreaterThan(0);
+    expect(out.solved).toBeLessThan(16);
+    expect(out.concAtSolved).toBeLessThanOrEqual(2.5);
+    expect(out.concJustAbove).toBeGreaterThan(2.5);
+    expect(out.alreadyMet).toBeNull();
+    expect(out.impossible).toBeNull();
+  });
 });
 
 test.describe('Nicotine Patch PK Lab page', () => {
@@ -246,6 +274,7 @@ test.describe('Nicotine Patch PK Lab page', () => {
     // Forbidden strings must appear nowhere on the page (including inside collapsed details).
     const fullText = await page.evaluate(() => document.body.textContent || '');
     expect(fullText).not.toContain('0.5 ng/mL');
+    expect(fullText).not.toContain('0.1 ng/mL');
     expect(fullText.toLowerCase()).not.toContain('sleep');
   });
 
@@ -272,8 +301,23 @@ test.describe('Nicotine Patch PK Lab page', () => {
     await expect(page.locator('#metricLatestRemoval')).toHaveText(/^\d{2}:\d{2}$/);
   });
 
-  test('disclaimer and page text clear WCAG AA in both themes', async ({ page }) => {
+  test('disclaimer carries all required legal clauses and clears WCAG AA in both themes', async ({ page }) => {
     await openTool(page);
+    await page.locator('#scopeDisclaimer').evaluate((el) => { el.open = true; });
+    const footer = page.locator('#scopeDisclaimer .disclaimer-footer');
+    for (const phrase of [
+      'No warranty',
+      'accepts no liability',
+      'You assume all risk',
+      'No professional relationship',
+      'Independent verification required',
+      'Consequential damages excluded',
+      'even if advised of the possibility',
+      'indemnify and hold',
+      'Severability'
+    ]) {
+      await expect(footer).toContainText(phrase);
+    }
     await expectContrastAA(
       page,
       '#scopeDisclaimer .disclaimer-title, #scopeDisclaimer .disclaimer-lead, ' +
