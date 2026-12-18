@@ -1,11 +1,12 @@
 <!DOCTYPE html>
 <!--
 ============================================
-NICOTINE PATCH PK LAB v0.1.0
+NICOTINE PATCH PK LAB v0.2.0
 ============================================
-Description: Educational transdermal nicotine patch pharmacokinetic lab
-scaffolding for exploring plasma nicotine, skin depot release, optional
-cotinine curve, CYP2A6 metabolism, and bedtime clearance across wear schedules.
+Description: Educational transdermal nicotine patch pharmacokinetic model
+based on Linakis MW et al., Br J Clin Pharmacol 2017;83:2709-2717
+(DOI 10.1111/bcp.13393), showing plasma nicotine, skin depot release,
+nicotine clearance variability, and the 2.5 ng/mL source assay limit.
 
 Dependencies: None (Vanilla JavaScript)
 Google Fonts (JetBrains Mono, Space Grotesk) loaded from CDN.
@@ -15,11 +16,13 @@ Repository: https://github.com/jesse-anderson/Tools
 License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
 
 Features:
-- Patch strength selection (7, 14, and 21 mg) and wear duration control
-- Application time and bedtime inputs with derived interval line
-- Body weight slider with kg/lb unit toggle and CYP2A6 metabolism categories
-- Advanced dermal transfer rate slider and optional cotinine curve toggle
-- Summary metric cards, accessible chart canvas, and legend
+- Higuchi root-time release and Weibull transdermal absorption solved with RK4
+- Patch strength selection (7, 14, and 21 mg) and 1 to 16 h wear slider
+- Extrapolation notice above 8 h wear beyond the 4 h source study period
+- Application and bedtime clocks with midnight-wrapping elapsed interval
+- Body weight scaling on apparent volume with kg/lb display toggle
+- Nicotine clearance levels spanning one between-subject SD (52 %CV)
+- Interactive canvas chart with wear band, removal, bedtime, and 2.5 ng/mL assay limit
 
 Last Updated: December 2026
 ============================================
@@ -28,12 +31,12 @@ Last Updated: December 2026
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, CYP2A6 metabolism, wear duration and bedtime clearance.">
+    <meta name="description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, nicotine clearance, wear duration and assay limit timing.">
     <link rel="canonical" href="https://tools.jesse-anderson.net/tools/nicotine-patch-lab.html">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools Hub">
     <meta property="og:title" content="Nicotine Patch PK Lab">
-    <meta property="og:description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, CYP2A6 metabolism, wear duration and bedtime clearance.">
+    <meta property="og:description" content="Transdermal nicotine patch pharmacokinetics lab: explore plasma nicotine, skin depot, nicotine clearance, wear duration and assay limit timing.">
     <meta property="og:url" content="https://tools.jesse-anderson.net/tools/nicotine-patch-lab.html">
     <meta name="twitter:card" content="summary">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
@@ -83,7 +86,7 @@ Last Updated: December 2026
                 </div>
                 <div>
                     <h1>Nicotine Patch PK Lab</h1>
-                    <p class="tagline">// TRANSDERMAL NICOTINE • SKIN DEPOT • CYP2A6 • CLEARANCE</p>
+                    <p class="tagline">// TRANSDERMAL NICOTINE • SKIN DEPOT • CLEARANCE • ASSAY LIMIT</p>
                 </div>
             </div>
         </header>
@@ -102,18 +105,18 @@ Last Updated: December 2026
                 <div class="disclaimer-body">
                     <div class="disclaimer-section">
                         <h3>What this tool actually models</h3>
-                        <p>An educational compartmental illustration of transdermal nicotine delivery, skin depot washout, optional cotinine trajectory, and bedtime clearance across patch strengths, wear duration, body weight, and CYP2A6 metabolism categories.</p>
-                        <p class="disclaimer-note">A simplified mathematical curve illustrates general behavior, not the concentration in any real person.</p>
+                        <p>An educational population pharmacokinetic model of transdermal nicotine delivery, skin depot washout, and bedtime plasma levels across patch strengths, wear duration, body weight, and nicotine clearance levels fitted in Linakis et al. (2017).</p>
+                        <p class="disclaimer-note">A simplified mathematical curve illustrates general population behavior, not the concentration in any real person.</p>
                     </div>
 
                     <div class="disclaimer-section">
                         <h3>Not checked, at all</h3>
                         <ul>
-                            <li><strong>Individual metabolism:</strong> CYP2A6 genetics, hepatic and renal function, age, sex, pregnancy, and body composition cause wide person-to-person variation in nicotine clearance.</li>
+                            <li><strong>Individual metabolism:</strong> Genetic variation in nicotine-metabolizing enzymes, hepatic and renal function, age, sex, pregnancy, and body composition cause wide person-to-person variation in nicotine clearance.</li>
                             <li><strong>Skin and application factors:</strong> Skin permeability, application site, skin temperature, exercise, sweating, and adhesive contact alter transdermal delivery and depot retention.</li>
                             <li><strong>Other nicotine sources and medicines:</strong> Smoking, vaping, gum, lozenges, pouches, concurrent medications, and enzyme inducers or inhibitors are outside the model.</li>
                             <li><strong>Product differences:</strong> Patch brands vary in backing, release membrane, total drug content, and residual nicotine left in a removed patch.</li>
-                            <li><strong>Clinical effects and safety:</strong> Modeled curves do not predict sleep disturbance, cardiovascular risk, nicotine toxicity, withdrawal symptoms, or clinical efficacy.</li>
+                            <li><strong>Clinical effects and safety:</strong> Modeled curves do not predict adverse effects, cardiovascular risk, nicotine toxicity, withdrawal symptoms, or clinical efficacy.</li>
                         </ul>
                         <p class="disclaimer-note">A low modeled curve at bedtime is not evidence that a patch is safe to wear, remove early, or combine with any other product.</p>
                     </div>
@@ -148,7 +151,7 @@ Last Updated: December 2026
                 <section class="panel controls-panel" aria-labelledby="controlsHeading">
                     <div class="panel-header">
                         <h2 id="controlsHeading">Patch &amp; Schedule Parameters</h2>
-                        <p>Configure patch strength, wear window, sleep timing, body weight, and metabolism category.</p>
+                        <p>Configure patch strength, wear duration, application and bedtime clocks, body weight, and nicotine clearance.</p>
                     </div>
 
                     <div class="controls-stack">
@@ -167,6 +170,7 @@ Last Updated: December 2026
                                 <output id="wearDurationValue" class="range-value" for="wearDuration" aria-live="polite">4 h</output>
                             </div>
                             <input type="range" id="wearDuration" min="1" max="16" step="0.5" value="4">
+                            <p class="extrapolation-warning" id="wearExtrapolationWarning" role="status" aria-live="polite" hidden>Extrapolation beyond source data: the source study fitted a 4 h wear period only, so durations above 8 h extrapolate beyond the data the model was built on.</p>
                         </div>
 
                         <div class="time-block">
@@ -201,28 +205,25 @@ Last Updated: December 2026
                         </div>
 
                         <div class="input-group">
-                            <span class="control-label" id="cyp2a6Label">CYP2A6 metabolism</span>
-                            <div class="segmented-control" id="cyp2a6Metabolism" role="group" aria-labelledby="cyp2a6Label">
-                                <button type="button" class="seg-btn" data-value="slow" aria-pressed="false">Slow</button>
-                                <button type="button" class="seg-btn active" data-value="normal" aria-pressed="true">Normal</button>
-                                <button type="button" class="seg-btn" data-value="fast" aria-pressed="false">Fast</button>
+                            <span class="control-label" id="clearanceLabel">Nicotine clearance</span>
+                            <div class="segmented-control" id="clearanceLevel" role="group" aria-labelledby="clearanceLabel">
+                                <button type="button" class="seg-btn" data-value="slower" data-multiplier="0.613" aria-pressed="false">Slower</button>
+                                <button type="button" class="seg-btn active" data-value="typical" data-multiplier="1.000" aria-pressed="true">Typical</button>
+                                <button type="button" class="seg-btn" data-value="faster" data-multiplier="1.631" aria-pressed="false">Faster</button>
                             </div>
+                            <p class="field-note">These options span one between-subject standard deviation from the source model (52 %CV on clearance), not a genotype test.</p>
                         </div>
 
                         <details class="fold" id="advancedControls">
                             <summary>Advanced</summary>
                             <div class="fold-body">
-                                <div class="input-group">
-                                    <div class="label-row">
-                                        <label for="dermalTransferRate">Dermal transfer rate</label>
-                                        <output id="dermalTransferRateValue" class="range-value" for="dermalTransferRate" aria-live="polite">0.25</output>
-                                    </div>
-                                    <input type="range" id="dermalTransferRate" min="0.18" max="0.35" step="0.01" value="0.25">
+                                <div class="disabled-option">
+                                    <label class="switch-row is-disabled" for="showCotinine">
+                                        <input type="checkbox" id="showCotinine" disabled>
+                                        <span>Show cotinine curve</span>
+                                    </label>
+                                    <p class="field-note">Unavailable: the nicotine-to-cotinine conversion fraction is not settled by the source study, so the cotinine curve is not modeled.</p>
                                 </div>
-                                <label class="switch-row" for="showCotinine">
-                                    <input type="checkbox" id="showCotinine">
-                                    <span>Show cotinine curve</span>
-                                </label>
                             </div>
                         </details>
                     </div>
@@ -231,7 +232,7 @@ Last Updated: December 2026
                 <section class="panel results-panel" aria-labelledby="resultsHeading">
                     <div class="panel-header">
                         <h2 id="resultsHeading">Plasma Concentration &amp; Clearance</h2>
-                        <p>Summary metrics and modeled time course from patch application through bedtime.</p>
+                        <p>Summary metrics and modeled time course from patch application through washout.</p>
                     </div>
 
                     <div class="summary-cards" id="summaryCards" aria-live="polite">
@@ -251,7 +252,7 @@ Last Updated: December 2026
                             <span class="summary-unit" id="metricSkinDepotUnit">mg</span>
                         </div>
                         <div class="summary-card">
-                            <span class="summary-label">Latest Removal for Bedtime Clearance</span>
+                            <span class="summary-label">Latest removal to reach the assay limit by bedtime</span>
                             <span class="summary-value" id="metricLatestRemoval">—</span>
                             <span class="summary-unit" id="metricLatestRemovalUnit">local time</span>
                         </div>
@@ -262,7 +263,7 @@ Last Updated: December 2026
                     </p>
 
                     <div class="chart-wrap" id="chartWrap">
-                        <canvas id="pkChart" width="800" height="400" role="img" aria-label="Modeled transdermal nicotine plasma concentration curve with wear band, patch-removed marker, bedtime marker, and reference lines"></canvas>
+                        <canvas id="pkChart" width="800" height="400" role="img" aria-label="Modeled transdermal nicotine plasma concentration curve with wear band, patch-removed marker, bedtime marker, and 2.5 ng/mL assay limit reference line"></canvas>
                     </div>
 
                     <div class="legend" id="chartLegend" aria-label="Chart legend">
@@ -282,13 +283,9 @@ Last Updated: December 2026
                             <span class="swatch swatch-bedtime" aria-hidden="true"></span>
                             <span>Bedtime</span>
                         </span>
-                        <span class="legend-item" id="legendRefUpper">
-                            <span class="swatch swatch-ref-upper" aria-hidden="true"></span>
-                            <span>Reference line 1</span>
-                        </span>
-                        <span class="legend-item" id="legendRefLower">
-                            <span class="swatch swatch-ref-lower" aria-hidden="true"></span>
-                            <span>Reference line 2</span>
+                        <span class="legend-item" id="legendAssayLoq">
+                            <span class="swatch swatch-ref-loq" aria-hidden="true"></span>
+                            <span>Assay limit (2.5 ng/mL, lower limit of source nicotine assay)</span>
                         </span>
                     </div>
                 </section>
@@ -298,11 +295,11 @@ Last Updated: December 2026
                 <section class="sidebar-panel" aria-labelledby="howToReadHeading">
                     <h2 id="howToReadHeading">How to read this</h2>
                     <ul class="guide-list">
-                        <li><strong>Wear band:</strong> Shaded interval while the patch remains on the skin delivering nicotine into the dermal depot.</li>
-                        <li><strong>Patch removed marker:</strong> Marks removal time; nicotine stored in the skin depot continues entering plasma before washout dominates.</li>
+                        <li><strong>Wear band:</strong> Shaded interval while the patch remains on the skin delivering the Higuchi-released bioavailable dose into the skin depot.</li>
+                        <li><strong>Patch removed marker:</strong> Marks removal time; unabsorbed nicotine remaining in the skin depot continues entering plasma afterward.</li>
                         <li><strong>Bedtime marker:</strong> Marks your selected bedtime on the horizontal axis so you can read the modeled bedtime plasma level.</li>
-                        <li><strong>Reference lines:</strong> Horizontal guide lines provided for visual comparison against the modeled curve.</li>
-                        <li><strong>Advanced options:</strong> Adjust the dermal transfer rate or overlay the optional cotinine metabolite curve.</li>
+                        <li><strong>Assay limit (2.5 ng/mL):</strong> Lower limit of quantification of the source study's nicotine assay, shown as a measurement benchmark rather than a clinical threshold.</li>
+                        <li><strong>Nicotine clearance:</strong> Slower, Typical, and Faster span one between-subject standard deviation in clearance from the source study, not a genotype test.</li>
                     </ul>
                 </section>
 
@@ -310,7 +307,10 @@ Last Updated: December 2026
                     <details class="fold" id="modelAssumptions">
                         <summary>Model Assumptions &amp; Limitations</summary>
                         <div class="fold-body">
-                            <p id="modelAssumptionsPlaceholder">Model assumptions, parameter sources, and limitations will be added with the pharmacokinetic engine.</p>
+                            <p><strong>Primary source:</strong> Parameters come from Linakis MW et al., "Population pharmacokinetic model of transdermal nicotine delivered from a matrix-type patch", <em>Br J Clin Pharmacol</em> 2017;83:2709-2717 (DOI 10.1111/bcp.13393), Table 2 and Methods. That study gave 25 adults a 7 mg/24 h Nicotine Transdermal System worn for 4 h, then removed, with plasma sampled to 28 h and a mean weight of 76.0 kg.</p>
+                            <p><strong>Release, absorption, and scaling:</strong> Released mass follows Higuchi root-time kinetics over the 24 h nominal period with 76.8% transdermal bioavailability, entering the skin depot at a constant rate during wear and absorbing out via a Weibull rate (alpha = 3.72 h, beta = 1.53). Apparent volume scales with weight (104 L at 76.0 kg, exponent 1.42); apparent clearance (90.4 L/h) is not weight-scaled, matching the source study.</p>
+                            <p><strong>Clearance spread and clamping:</strong> Slower (0.613x), Typical (1.000x), and Faster (1.631x) span one between-subject standard deviation from the paper's 52 %CV variability on clearance. Because the published Weibull rate depends only on time since application, this implementation clamps absorption to available depot mass so the depot never becomes negative; wear durations above 8 h extrapolate beyond the 4 h fitted wear period.</p>
+                            <p><strong>Assay limit and cotinine:</strong> The 2.5 ng/mL horizontal reference line is the lower limit of the source study's nicotine assay. The cotinine curve is disabled because the nicotine-to-cotinine conversion fraction is not settled by the source.</p>
                         </div>
                     </details>
                 </section>

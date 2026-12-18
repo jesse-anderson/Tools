@@ -10,22 +10,30 @@
     --npl-accent: var(--accent-biochemical);
     --npl-accent-soft: rgba(222, 112, 16, 0.16);
     --npl-nicotine: #f59e42;
-    --npl-wear: rgba(222, 112, 16, 0.24);
+    --npl-wear: rgba(222, 112, 16, 0.22);
     --npl-removed: #60a5fa;
     --npl-bedtime: #a78bfa;
-    --npl-ref-upper: #f87171;
-    --npl-ref-lower: #34d399;
+    --npl-ref-loq: #f87171;
+    --npl-grid: rgba(148, 163, 184, 0.18);
+    --npl-axis: rgba(148, 163, 184, 0.45);
+    --npl-chart-bg: var(--bg-secondary);
+    --npl-chart-text: var(--text-secondary);
+    --npl-chart-text-strong: var(--text-primary);
 }
 
 [data-theme="light"] .npl-page {
     --npl-accent: #c25806;
     --npl-accent-soft: rgba(194, 88, 6, 0.12);
     --npl-nicotine: #b45309;
-    --npl-wear: rgba(194, 88, 6, 0.2);
+    --npl-wear: rgba(194, 88, 6, 0.16);
     --npl-removed: #1d4ed8;
     --npl-bedtime: #6d28d9;
-    --npl-ref-upper: #b91c1c;
-    --npl-ref-lower: #047857;
+    --npl-ref-loq: #b91c1c;
+    --npl-grid: rgba(100, 116, 139, 0.2);
+    --npl-axis: rgba(71, 85, 105, 0.55);
+    --npl-chart-bg: var(--bg-secondary);
+    --npl-chart-text: var(--text-secondary);
+    --npl-chart-text-strong: var(--text-primary);
 }
 
 /* Ensure HTML hidden attribute overrides class display rules. */
@@ -109,6 +117,24 @@
     letter-spacing: normal;
     text-transform: none;
     color: var(--text-secondary);
+}
+
+.field-note {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.extrapolation-warning {
+    margin: 2px 0 0;
+    padding: 8px 12px;
+    border-left: 3px solid var(--accent-warning);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--accent-warning) 10%, var(--bg-secondary));
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--text-primary);
 }
 
 .label-row {
@@ -264,6 +290,12 @@
 }
 
 /* Checkbox row */
+.disabled-option {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
 .switch-row {
     display: flex;
     align-items: center;
@@ -279,6 +311,11 @@
     cursor: pointer;
 }
 
+.switch-row.is-disabled {
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
 .switch-row input[type="checkbox"] {
     width: 20px;
     height: 20px;
@@ -287,6 +324,10 @@
     flex-shrink: 0;
     accent-color: var(--npl-accent);
     cursor: pointer;
+}
+
+.switch-row input[type="checkbox"]:disabled {
+    cursor: not-allowed;
 }
 
 /* Collapsible folds (Advanced and Model Assumptions) */
@@ -347,6 +388,10 @@
     color: var(--text-secondary);
 }
 
+.fold-body strong {
+    color: var(--text-primary);
+}
+
 /* Summary cards */
 .summary-cards {
     display: grid;
@@ -375,7 +420,7 @@
 
 .summary-value {
     font-family: 'JetBrains Mono', monospace;
-    font-size: 1.5rem;
+    font-size: 1.375rem;
     font-weight: 700;
     line-height: 1.2;
     color: var(--text-primary);
@@ -386,6 +431,7 @@
 .summary-unit {
     font-family: 'JetBrains Mono', monospace;
     font-size: 0.75rem;
+    line-height: 1.35;
     color: var(--text-secondary);
 }
 
@@ -446,12 +492,8 @@
     border-top: 2px dashed var(--npl-bedtime);
 }
 
-.swatch-ref-upper {
-    border-top: 2px dotted var(--npl-ref-upper);
-}
-
-.swatch-ref-lower {
-    border-top: 2px dotted var(--npl-ref-lower);
+.swatch-ref-loq {
+    border-top: 2px dotted var(--npl-ref-loq);
 }
 
 /* Sidebar */
