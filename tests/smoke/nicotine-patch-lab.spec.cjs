@@ -131,12 +131,23 @@ test.describe('Nicotine Patch PK Lab engine', () => {
         bedtimeHour: 22
       });
       const pt15 = res.points.find((p) => Math.abs(p.timeHours - 15) < 1e-6);
+      const nearLoq = window.NicotinePatchLab.simulate({
+        patchMg: 7,
+        wearHours: 4,
+        weightKg: 201.5446,
+        clearanceMultiplier: 1.0,
+        applyHour: 7,
+        bedtimeHour: 22
+      }).metrics;
       return {
         peak: res.metrics.peakNgPerMl,
         timeToPeak: res.metrics.timeToPeakHours,
         depotAtRemoval: res.metrics.depotAtRemovalMg,
         conc15: pt15.concNgPerMl,
-        bedtime: res.metrics.bedtimeNgPerMl
+        bedtime: res.metrics.bedtimeNgPerMl,
+        hoursToBelowLoq: res.metrics.hoursToBelowLoq,
+        nearLoqHours: nearLoq.hoursToBelowLoq,
+        nearLoqPeakTime: nearLoq.timeToPeakHours
       };
     });
 
@@ -145,6 +156,10 @@ test.describe('Nicotine Patch PK Lab engine', () => {
     expectWithinPct(out.depotAtRemoval, 0.7180, 0.5);
     expectWithinPct(out.conc15, 0.0214, 0.5);
     expectWithinPct(out.bedtime, 0.0214, 0.5);
+    expect(out.hoursToBelowLoq).toBeGreaterThan(out.timeToPeak);
+    if (out.nearLoqHours !== null) {
+      expect(out.nearLoqHours).toBeGreaterThanOrEqual(out.nearLoqPeakTime);
+    }
   });
 
   test('6. Flip-flop: unabsorbed skin depot continues delivering after 4 h removal', async ({ page }) => {

@@ -211,7 +211,7 @@ function solveTrajectory(params) {
     const bedtimeNgPerMl = concentrationAtTime(points, bedtimeOffsetHours);
 
     let hoursToBelowLoq = null;
-    if (peakNgPerMl > ASSAY_LOQ_NG_PER_ML) {
+    if (points[peakIdx].concNgPerMl > ASSAY_LOQ_NG_PER_ML) {
         for (let i = peakIdx + 1; i < points.length; i++) {
             const curr = points[i];
             if (curr.concNgPerMl <= ASSAY_LOQ_NG_PER_ML) {
