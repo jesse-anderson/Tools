@@ -1,5 +1,6 @@
 // Loads the proprietary WASM clustering artifact and exposes Louvain, Leiden,
-// Girvan-Newman, agglomerative, walktrap, modularity, ARI, rewire, and connectivity.
+// Girvan-Newman, agglomerative, walktrap, spectral, label propagation, modularity,
+// ARI, rewire, and connectivity.
 
 let wasmModule = null;
 let initPromise = null;
@@ -75,6 +76,20 @@ export const engine = {
         return requireWasm().walktrap(n, toUint32(edges), steps >>> 0, Number(resolution));
     },
 
+    spectralKmeans(n, edges, k, seed, resolution) {
+        return requireWasm().spectralKmeans(
+            n,
+            toUint32(edges),
+            (k ?? 0) >>> 0,
+            seed >>> 0,
+            Number(resolution)
+        );
+    },
+
+    labelPropagation(n, edges, seed) {
+        return requireWasm().labelPropagation(n, toUint32(edges), seed >>> 0);
+    },
+
     runAlgorithm(algorithm, n, edges, seed, resolution, opts = {}) {
         if (algorithm === 'louvain') {
             return this.louvain(n, edges, seed, resolution);
@@ -97,6 +112,12 @@ export const engine = {
         }
         if (algorithm === 'walktrap') {
             return this.walktrap(n, edges, opts.steps ?? 4, resolution);
+        }
+        if (algorithm === 'spectral' || algorithm === 'spectral_kmeans') {
+            return this.spectralKmeans(n, edges, opts.k ?? 0, seed, resolution);
+        }
+        if (algorithm === 'label_propagation') {
+            return this.labelPropagation(n, edges, seed);
         }
         throw new Error(`Unsupported algorithm: ${algorithm}`);
     },
@@ -178,6 +199,31 @@ export const engine = {
         return JSON.parse(raw);
     },
 
+    spectralKmeansTrace(n, edges, k, seed, resolution, granularity = 1, maxFrames = 0) {
+        const raw = requireWasm().spectralKmeansTrace(
+            n,
+            toUint32(edges),
+            (k ?? 0) >>> 0,
+            seed >>> 0,
+            Number(resolution),
+            granularity >>> 0,
+            maxFrames >>> 0
+        );
+        return JSON.parse(raw);
+    },
+
+    labelPropagationTrace(n, edges, seed, resolution, granularity = 1, maxFrames = 0) {
+        const raw = requireWasm().labelPropagationTrace(
+            n,
+            toUint32(edges),
+            seed >>> 0,
+            Number(resolution),
+            granularity >>> 0,
+            maxFrames >>> 0
+        );
+        return JSON.parse(raw);
+    },
+
     runTrace(algorithm, n, edges, seed, resolution, granularity = 1, maxFrames = 0, opts = {}) {
         if (algorithm === 'louvain') {
             return this.louvainTrace(n, edges, seed, resolution, granularity, maxFrames);
@@ -202,6 +248,12 @@ export const engine = {
         }
         if (algorithm === 'walktrap') {
             return this.walktrapTrace(n, edges, opts.steps ?? 4, resolution, granularity, maxFrames);
+        }
+        if (algorithm === 'spectral' || algorithm === 'spectral_kmeans') {
+            return this.spectralKmeansTrace(n, edges, opts.k ?? 0, seed, resolution, granularity, maxFrames);
+        }
+        if (algorithm === 'label_propagation') {
+            return this.labelPropagationTrace(n, edges, seed, resolution, granularity, maxFrames);
         }
         throw new Error(`Unsupported algorithm: ${algorithm}`);
     }

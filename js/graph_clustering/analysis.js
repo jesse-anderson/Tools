@@ -19,6 +19,15 @@ export function isDeterministicAlgorithm(algorithm) {
     return algorithm === 'girvan_newman' || algorithm === 'agglomerative' || algorithm === 'walktrap';
 }
 
+export function isWorkerAlgorithm(algorithm) {
+    return isHierarchicalAlgorithm(algorithm) || algorithm === 'spectral';
+}
+
+export function formatConvergenceNotice(trace) {
+    if (!trace || trace.converged !== false) return '';
+    return 'Did not converge: label propagation stopped at the 100-sweep cap and the labels have not settled into a fixed point.';
+}
+
 export function girvanNewmanCapReason(edgeCount) {
     return `Girvan-Newman is disabled above ${GIRVAN_NEWMAN_MAX_EDGES} edges (this graph has ${edgeCount}) because recomputing edge betweenness after each removal grows with the square of the edge count, O(m^2 n).`;
 }
@@ -82,7 +91,7 @@ export function findDisconnectedCommunities(n, edges, membership) {
 
 // Run the selected algorithm across N deterministic seeds and measure pairwise ARI via WASM.
 // Deterministic methods skip the sweep and report determinism explicitly.
-export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1) {
+export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1, algoOpts = {}) {
     if (isDeterministicAlgorithm(algorithm)) {
         return {
             algorithm,
@@ -113,7 +122,7 @@ export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20
 
     for (let i = 0; i < count; i++) {
         const seed = start + i;
-        const membership = engine.runAlgorithm(algorithm, graph.n, graph.edges, seed, resolution);
+        const membership = engine.runAlgorithm(algorithm, graph.n, graph.edges, seed, resolution, algoOpts);
         partitions.push(membership);
         modularities.push(engine.modularity(graph.n, graph.edges, membership, resolution));
         communityCounts.push(countCommunities(membership));
@@ -184,6 +193,11 @@ export function defaultNullDraws(n, edgeCount, algorithm = 'leiden') {
         if (n > 180) return 3;
         if (n > 100) return 5;
         return 8;
+    }
+    if (algorithm === 'spectral') {
+        if (n > 100) return 2;
+        if (n > 60) return 3;
+        return 6;
     }
     if (edgeCount > 1500 || n > 300) return 3;
     if (edgeCount > 600 || n > 180) return 5;
