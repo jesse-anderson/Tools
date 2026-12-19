@@ -1,0 +1,7 @@
+{
+  "version": "0.1.0",
+  "build": "3b3544ba8ae9",
+  "sha256": "b7a5bd2c4bea8704bd95b9d9b30ecf901fd79bc81241fdfbc75bc565ae31ad9e",
+  "toolchain": "1.94.0-nightly, wasm-bindgen via wasm-pack, wasm-opt 117 -Oz",
+  "target": "wasm32-unknown-unknown, wasm-bindgen --target web"
+}
