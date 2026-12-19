@@ -547,7 +547,7 @@ Last Updated: December 2026
                                 <li>Start with every node as its own cluster.</li>
                                 <li>Merge the two closest clusters. If several pairs tie, merge the pair with the smallest cluster numbers first.</li>
                                 <li>Update the distance from the new cluster to every other: single linkage takes the closest pair of members, complete linkage the farthest pair, and average linkage the mean over all member pairs (weighted by cluster size).</li>
-                                <li>Repeat until one cluster remains. The merges form the dendrogram; the tool cuts it where Q is highest, or at the number of clusters you choose.</li>
+                                <li>Repeat until one cluster remains. The merges form the dendrogram. The tool cuts it where Q is highest, and you can move the cut.</li>
                             </ol>
                             <p>Single linkage tends to chain: one close pair at a time can string loosely related groups together. Complete linkage favors compact clusters. Ties matter here: on the 30-clique ring every pair of neighboring cliques is exactly as close as every other, and the tie order alone decides whether they merge in pairs or in a chain.</p>
                         </div>
@@ -561,7 +561,7 @@ Last Updated: December 2026
                                 <li>Give every node, and later every community, a profile: those t-step probabilities, each divided by the square root of the destination's degree so that hubs do not dominate. A community's profile is the size-weighted average of its members'.</li>
                                 <li>Start with every node as its own community. Only communities joined by at least one edge are candidates to merge.</li>
                                 <li>Merge the adjacent pair whose merge adds the least to the spread of profiles within communities: <code class="gc-step-code">(1/n) * (|C1| * |C2| / (|C1| + |C2|))</code> times the squared distance between their profiles.</li>
-                                <li>Repeat until no two communities share an edge. The merges form the dendrogram; the tool cuts it where Q is highest.</li>
+                                <li>Repeat until no two communities share an edge. The merges form the dendrogram. The tool cuts it where Q is highest, and you can move the cut.</li>
                             </ol>
                             <p>Walks of a few steps tend to stay inside a densely connected group, so nodes in the same group end up with similar profiles. Too short a walk sees only immediate neighbors; too long and the walker has forgotten where it started.</p>
                         </div>
@@ -572,11 +572,11 @@ Last Updated: December 2026
                         <div class="gc-step-section-body">
                             <ol>
                                 <li>Give every node a label of its own.</li>
-                                <li>In each sweep, visit the nodes in a fresh random order. Each node takes the label that is most common among its neighbors (counting edge weights). If several labels tie, it picks one of them at random. Changes take effect immediately, so nodes later in the same sweep see them.</li>
+                                <li>In each sweep, visit the nodes in a fresh random order. Each node takes the label that is most common among its neighbors. If several labels tie, it picks one of them at random. Changes take effect immediately, so nodes later in the same sweep see them.</li>
                                 <li>Stop when every node holds a label that is among its neighbors' most common labels (Raghavan's rule), or after 100 sweeps, in which case the tool says the run did not settle. In practice the rule ends runs within a few sweeps.</li>
                                 <li>The communities are the groups of nodes that share a label.</li>
                             </ol>
-                            <p>It optimizes no score, runs in roughly linear time, and its result depends heavily on the random order. On the karate club, two seeds can agree as little as ARI 0.18, and Q ranges from 0.13 to 0.42 over 50 seeds. That instability is what the seed-stability panel measures.</p>
+                            <p>It optimizes no score, runs in roughly linear time, and its result depends heavily on the random order. On the karate club, over 50 seeds, Q ranges from 0.13 to 0.42, and the least similar pair of runs agrees no better than chance (ARI -0.06). That instability is what the seed-stability panel measures.</p>
                         </div>
                     </details>
 
