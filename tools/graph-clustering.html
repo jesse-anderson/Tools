@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <!--
 ============================================
-GRAPH CLUSTERING (LOUVAIN, LEIDEN & GIRVAN-NEWMAN) v0.2.0
+GRAPH CLUSTERING (LOUVAIN, LEIDEN & HIERARCHICAL) v0.3.0
 ============================================
-Description: Interactive browser tool for Louvain, Leiden, and Girvan-Newman
-community detection with step-by-step trace playback, interactive dendrogram
-cutting, ARI seed-stability testing, degree-preserving null-model comparison,
-and internal community connectivity checks.
+Description: Interactive browser tool for Louvain, Leiden, Girvan-Newman,
+agglomerative, and Walktrap community detection with step-by-step trace
+playback, interactive dendrogram cutting, ARI seed-stability testing,
+degree-preserving null-model comparison, and internal connectivity checks.
 
 Dependencies:
 - graph_clustering_bg.wasm (the clustering engine, vendored in js/graph_clustering/WASM/)
@@ -27,10 +27,12 @@ Features:
   Badly-Connected Bridge demo, and a Planted Partition generator with mixing slider
 - Paste-your-own undirected edge list ("a,b" or "a b" per line)
 - Step-through trace playback (fine and coarse granularity) with modularity curve
-- Interactive Girvan-Newman dendrogram with draggable, keyboard-operable cut line
-- Pairwise ARI seed-stability analysis and histogram (deterministic notice for Girvan-Newman)
+- Interactive dendrogram with draggable, keyboard-operable cut line (Girvan-Newman,
+  agglomerative, and Walktrap)
+- Pairwise ARI seed-stability analysis and histogram (deterministic notice for
+  Girvan-Newman, agglomerative, and Walktrap)
 - Degree-preserving rewired null-model comparison
-- Internal community connectivity check contrasting Louvain, Leiden, and Girvan-Newman
+- Internal community connectivity checks across all five methods
 
 Last Updated: December 2026
 ============================================
@@ -39,16 +41,16 @@ Last Updated: December 2026
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Step through Louvain, Leiden, and Girvan-Newman graph clustering in your browser: dendrogram cut, modularity trace, ARI stability, and null models.">
+    <meta name="description" content="Step through Louvain, Leiden, Girvan-Newman, agglomerative, and Walktrap graph clustering in your browser: dendrogram cuts, ARI stability, and null models.">
     <link rel="canonical" href="https://tools.jesse-anderson.net/tools/graph-clustering.html">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools Hub">
-    <meta property="og:title" content="Graph Clustering (Louvain, Leiden &amp; Girvan-Newman)">
-    <meta property="og:description" content="Step through Louvain, Leiden, and Girvan-Newman graph clustering in your browser: dendrogram cut, modularity trace, ARI stability, and null models.">
+    <meta property="og:title" content="Graph Clustering (Louvain, Leiden &amp; Hierarchical)">
+    <meta property="og:description" content="Step through Louvain, Leiden, Girvan-Newman, agglomerative, and Walktrap graph clustering in your browser: dendrogram cuts, ARI stability, and null models.">
     <meta property="og:url" content="https://tools.jesse-anderson.net/tools/graph-clustering.html">
     <meta name="twitter:card" content="summary">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>Graph Clustering (Louvain, Leiden &amp; Girvan-Newman) | Tools Hub</title>
+    <title>Graph Clustering (Louvain, Leiden &amp; Hierarchical) | Tools Hub</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
