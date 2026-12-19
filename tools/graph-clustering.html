@@ -151,7 +151,10 @@ Last Updated: December 2026
                     <section class="gc-panel" aria-labelledby="algoPanelHeading">
                         <h2 class="gc-h2" id="algoPanelHeading">2. Algorithm &amp; Parameters</h2>
 
-                        <span class="gc-label">Algorithm</span>
+                        <div class="gc-row gc-row-between gc-algo-label-row">
+                            <span class="gc-label">Algorithm</span>
+                            <a class="gc-howto-link" id="algoHowToLink" href="#guide-leiden">How does this work?</a>
+                        </div>
                         <div class="gc-algo-groups" role="group" aria-label="Clustering algorithm">
                             <div class="gc-algo-group">
                                 <span class="gc-algo-group-label">Modularity</span>
@@ -479,6 +482,119 @@ Last Updated: December 2026
                     </article>
                 </div>
             </section>
+
+            <details class="gc-panel gc-step-guide" id="algoStepGuide">
+                <summary class="gc-step-guide-summary">How each algorithm works, step by step</summary>
+                <div class="gc-step-guide-body">
+                    <p class="gc-step-intro">Every method below either improves a score for the whole partition, or groups nodes by a distance computed from the graph. The score most of them use is modularity.</p>
+
+                    <details class="gc-step-section" id="guide-modularity">
+                        <summary class="gc-step-section-summary">Modularity, the score</summary>
+                        <div class="gc-step-section-body">
+                            <p>For a partition into communities, modularity is</p>
+                            <p class="gc-step-formula">Q = sum over communities c of [ L_c / m  -  gamma * (D_c / 2m)^2 ]</p>
+                            <p>where m is the number of edges, L_c the number of edges inside community c, D_c the total degree of its nodes, and gamma the resolution. The first term is the share of edges that fall inside communities. The second is the share you would expect if edges were rewired at random while every node kept its degree. Q is high when communities hold far more of their own edges than chance predicts. Putting every node in one community gives exactly 0 (at gamma 1). Raising gamma raises the penalty, so the best partition has smaller communities.</p>
+                        </div>
+                    </details>
+
+                    <details class="gc-step-section" id="guide-louvain">
+                        <summary class="gc-step-section-summary">Louvain (Blondel et al. 2008)</summary>
+                        <div class="gc-step-section-body">
+                            <ol>
+                                <li>Put every node in a community of its own.</li>
+                                <li>Visit the nodes in a random order fixed by the seed. For each node, work out how much Q would change if it left its community and joined each neighboring community. Move it to the community with the largest gain, if that gain is positive; otherwise leave it.</li>
+                                <li>Repeat the passes over all nodes until a full pass moves nobody.</li>
+                                <li>Aggregate: turn each community into one super-node. Edges between two communities become one weighted edge between their super-nodes; edges inside a community become a self-loop. Each super-node's degree equals the total degree of its members, so Q is unchanged by this step.</li>
+                                <li>Run steps 2 to 4 again on the smaller graph. Stop when a whole level moves nobody. The answer is the last level's communities, expanded back to the original nodes.</li>
+                            </ol>
+                            <p>Louvain can leave a community internally disconnected: a node that held a community together can move out in a later pass, and nothing goes back to check.</p>
+                        </div>
+                    </details>
+
+                    <details class="gc-step-section" id="guide-leiden">
+                        <summary class="gc-step-section-summary">Leiden (Traag, Waltman and van Eck 2019)</summary>
+                        <div class="gc-step-section-body">
+                            <ol>
+                                <li>Put every node in a community of its own.</li>
+                                <li>Local moving, as in Louvain, except that a node may also move into an empty community, that is, stand alone, when that is its best option.</li>
+                                <li>Refinement. Inside each community, start again from single nodes. Take each node that is still alone and is well connected to its community: it has at least as many edges into the rest of the community as gamma times its degree times the rest of the community's degree, divided by 2m, would predict. Merge it into one of the sub-communities of the same community that is itself well connected (same test) and that does not lower Q. When several qualify, pick one at random, with the chance growing exponentially with its gain in Q (randomness set by theta = 0.05). The result is a finer partition whose every part is connected.</li>
+                                <li>Aggregate the refined parts into super-nodes, as in Louvain step 4, but start the next level with the super-nodes grouped by the unrefined communities from step 2. A community can therefore still be split apart at a later level.</li>
+                                <li>Repeat until a level changes nothing.</li>
+                            </ol>
+                            <p>What this buys: every community Leiden returns is connected, and in fact well connected. On this tool's badly-connected sample, Louvain returned a disconnected community on 33 of 400 runs and Leiden on 0. What it does not buy: Leiden optimizes the same Q, so it has the same resolution limit.</p>
+                        </div>
+                    </details>
+
+                    <details class="gc-step-section" id="guide-girvan-newman">
+                        <summary class="gc-step-section-summary">Girvan-Newman (Girvan and Newman 2002; Newman and Girvan 2004)</summary>
+                        <div class="gc-step-section-body">
+                            <ol>
+                                <li>For every edge, compute its edge betweenness: over every pair of nodes, count the shortest paths between them that use the edge, splitting the count equally when a pair has several shortest paths. Edges that join groups carry many paths, because every path between the groups must cross one of them.</li>
+                                <li>Remove the edge with the highest betweenness. If several tie, remove the first in edge order.</li>
+                                <li>Recompute betweenness for the edges that remain. Removing an edge reroutes paths, so the old values are stale.</li>
+                                <li>Whenever a removal splits a connected piece in two, record the split and the Q of the pieces. The communities at any moment are the connected pieces that remain.</li>
+                                <li>Continue until no edges are left. The recorded splits form the dendrogram. The tool cuts it where Q is highest, and you can move the cut.</li>
+                            </ol>
+                            <p>Its communities are always connected, because they are connected pieces. It is slow: every removal recomputes all shortest paths, so the work grows roughly with the square of the edge count times the node count, which is why the tool caps it at 500 edges.</p>
+                        </div>
+                    </details>
+
+                    <details class="gc-step-section" id="guide-agglomerative">
+                        <summary class="gc-step-section-summary">Agglomerative clustering on shared neighbors</summary>
+                        <div class="gc-step-section-body">
+                            <ol>
+                                <li>For every pair of nodes, compare their closed neighborhoods, meaning the node itself plus its neighbors. Jaccard similarity is the number of shared members divided by the number in either. Cosine similarity is the number shared divided by the square root of the product of the two sizes. Distance is 1 minus similarity, so 0 means identical neighborhoods and 1 means none shared.</li>
+                                <li>Start with every node as its own cluster.</li>
+                                <li>Merge the two closest clusters. If several pairs tie, merge the pair with the smallest cluster numbers first.</li>
+                                <li>Update the distance from the new cluster to every other: single linkage takes the closest pair of members, complete linkage the farthest pair, and average linkage the mean over all member pairs (weighted by cluster size).</li>
+                                <li>Repeat until one cluster remains. The merges form the dendrogram; the tool cuts it where Q is highest, or at the number of clusters you choose.</li>
+                            </ol>
+                            <p>Single linkage tends to chain: one close pair at a time can string loosely related groups together. Complete linkage favors compact clusters. Ties matter here: on the 30-clique ring every pair of neighboring cliques is exactly as close as every other, and the tie order alone decides whether they merge in pairs or in a chain.</p>
+                        </div>
+                    </details>
+
+                    <details class="gc-step-section" id="guide-walktrap">
+                        <summary class="gc-step-section-summary">Walktrap (Pons and Latapy 2005)</summary>
+                        <div class="gc-step-section-body">
+                            <ol>
+                                <li>Imagine a walker who, at every step, moves to a neighbor chosen uniformly at random. For every node, compute the probability of being at each node after t steps (t is the walk length you set; 4 by default). This engine does not add a self-loop at every node, which the original program and igraph do, so its numbers differ from theirs.</li>
+                                <li>Give every node, and later every community, a profile: those t-step probabilities, each divided by the square root of the destination's degree so that hubs do not dominate. A community's profile is the size-weighted average of its members'.</li>
+                                <li>Start with every node as its own community. Only communities joined by at least one edge are candidates to merge.</li>
+                                <li>Merge the adjacent pair whose merge adds the least to the spread of profiles within communities: <code class="gc-step-code">(1/n) * (|C1| * |C2| / (|C1| + |C2|))</code> times the squared distance between their profiles.</li>
+                                <li>Repeat until no two communities share an edge. The merges form the dendrogram; the tool cuts it where Q is highest.</li>
+                            </ol>
+                            <p>Walks of a few steps tend to stay inside a densely connected group, so nodes in the same group end up with similar profiles. Too short a walk sees only immediate neighbors; too long and the walker has forgotten where it started.</p>
+                        </div>
+                    </details>
+
+                    <details class="gc-step-section" id="guide-label-propagation">
+                        <summary class="gc-step-section-summary">Label propagation (Raghavan, Albert and Kumara 2007)</summary>
+                        <div class="gc-step-section-body">
+                            <ol>
+                                <li>Give every node a label of its own.</li>
+                                <li>In each sweep, visit the nodes in a fresh random order. Each node takes the label that is most common among its neighbors (counting edge weights). If several labels tie, it picks one of them at random. Changes take effect immediately, so nodes later in the same sweep see them.</li>
+                                <li>Stop when every node holds a label that is among its neighbors' most common labels (Raghavan's rule), or after 100 sweeps, in which case the tool says the run did not settle. In practice the rule ends runs within a few sweeps.</li>
+                                <li>The communities are the groups of nodes that share a label.</li>
+                            </ol>
+                            <p>It optimizes no score, runs in roughly linear time, and its result depends heavily on the random order. On the karate club, two seeds can agree as little as ARI 0.18, and Q ranges from 0.13 to 0.42 over 50 seeds. That instability is what the seed-stability panel measures.</p>
+                        </div>
+                    </details>
+
+                    <details class="gc-step-section" id="guide-spectral">
+                        <summary class="gc-step-section-summary">Spectral clustering (Ng, Jordan and Weiss 2001)</summary>
+                        <div class="gc-step-section-body">
+                            <ol>
+                                <li>Build the normalized adjacency matrix <code class="gc-step-code">S = D^(-1/2) A D^(-1/2)</code>: each edge's entry divided by the square roots of its two endpoints' degrees.</li>
+                                <li>Compute the eigenvectors of S (this engine uses the Jacobi method) and take the k with the largest eigenvalues as columns. Each node becomes a point in k dimensions.</li>
+                                <li>Scale each node's point to unit length.</li>
+                                <li>Run k-means on the points ten times from different k-means++ starts, and keep the run whose points sit closest to their cluster centers.</li>
+                                <li>The k-means clusters are the communities.</li>
+                            </ol>
+                            <p>It is the only method here that needs k up front; if you leave k unset, the engine tries every k from 1 to 8 and keeps the one with the highest Q. Finding the eigenvectors takes time that grows with the cube of the node count, which is why the tool offers spectral only on graphs of up to 200 nodes. The picture of the embedding uses the second and third eigenvectors, because the first carries only degree information. Groups that are well separated in the graph land far apart in this picture, which is why k-means can find them.</p>
+                        </div>
+                    </details>
+                </div>
+            </details>
 
             <p class="disclaimer">
                 <strong>A graph partition is an optimization output, not a finding about the world.</strong>

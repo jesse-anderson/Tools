@@ -182,9 +182,34 @@
 .gc-btn:focus-visible,
 .gc-seg-btn:focus-visible,
 .gc-range:focus-visible,
-.gc-dendro-canvas:focus-visible {
+.gc-dendro-canvas:focus-visible,
+.gc-howto-link:focus-visible,
+.gc-step-guide-summary:focus-visible,
+.gc-step-section-summary:focus-visible {
     outline: 2px solid var(--accent-educational);
     outline-offset: 2px;
+}
+
+.gc-algo-label-row {
+    margin: 6px 0;
+    align-items: baseline;
+}
+
+.gc-algo-label-row .gc-label {
+    margin: 0;
+}
+
+.gc-howto-link {
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--gc-ok-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+}
+
+.gc-howto-link:hover {
+    color: var(--text-primary);
 }
 
 .gc-algo-groups {
@@ -795,6 +820,141 @@
     line-height: 1.55;
     color: var(--text-secondary);
     margin: 0;
+}
+
+/* Step-by-step algorithm walkthrough fold */
+.gc-step-guide-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    cursor: pointer;
+    list-style: none;
+    padding: 2px 0;
+    border-radius: 4px;
+}
+
+.gc-step-guide-summary::-webkit-details-marker,
+.gc-step-section-summary::-webkit-details-marker {
+    display: none;
+}
+
+.gc-step-guide-summary::after,
+.gc-step-section-summary::after {
+    content: '+';
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.gc-step-guide[open] > .gc-step-guide-summary::after,
+.gc-step-section[open] > .gc-step-section-summary::after {
+    content: '-';
+}
+
+.gc-step-guide-body {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color);
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.gc-step-intro {
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    max-width: 72ch;
+    margin: 0 0 4px;
+}
+
+.gc-step-section {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 10px 14px;
+    min-width: 0;
+    scroll-margin-top: 16px;
+}
+
+.gc-step-section[open] {
+    border-color: var(--border-hover);
+}
+
+.gc-step-section-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    cursor: pointer;
+    list-style: none;
+    padding: 2px 0;
+    border-radius: 4px;
+}
+
+.gc-step-section-body {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    max-width: 72ch;
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.gc-step-section-body p {
+    font-size: 0.88rem;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    margin: 0;
+}
+
+.gc-step-section-body ol {
+    margin: 0;
+    padding-left: 1.35rem;
+    display: grid;
+    gap: 8px;
+}
+
+.gc-step-section-body li {
+    font-size: 0.88rem;
+    line-height: 1.6;
+    color: var(--text-secondary);
+}
+
+.gc-step-section-body li::marker {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}
+
+.gc-step-section-body .gc-step-formula {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 10px 12px;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.gc-step-code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    overflow-wrap: break-word;
 }
 
 /* Licenses dialog */
