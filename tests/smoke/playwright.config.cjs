@@ -36,6 +36,7 @@ module.exports = defineConfig({
     'graph-playground-tools.spec.cjs',
     'graph-playground-import.spec.cjs',
     'graph-playground-samples.spec.cjs',
+    'graph-clustering.spec.cjs',
     'pdf-diff.spec.cjs',
     'ai-image-detector.spec.cjs',
     'toxicology-body-burden.spec.cjs',

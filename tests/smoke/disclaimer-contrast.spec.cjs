@@ -94,6 +94,7 @@ const TOOLS_WITH_DISCLAIMER_HEADINGS = [
   'graph-paper-generator',
   'lamport-timestamps',
   'graph-playground',
+  'graph-clustering',
   'markdown-preview',
   'productivity-timer',
   'token-throughput-visualizer',
