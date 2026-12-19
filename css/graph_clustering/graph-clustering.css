@@ -64,6 +64,10 @@
     font-size: 0.9rem;
 }
 
+.gc-banner.is-busy {
+    border-left: 3px solid var(--accent-educational);
+}
+
 .gc-banner.is-error {
     border-color: var(--accent-error);
     background: var(--gc-bad-bg);

@@ -177,6 +177,7 @@ Last Updated: December 2026
                             </div>
                         </div>
                         <p class="gc-cap-notice" id="gnCapNotice" role="status" hidden></p>
+                        <p class="gc-cap-notice" id="spectralCapNotice" role="status" hidden></p>
 
                         <div id="spectralControls" hidden>
                             <div class="gc-row gc-row-between">
@@ -470,7 +471,7 @@ Last Updated: December 2026
                     </article>
                     <article class="gc-guide-card">
                         <h3>Spectral Clustering: Eigenvector Embedding &amp; k-Means</h3>
-                        <p>Normalized spectral clustering (Ng, Jordan, and Weiss 2001) maps the graph into geometry before partitioning: it forms D<sup>-1/2</sup> A D<sup>-1/2</sup>, takes the top k eigenvectors, normalizes each node's row, and runs k-means++ (10 restarts, keeping the lowest inertia). Groups that are well separated in the graph land far apart in the eigenvector picture, which is why k-means can separate them. The 2D embedding view plots the second and third eigenvectors (the first carries degree information) and steps through k-means++ centroid picks and reassignments directly in that space. Spectral is the only method here that requires k; setting k to Automatic tries k = 1 to 8 and keeps the partition with highest modularity Q at the current resolution (picking k = 4, Q = 0.4198 on Zachary's Karate Club). It can struggle when node degrees are very uneven, and k-means does not guarantee internally connected communities.</p>
+                        <p>Normalized spectral clustering (Ng, Jordan, and Weiss 2001) maps the graph into geometry before partitioning: it forms D<sup>-1/2</sup> A D<sup>-1/2</sup>, takes the top k eigenvectors, normalizes each node's row, and runs k-means++ (10 restarts, keeping the lowest inertia). Groups that are well separated in the graph land far apart in the eigenvector picture, which is why k-means can separate them. The 2D embedding view plots the second and third eigenvectors (the first carries degree information) and steps through k-means++ centroid picks and reassignments directly in that space. Spectral is the only method here that requires k; setting k to Automatic tries k = 1 to 8 and keeps the partition with highest modularity Q at the current resolution (picking k = 4, Q = 0.4198 on Zachary's Karate Club). It can struggle when node degrees are very uneven, and k-means does not guarantee internally connected communities. Because dense eigendecomposition grows with the cube of the node count, O(n<sup>3</sup>), this tool caps Spectral at 200 nodes.</p>
                     </article>
                     <article class="gc-guide-card">
                         <h3>Label Propagation: Linear-Time Majority Voting</h3>

@@ -19,9 +19,13 @@ import {
     runNullModelComparison,
     formatNullVerdict,
     defaultNullDraws,
+    defaultSpectralStabilitySeeds,
     GIRVAN_NEWMAN_MAX_EDGES,
+    SPECTRAL_MAX_NODES,
     isGirvanNewmanAllowed,
+    isSpectralAllowed,
     girvanNewmanCapReason,
+    spectralCapReason,
     isHierarchicalAlgorithm,
     isDeterministicAlgorithm,
     isWorkerAlgorithm,
@@ -172,6 +176,7 @@ const state = {
     connected: true,
     disconnectedList: [],
     gnAllowed: true,
+    spectralAllowed: true,
     gnTraceBusy: false,
     gnStabilityBusy: false,
     gnNullBusy: false,
@@ -271,7 +276,7 @@ function collectDom() {
         'edgeListInput', 'applyCustomBtn', 'customStatus',
         'algoLouvain', 'algoLeiden', 'algoGirvanNewman', 'algoAgglomerative', 'algoWalktrap',
         'algoSpectral', 'algoLabelPropagation',
-        'gnCapNotice', 'spectralControls', 'spectralPickedK', 'spectralAutoCheck',
+        'gnCapNotice', 'spectralCapNotice', 'spectralControls', 'spectralPickedK', 'spectralAutoCheck',
         'spectralKSlider', 'spectralKInput', 'spectralKHint',
         'agglomerativeControls', 'aggMetricSelect', 'aggLinkageSelect',
         'walktrapControls', 'walktrapStepsSlider', 'walktrapStepsValue',
@@ -299,17 +304,39 @@ function collectDom() {
     }
 }
 
-function showBanner(msg, isError = false) {
+function showBanner(msg, isError = false, isBusy = false) {
     if (!dom.engineBanner) return;
     if (!msg) {
         dom.engineBanner.hidden = true;
         dom.engineBanner.textContent = '';
-        dom.engineBanner.classList.remove('is-error');
+        dom.engineBanner.classList.remove('is-error', 'is-busy');
         return;
     }
     dom.engineBanner.hidden = false;
     dom.engineBanner.textContent = msg;
     dom.engineBanner.classList.toggle('is-error', isError);
+    dom.engineBanner.classList.toggle('is-busy', isBusy && !isError);
+}
+
+function updateWorkerBanner() {
+    const algoLabel = ALGO_LABELS[state.algorithm] || state.algorithm;
+    if (state.gnTraceBusy) {
+        showBanner(`Working: running ${algoLabel} in background worker...`, false, true);
+        return;
+    }
+    if (state.gnStabilityBusy && state.gnNullBusy) {
+        showBanner(`Working: running ${algoLabel} ARI stability and null-model draws in background worker...`, false, true);
+        return;
+    }
+    if (state.gnStabilityBusy) {
+        showBanner(`Working: running ${algoLabel} ARI stability sweep in background worker...`, false, true);
+        return;
+    }
+    if (state.gnNullBusy) {
+        showBanner(`Working: running ${algoLabel} degree-matched null draws in background worker...`, false, true);
+        return;
+    }
+    showBanner('');
 }
 
 function stopPlayback() {
@@ -509,8 +536,27 @@ function updateGirvanNewmanCapUi() {
     }
 }
 
+function updateSpectralCapUi() {
+    const nodeCount = state.graph ? state.graph.n : 0;
+    const allowed = isSpectralAllowed(nodeCount);
+    state.spectralAllowed = allowed;
+
+    if (dom.algoSpectral) {
+        dom.algoSpectral.disabled = !allowed;
+        dom.algoSpectral.setAttribute('aria-disabled', String(!allowed));
+    }
+    if (dom.spectralCapNotice) {
+        dom.spectralCapNotice.hidden = allowed;
+        dom.spectralCapNotice.textContent = allowed ? '' : spectralCapReason(nodeCount);
+    }
+    if (!allowed && state.algorithm === 'spectral') {
+        setAlgorithmUi('leiden');
+    }
+}
+
 function syncControlsFromState() {
     updateGirvanNewmanCapUi();
+    updateSpectralCapUi();
     setAlgorithmUi(state.algorithm);
     if (dom.resolutionSlider) dom.resolutionSlider.value = String(state.resolution);
     if (dom.resolutionInput) dom.resolutionInput.value = String(state.resolution);
@@ -767,6 +813,7 @@ function runGnNullInWorker(token, nullSeed) {
     }
 
     const worker = ensureGnWorker();
+    updateWorkerBanner();
     worker.postMessage({
         type: 'runNullModel',
         requestId: token,
@@ -787,7 +834,7 @@ function runSpectralStabilityInWorker(token, explicitSeeds = null) {
     if (!g) return;
     const count = explicitSeeds !== null
         ? Math.max(2, Math.min(60, Math.round(explicitSeeds)))
-        : (g.n > 100 ? Math.min(state.stabilitySeeds, 4) : state.stabilitySeeds);
+        : defaultSpectralStabilitySeeds(g.n, state.stabilitySeeds);
 
     state.gnStabilityBusy = true;
     if (dom.runAriBtn) dom.runAriBtn.disabled = true;
@@ -798,6 +845,7 @@ function runSpectralStabilityInWorker(token, explicitSeeds = null) {
     if (dom.ariMax) dom.ariMax.textContent = '...';
     if (dom.ariPairs) dom.ariPairs.textContent = `Computing ${count} seeds in background worker...`;
     if (dom.ariVerdict) dom.ariVerdict.textContent = `Running Spectral across ${count} seeds in background worker...`;
+    updateWorkerBanner();
 
     const worker = ensureGnWorker();
     worker.postMessage({
@@ -836,7 +884,6 @@ function handleGnWorkerMessage(event) {
         const g = state.graph;
         const algo = msg.algorithm || state.algorithm;
         state.gnTraceBusy = false;
-        showBanner('');
 
         const rawTrace = msg.trace;
         const rawFrames = rawTrace.frames || [];
@@ -923,6 +970,7 @@ function handleGnWorkerMessage(event) {
             dom.runAriBtn.disabled = false;
         }
         renderStabilityResult(msg.stability);
+        updateWorkerBanner();
         checkIdle();
         return;
     }
@@ -931,6 +979,7 @@ function handleGnWorkerMessage(event) {
         state.gnNullBusy = false;
         if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
         renderNullModelResult(msg.nullModel);
+        updateWorkerBanner();
         checkIdle();
     }
 }
@@ -939,6 +988,7 @@ function runClustering() {
     if (!state.ready || !state.graph) return null;
     stopPlayback();
     updateGirvanNewmanCapUi();
+    updateSpectralCapUi();
 
     const g = state.graph;
 
@@ -958,9 +1008,10 @@ function runClustering() {
         state.gnNullBusy = false;
         state.nullModel = null;
         if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = true;
+        if (dom.runAriBtn && state.algorithm === 'spectral') dom.runAriBtn.disabled = true;
         if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = !isHier;
         if (dom.embeddingColumn) dom.embeddingColumn.hidden = state.algorithm !== 'spectral';
-        showBanner(`Running ${ALGO_LABELS[state.algorithm] || state.algorithm} in background worker...`);
+        updateWorkerBanner();
 
         const worker = ensureGnWorker();
         worker.postMessage({
@@ -1496,6 +1547,7 @@ function wireEvents() {
     });
 
     dom.algoSpectral?.addEventListener('click', () => {
+        if (!state.spectralAllowed) return;
         setAlgorithmUi('spectral');
         runClustering();
     });
@@ -1695,6 +1747,7 @@ const publicApi = {
         return whenIdle();
     },
     GIRVAN_NEWMAN_MAX_EDGES,
+    SPECTRAL_MAX_NODES,
     engine,
     SAMPLES: {
         karate: buildKarateGraph,
@@ -1714,6 +1767,7 @@ const publicApi = {
     hitTestEmbeddingNode,
     formatConvergenceNotice,
     defaultNullDraws,
+    defaultSpectralStabilitySeeds,
     runStability(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1, algoOpts = {}) {
         return runStabilityAnalysis(graph, algorithm, resolution, numSeeds, baseSeed, algoOpts);
     },
@@ -1732,7 +1786,6 @@ const publicApi = {
             || algoOpt === 'leiden'
             || algoOpt === 'agglomerative'
             || algoOpt === 'walktrap'
-            || algoOpt === 'spectral'
             || algoOpt === 'label_propagation'
         ) {
             setAlgorithmUi(algoOpt);
@@ -1745,6 +1798,15 @@ const publicApi = {
                 };
             }
             setAlgorithmUi('girvan_newman');
+        } else if (algoOpt === 'spectral') {
+            updateSpectralCapUi();
+            if (!state.spectralAllowed) {
+                return {
+                    skipped: true,
+                    reason: spectralCapReason(state.graph ? state.graph.n : 0)
+                };
+            }
+            setAlgorithmUi('spectral');
         }
         if (opts.resolution !== undefined) state.resolution = Number(opts.resolution);
         if (opts.seed !== undefined) state.seed = Math.max(1, Math.round(Number(opts.seed)));
@@ -1807,6 +1869,7 @@ const publicApi = {
             gnStabilityBusy: state.gnStabilityBusy,
             gnNullBusy: state.gnNullBusy,
             gnAllowed: state.gnAllowed,
+            spectralAllowed: state.spectralAllowed,
             algorithm: state.algorithm,
             seed: state.seed,
             resolution: state.resolution,
