@@ -22,7 +22,7 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
 (this page and its JavaScript; the WASM engine above is licensed separately)
 
 Features:
-- Built-in samples: Zachary's Karate Club, Ring of 6 Cliques (resolution limit),
+- Built-in samples: Zachary's Karate Club, Ring of 30 Cliques (resolution limit),
   Badly-Connected Bridge demo, and a Planted Partition generator with mixing slider
 - Paste-your-own undirected edge list ("a,b" or "a b" per line)
 - Step-through trace playback (fine and coarse granularity) with modularity curve
@@ -114,7 +114,7 @@ Last Updated: December 2026
                         <label class="gc-label" for="sampleSelect">Sample or custom edge list</label>
                         <select class="gc-select" id="sampleSelect">
                             <option value="karate">Zachary Karate Club (34 nodes)</option>
-                            <option value="ring_cliques">Ring of 6 Cliques (Resolution Limit)</option>
+                            <option value="ring_cliques">Ring of 30 Cliques (Resolution Limit)</option>
                             <option value="badly_connected">Badly-Connected Bridge Demo (39 nodes)</option>
                             <option value="planted">Planted Partition (Mixing Slider)</option>
                             <option value="custom">Paste Your Own Edge List</option>
@@ -325,11 +325,11 @@ Last Updated: December 2026
                     </article>
                     <article class="gc-guide-card">
                         <h3>Resolution Limit: Leiden Does Not Fix It</h3>
-                        <p>Leiden does not fix the resolution limit. The limit belongs to modularity itself (Fortunato &amp; Barthelemy 2007): below a scale set by total edge count, modularity assigns higher Q to merged small cliques than to separate ones regardless of optimizer. On the ring of 6 cliques of 6, both Louvain and Leiden merge adjacent cliques at low resolution (for example at 0.08; the exact modularity merge threshold for six K6 cliques is 2m / d_c^2 = 0.1875).</p>
+                        <p>Leiden does not fix the resolution limit. The limit belongs to modularity itself (Fortunato &amp; Barthelemy 2007), so a better optimizer cannot fix it. On the ring of 30 K5 cliques at &gamma; = 1.0, both Louvain and Leiden merge adjacent cliques and return roughly 15 to 18 communities instead of 30 because modularity scores the merged partition higher: 30 separate cliques score 289/330 (0.8758), while merging them in adjacent pairs scores 293/330 (0.8879). Raising &gamma; above 2m / d<sup>2</sup> (here 660/484, about 1.36) separates all 30 cliques, but a resolution high enough to resolve small communities splits large ones elsewhere, so the parameter moves the limit rather than removing it.</p>
                     </article>
                     <article class="gc-guide-card">
                         <h3>Seed Dependence &amp; ARI Stability</h3>
-                        <p>Both Louvain and Leiden visit nodes in a randomized order, so different random seeds can land in different local optima of modularity. Pairwise Adjusted Rand Index (ARI) across seeds tests whether the partition is consistent: high mean ARI indicates reproducible structure, while low mean ARI indicates arbitrary splits that should not be trusted.</p>
+                        <p>Both Louvain and Leiden visit nodes in a randomized order, so different random seeds can land in different local optima of modularity. Pairwise Adjusted Rand Index (ARI) across seeds tests whether the partition is consistent: high mean ARI indicates reproducible structure, while low mean ARI indicates that seeds disagree substantially and no single partition is well supported at this resolution.</p>
                     </article>
                     <article class="gc-guide-card">
                         <h3>Why Check a Rewired Null Model</h3>

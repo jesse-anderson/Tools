@@ -136,7 +136,9 @@ export function drawGraphCanvas(canvas, options) {
             ? Math.min(12.5, minDim * 0.032)
             : graph.n <= 100
                 ? Math.min(9.5, minDim * 0.024)
-                : 6.5;
+                : graph.n <= 200
+                    ? Math.min(4.8, minDim * 0.013)
+                    : 3.5;
 
     const m = graph.edges.length / 2;
 
@@ -256,7 +258,7 @@ export function hitTestNode(canvas, graph, clientX, clientY) {
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
     const pad = Math.max(24, Math.min(40, Math.min(rect.width, rect.height) * 0.08));
-    const hitRadius = graph.n <= 45 ? 16 : 12;
+    const hitRadius = graph.n <= 45 ? 16 : graph.n <= 100 ? 12 : 9;
     let best = -1;
     let bestDist2 = hitRadius * hitRadius;
 

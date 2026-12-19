@@ -173,15 +173,25 @@ export function buildKarateGraph() {
 }
 
 export function buildRingOfCliquesGraph() {
-    const numCliques = 6;
-    const cliqueSize = 6;
+    // Classic Fortunato and Barthelemy (2007) resolution-limit graph: 30 K5 cliques
+    // joined in a ring by single bridges (150 nodes, 330 edges, merge threshold 660/484).
+    const numCliques = 30;
+    const cliqueSize = 5;
     const n = numCliques * cliqueSize;
     const edgeList = [];
     const planted = new Uint32Array(n);
     const positions = new Array(n);
 
-    const ringRadius = 0.68;
-    const cliqueRadius = 0.21;
+    const ringRadius = 0.85;
+    const cliqueRadius = 0.055;
+    // Place node 0 facing the previous clique and node 1 facing the next so bridges do not cross cliques.
+    const localOffsets = [
+        (-2 * Math.PI) / 5,
+        (2 * Math.PI) / 5,
+        0,
+        (4 * Math.PI) / 5,
+        (-4 * Math.PI) / 5
+    ];
 
     for (let c = 0; c < numCliques; c++) {
         const base = c * cliqueSize;
@@ -192,7 +202,7 @@ export function buildRingOfCliquesGraph() {
         for (let i = 0; i < cliqueSize; i++) {
             const node = base + i;
             planted[node] = c;
-            const localAngle = ringAngle + (2 * Math.PI * i) / cliqueSize;
+            const localAngle = ringAngle + localOffsets[i];
             positions[node] = {
                 x: cx + Math.cos(localAngle) * cliqueRadius,
                 y: cy + Math.sin(localAngle) * cliqueRadius
@@ -201,20 +211,20 @@ export function buildRingOfCliquesGraph() {
                 edgeList.push(base + i, base + j);
             }
         }
-        // Single bridge edge to the next clique using distinct endpoints so bridge degrees are uniform.
+        // Single bridge edge to the next clique using distinct endpoints so each clique has degree sum 22.
         edgeList.push(base + 1, ((c + 1) % numCliques) * cliqueSize);
     }
 
     return {
         id: 'ring_cliques',
-        name: 'Ring of 6 Cliques (Resolution Limit)',
+        name: 'Ring of 30 Cliques (Resolution Limit)',
         n,
         edges: new Uint32Array(edgeList),
         labels: Array.from({ length: n }, (_, i) => String(i)),
         planted,
-        plantedLabel: '6 planted K6 cliques',
-        description: '36 nodes, 96 edges: six K6 cliques joined by single bridges. At low resolution (for example 0.08), modularity merges adjacent cliques under both Louvain and Leiden; raising resolution to 1.0 resolves all 6 cliques.',
-        recommended: { algorithm: 'leiden', resolution: 0.08, seed: 1 },
+        plantedLabel: '30 planted K5 cliques',
+        description: '150 nodes, 330 edges: thirty K5 cliques joined in a ring by single bridges (Fortunato and Barthelemy 2007). At gamma = 1.0, both Louvain and Leiden merge adjacent cliques; raising gamma above 1.36 (660/484) resolves all 30 cliques.',
+        recommended: { algorithm: 'leiden', resolution: 1.0, seed: 1 },
         positions: normalizePositions(positions)
     };
 }
@@ -436,7 +446,7 @@ export function parseEdgeList(text) {
 
 export const SAMPLES = [
     { id: 'karate', label: 'Zachary Karate Club (34 nodes)', build: () => buildKarateGraph() },
-    { id: 'ring_cliques', label: 'Ring of 6 Cliques of 6 (Resolution Limit)', build: () => buildRingOfCliquesGraph() },
+    { id: 'ring_cliques', label: 'Ring of 30 Cliques (Resolution Limit)', build: () => buildRingOfCliquesGraph() },
     { id: 'badly_connected', label: 'Badly-Connected Bridge Demo (39 nodes)', build: () => buildBadlyConnectedGraph() },
     { id: 'planted', label: 'Planted Partition (Mixing Slider)', build: (opts) => buildPlantedPartitionGraph(opts?.mixing ?? 0.15, opts?.graphSeed ?? 7) }
 ];
