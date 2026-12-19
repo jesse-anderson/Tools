@@ -458,6 +458,7 @@ test('live UI drives Spectral 2D embedding, k-means stepping, linked hover, auto
   await expect(specCard).toContainText('eigenvector');
   await expect(specCard).toContainText('k-means');
   await expect(specCard).toContainText('uneven');
+  await expect(specCard).toContainText('200 nodes');
 
   const lpaCard = page.locator('.gc-guide-card', { hasText: 'Label Propagation' });
   await expect(lpaCard).toHaveCount(1);
@@ -493,6 +494,105 @@ test('live UI drives Spectral 2D embedding, k-means stepping, linked hover, auto
     expect(b.width).toBeGreaterThan(60);
     expect(b.clipped).toBe(false);
   }
+
+  expect(runtimeErrors).toEqual([]);
+});
+
+test('graphs over the 200-node cap disable Spectral with an explicit explanation, while graphs under it run with budgeted sweeps and working status', async ({ page, baseURL }) => {
+  const runtimeErrors = [];
+  page.on('pageerror', (err) => runtimeErrors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') runtimeErrors.push(msg.text());
+  });
+
+  await openReady(page, baseURL);
+
+  // Start on Spectral on Karate to also exercise fallback when loading an oversized graph.
+  await page.click('#algoSpectral');
+  await waitForIdle(page);
+  await expect(page.locator('#embeddingColumn')).toBeVisible();
+  await expect(page.locator('#spectralCapNotice')).toBeHidden();
+
+  // 1. Just over the 200-node cap: 205-node cycle (205 nodes, 205 edges).
+  const overLines = [];
+  for (let i = 0; i < 205; i++) {
+    overLines.push(`${i},${(i + 1) % 205}`);
+  }
+  await page.selectOption('#sampleSelect', 'custom');
+  await page.fill('#edgeListInput', overLines.join('\n'));
+  await page.click('#applyCustomBtn');
+
+  const specBtn = page.locator('#algoSpectral');
+  await expect(specBtn).toBeVisible();
+  await expect(specBtn).toBeDisabled();
+  await expect(specBtn).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#spectralCapNotice')).toBeVisible();
+  await expect(page.locator('#spectralCapNotice')).toContainText('200 nodes');
+  await expect(page.locator('#spectralCapNotice')).toContainText('205');
+  await expect(page.locator('#spectralCapNotice')).toContainText('cube of the node count');
+  await expect(page.locator('#embeddingColumn')).toBeHidden();
+
+  const cappedState = await page.evaluate(() => {
+    const api = window.GraphClustering;
+    const skipped = api.setParams({ algorithm: 'spectral' });
+    const st = api.getState();
+    return {
+      maxNodes: api.SPECTRAL_MAX_NODES,
+      algorithm: st.algorithm,
+      spectralAllowed: st.spectralAllowed,
+      skipped
+    };
+  });
+  expect(cappedState.maxNodes).toBe(200);
+  expect(cappedState.algorithm).toBe('leiden');
+  expect(cappedState.spectralAllowed).toBe(false);
+  expect(cappedState.skipped.skipped).toBe(true);
+  expect(cappedState.skipped.reason).toContain('200 nodes');
+
+  // 2. Under the 200-node cap: 25 K5 cliques in a ring (125 nodes, 275 edges).
+  const underLines = [];
+  for (let c = 0; c < 25; c++) {
+    const base = c * 5;
+    for (let i = 0; i < 5; i++) {
+      for (let j = i + 1; j < 5; j++) {
+        underLines.push(`${base + i},${base + j}`);
+      }
+    }
+    underLines.push(`${base + 1},${((c + 1) % 25) * 5}`);
+  }
+  await page.fill('#edgeListInput', underLines.join('\n'));
+  await page.click('#applyCustomBtn');
+
+  await expect(specBtn).toBeEnabled();
+  await expect(page.locator('#spectralCapNotice')).toBeHidden();
+
+  // Trigger Spectral: verify working banner appears during worker execution and clears on idle.
+  await page.click('#algoSpectral');
+  await expect(page.locator('#engineBanner')).toBeVisible();
+  await expect(page.locator('#engineBanner')).toContainText('Working:');
+  await waitForIdle(page, 25_000);
+  await expect(page.locator('#engineBanner')).toBeHidden();
+
+  const underResult = await page.evaluate(() => {
+    const st = window.GraphClustering.getState();
+    return {
+      algorithm: st.algorithm,
+      spectralAllowed: st.spectralAllowed,
+      embLen: st.trace?.embedding?.length || 0,
+      ariSeeds: st.stability?.numSeeds || 0,
+      ariPairs: st.stability?.pairCount || 0,
+      nullDraws: st.nullModel?.numDraws || 0
+    };
+  });
+  expect(underResult.algorithm).toBe('spectral');
+  expect(underResult.spectralAllowed).toBe(true);
+  expect(underResult.embLen).toBe(125);
+  expect(underResult.ariSeeds).toBe(4);
+  expect(underResult.ariPairs).toBe(6);
+  expect(underResult.nullDraws).toBe(2);
+  await expect(page.locator('#embeddingColumn')).toBeVisible();
+  await expect(page.locator('#ariPairs')).toContainText('4 seeds (6 pairs)');
+  await expect(page.locator('#nullDrawsMeta')).toHaveText('2 rewired draws');
 
   expect(runtimeErrors).toEqual([]);
 });
