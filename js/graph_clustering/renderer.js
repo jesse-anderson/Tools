@@ -23,7 +23,7 @@ export function getCommunityColor(commId, light = isLightTheme()) {
     return palette[idx];
 }
 
-function readThemeColors() {
+export function readThemeColors() {
     const style = getComputedStyle(document.documentElement);
     const get = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
     const light = isLightTheme();
@@ -37,8 +37,10 @@ function readThemeColors() {
         accent: get('--accent-educational', light ? '#16a34a' : '#22c55e'),
         focus: get('--gc-focus', light ? '#b45309' : '#fbbf24'),
         danger: get('--accent-error', light ? '#dc2626' : '#ef4444'),
+        mutedBranch: light ? 'rgba(71, 85, 105, 0.52)' : 'rgba(161, 161, 170, 0.52)',
         edgeIntra: light ? 'rgba(15, 23, 42, 0.34)' : 'rgba(226, 232, 240, 0.28)',
         edgeInter: light ? 'rgba(100, 116, 139, 0.24)' : 'rgba(148, 163, 184, 0.16)',
+        edgeRemoved: light ? 'rgba(148, 163, 184, 0.18)' : 'rgba(148, 163, 184, 0.11)',
         nodeTextOnFill: '#ffffff',
         nodeTextOnFillLight: '#0f172a'
     };
@@ -110,6 +112,7 @@ export function drawGraphCanvas(canvas, options) {
         membership,
         focusNodes = [],
         focusEdges = [],
+        removedEdges = [],
         disconnectedCommunities = new Set(),
         hoverNode = -1,
         showLabels = true
@@ -127,6 +130,7 @@ export function drawGraphCanvas(canvas, options) {
     const coords = graph.positions.map((p) => worldToScreen(p, width, height, pad));
     const focusNodeSet = new Set(focusNodes || []);
     const focusEdgeSet = buildFocusEdgeSet(focusEdges);
+    const removedEdgeSet = buildFocusEdgeSet(removedEdges);
 
     // Choose node radius cleanly based on graph size and canvas size.
     const minDim = Math.min(width, height);
@@ -142,6 +146,25 @@ export function drawGraphCanvas(canvas, options) {
 
     const m = graph.edges.length / 2;
 
+    // 0. Previously removed edges (Girvan-Newman) drawn faintly as ghosted dotted lines.
+    if (removedEdgeSet.size > 0) {
+        ctx.save();
+        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = theme.edgeRemoved;
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        for (let e = 0; e < m; e++) {
+            const u = graph.edges[e * 2];
+            const v = graph.edges[e * 2 + 1];
+            const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+            if (!removedEdgeSet.has(key) || focusEdgeSet.has(key)) continue;
+            ctx.moveTo(coords[u].x, coords[u].y);
+            ctx.lineTo(coords[v].x, coords[v].y);
+        }
+        ctx.stroke();
+        ctx.restore();
+    }
+
     // 1. Inter-community edges (subtler so clusters pop).
     ctx.save();
     ctx.lineWidth = 1.1;
@@ -152,7 +175,7 @@ export function drawGraphCanvas(canvas, options) {
         const u = graph.edges[e * 2];
         const v = graph.edges[e * 2 + 1];
         const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
-        if (focusEdgeSet.has(key)) continue;
+        if (focusEdgeSet.has(key) || removedEdgeSet.has(key)) continue;
         if (membership && membership[u] === membership[v]) continue;
         ctx.moveTo(coords[u].x, coords[u].y);
         ctx.lineTo(coords[v].x, coords[v].y);
@@ -169,7 +192,7 @@ export function drawGraphCanvas(canvas, options) {
         const u = graph.edges[e * 2];
         const v = graph.edges[e * 2 + 1];
         const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
-        if (focusEdgeSet.has(key)) continue;
+        if (focusEdgeSet.has(key) || removedEdgeSet.has(key)) continue;
         if (!membership || membership[u] !== membership[v]) continue;
         ctx.moveTo(coords[u].x, coords[u].y);
         ctx.lineTo(coords[v].x, coords[v].y);

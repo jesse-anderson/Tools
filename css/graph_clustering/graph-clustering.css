@@ -1,4 +1,4 @@
-/* Graph Clustering (Louvain & Leiden) styles.
+/* Graph Clustering (Louvain, Leiden & Girvan-Newman) styles.
    Uses only tool-namespaced --gc-* custom properties so shared.css theme tokens remain intact. */
 
 :root {
@@ -15,6 +15,8 @@
     --gc-refine-text: #34d399;
     --gc-agg-bg: rgba(167, 139, 250, 0.16);
     --gc-agg-text: #c4b5fd;
+    --gc-split-bg: rgba(251, 191, 36, 0.16);
+    --gc-split-text: #fbbf24;
 }
 
 [data-theme="light"] {
@@ -31,6 +33,8 @@
     --gc-refine-text: #047857;
     --gc-agg-bg: rgba(124, 58, 237, 0.11);
     --gc-agg-text: #6d28d9;
+    --gc-split-bg: rgba(180, 83, 9, 0.12);
+    --gc-split-text: #b45309;
 }
 
 [hidden] {
@@ -173,38 +177,61 @@
 .gc-textarea:focus-visible,
 .gc-btn:focus-visible,
 .gc-seg-btn:focus-visible,
-.gc-range:focus-visible {
+.gc-range:focus-visible,
+.gc-dendro-canvas:focus-visible {
     outline: 2px solid var(--accent-educational);
     outline-offset: 2px;
 }
 
 .gc-seg {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
 }
 
 .gc-seg-btn {
     min-height: 38px;
-    padding: 6px 12px;
+    padding: 6px 8px;
     border-radius: 6px;
     border: 1px solid var(--border-color);
     background: var(--bg-secondary);
     color: var(--text-primary);
     font-family: 'Space Grotesk', system-ui, sans-serif;
-    font-size: 0.9rem;
+    font-size: 0.84rem;
     font-weight: 600;
+    line-height: 1.2;
     cursor: pointer;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.gc-seg-btn:hover {
+.gc-seg-btn:hover:not(:disabled) {
     border-color: var(--accent-educational);
+}
+
+.gc-seg-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 .gc-seg-btn.is-active {
     background: var(--accent-educational-dim);
     border-color: var(--accent-educational);
+}
+
+.gc-cap-notice {
+    margin: 8px 0 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border-left: 3px solid var(--gc-focus);
+    background: var(--gc-focus-dim);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.gc-input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 .gc-row {
@@ -482,6 +509,16 @@
     color: var(--gc-agg-text);
 }
 
+.gc-phase-badge[data-phase="remove_edge"] {
+    background: var(--gc-phase-bg);
+    color: var(--gc-phase-text);
+}
+
+.gc-phase-badge[data-phase="split"] {
+    background: var(--gc-split-bg);
+    color: var(--gc-split-text);
+}
+
 .gc-phase-badge[data-phase="done"] {
     background: var(--gc-ok-bg);
     color: var(--gc-ok-text);
@@ -543,6 +580,46 @@
     display: block;
     width: 100%;
     height: 76px;
+}
+
+/* Dendrogram panel */
+.gc-dendro-wrap {
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--gc-canvas-bg);
+}
+
+.gc-dendro-canvas {
+    display: block;
+    width: 100%;
+    height: 290px;
+    cursor: ns-resize;
+    touch-action: none;
+}
+
+.gc-deterministic-note {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--accent-educational);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-top: 8px;
+}
+
+.gc-deterministic-note p {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+}
+
+.gc-deterministic-note p + p {
+    margin-top: 8px;
+}
+
+.gc-deterministic-note strong {
+    color: var(--text-primary);
 }
 
 /* Diagnostics row: ARI stability + Null model */
@@ -615,6 +692,10 @@
     padding: 12px 14px;
 }
 
+.gc-guide-card-wide {
+    grid-column: 1 / -1;
+}
+
 .gc-guide-card h3 {
     font-size: 0.94rem;
     font-weight: 700;
@@ -674,6 +755,10 @@
 @media (max-width: 768px) {
     .gc-canvas {
         height: 320px;
+    }
+
+    .gc-dendro-canvas {
+        height: 240px;
     }
 
     .gc-stats {

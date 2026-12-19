@@ -1,11 +1,12 @@
 <!DOCTYPE html>
 <!--
 ============================================
-GRAPH CLUSTERING (LOUVAIN & LEIDEN) v0.1.0
+GRAPH CLUSTERING (LOUVAIN, LEIDEN & GIRVAN-NEWMAN) v0.2.0
 ============================================
-Description: Interactive browser tool for Louvain and Leiden community detection
-with step-by-step trace playback, ARI seed-stability testing, degree-preserving
-null-model comparison, and internal community connectivity checks.
+Description: Interactive browser tool for Louvain, Leiden, and Girvan-Newman
+community detection with step-by-step trace playback, interactive dendrogram
+cutting, ARI seed-stability testing, degree-preserving null-model comparison,
+and internal community connectivity checks.
 
 Dependencies:
 - graph_clustering_bg.wasm (the clustering engine, vendored in js/graph_clustering/WASM/)
@@ -26,9 +27,10 @@ Features:
   Badly-Connected Bridge demo, and a Planted Partition generator with mixing slider
 - Paste-your-own undirected edge list ("a,b" or "a b" per line)
 - Step-through trace playback (fine and coarse granularity) with modularity curve
-- Pairwise ARI seed-stability analysis and histogram
+- Interactive Girvan-Newman dendrogram with draggable, keyboard-operable cut line
+- Pairwise ARI seed-stability analysis and histogram (deterministic notice for Girvan-Newman)
 - Degree-preserving rewired null-model comparison
-- Internal community connectivity check contrasting Louvain and Leiden
+- Internal community connectivity check contrasting Louvain, Leiden, and Girvan-Newman
 
 Last Updated: December 2026
 ============================================
@@ -37,16 +39,16 @@ Last Updated: December 2026
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Step through Louvain and Leiden graph clustering in your browser: trace modularity, ARI seed stability, rewired null models, and connectivity.">
+    <meta name="description" content="Step through Louvain, Leiden, and Girvan-Newman graph clustering in your browser: dendrogram cut, modularity trace, ARI stability, and null models.">
     <link rel="canonical" href="https://tools.jesse-anderson.net/tools/graph-clustering.html">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools Hub">
-    <meta property="og:title" content="Graph Clustering (Louvain &amp; Leiden)">
-    <meta property="og:description" content="Step through Louvain and Leiden graph clustering in your browser: trace modularity, ARI seed stability, rewired null models, and connectivity.">
+    <meta property="og:title" content="Graph Clustering (Louvain, Leiden &amp; Girvan-Newman)">
+    <meta property="og:description" content="Step through Louvain, Leiden, and Girvan-Newman graph clustering in your browser: dendrogram cut, modularity trace, ARI stability, and null models.">
     <meta property="og:url" content="https://tools.jesse-anderson.net/tools/graph-clustering.html">
     <meta name="twitter:card" content="summary">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>Graph Clustering (Louvain &amp; Leiden) | Tools Hub</title>
+    <title>Graph Clustering (Louvain, Leiden &amp; Girvan-Newman) | Tools Hub</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -95,7 +97,7 @@ Last Updated: December 2026
                 </div>
                 <div>
                     <h1>Graph Clustering</h1>
-                    <p class="tagline">// LOUVAIN &bull; LEIDEN &bull; TRACE &bull; ARI &bull; NULL MODEL</p>
+                    <p class="tagline">// LOUVAIN &bull; LEIDEN &bull; GIRVAN-NEWMAN &bull; DENDROGRAM &bull; ARI &bull; NULL MODEL</p>
                 </div>
             </div>
         </header>
@@ -148,7 +150,9 @@ Last Updated: December 2026
                         <div class="gc-seg" role="group" aria-label="Clustering algorithm">
                             <button type="button" class="gc-seg-btn" id="algoLouvain" aria-pressed="false">Louvain</button>
                             <button type="button" class="gc-seg-btn is-active" id="algoLeiden" aria-pressed="true">Leiden</button>
+                            <button type="button" class="gc-seg-btn" id="algoGirvanNewman" aria-pressed="false">Girvan-Newman</button>
                         </div>
+                        <p class="gc-cap-notice" id="gnCapNotice" role="status" hidden></p>
 
                         <label class="gc-label" for="resolutionSlider">Resolution (&gamma;)</label>
                         <div class="gc-field-pair">
@@ -160,12 +164,13 @@ Last Updated: December 2026
                             <div>
                                 <label class="gc-label" for="seedInput">Random seed</label>
                                 <input class="gc-input gc-input-mono" type="number" id="seedInput" min="1" max="999999" step="1" value="1">
+                                <p class="gc-hint" id="seedHint" hidden>Deterministic (no seed).</p>
                             </div>
                             <div>
                                 <label class="gc-label" for="granularitySelect">Trace detail</label>
                                 <select class="gc-select" id="granularitySelect">
-                                    <option value="1" selected>Fine (node moves)</option>
-                                    <option value="0">Coarse (passes)</option>
+                                    <option value="1" id="granFineOpt" selected>Fine (node moves)</option>
+                                    <option value="0" id="granCoarseOpt">Coarse (passes)</option>
                                 </select>
                             </div>
                         </div>
@@ -248,11 +253,26 @@ Last Updated: December 2026
                         </div>
                     </div>
 
+                    <section class="gc-panel" id="dendrogramPanel" aria-labelledby="dendrogramHeading" hidden>
+                        <div class="gc-panel-head">
+                            <h2 class="gc-h2" id="dendrogramHeading">Dendrogram &amp; Cut Level</h2>
+                            <div class="gc-row">
+                                <span class="gc-meta" id="dendroCutMeta">--</span>
+                                <button type="button" class="gc-btn gc-btn-small" id="resetBestCutBtn" disabled>Reset to best Q</button>
+                            </div>
+                        </div>
+
+                        <div class="gc-dendro-wrap">
+                            <canvas class="gc-dendro-canvas" id="dendrogramCanvas" aria-label="Dendrogram cut level"></canvas>
+                        </div>
+                        <div class="gc-hover-bar" id="dendroReadout">Drag the cut line or focus the dendrogram and press Up/Down arrows (Home/End for extremes, B for best Q).</div>
+                    </section>
+
                     <div class="gc-diagnostics">
                         <section class="gc-panel" aria-labelledby="ariHeading">
                             <div class="gc-panel-head">
                                 <h2 class="gc-h2" id="ariHeading">ARI Seed Stability</h2>
-                                <div class="gc-row">
+                                <div class="gc-row" id="ariControls">
                                     <label class="gc-seed-inline" for="ariSeedsInput">
                                         Seeds
                                         <input class="gc-input gc-input-mono" type="number" id="ariSeedsInput" min="2" max="60" step="1" value="20">
@@ -261,30 +281,37 @@ Last Updated: December 2026
                                 </div>
                             </div>
 
-                            <div class="gc-mini-stats">
-                                <div class="gc-mini-stat">
-                                    <span class="gc-mini-label">Mean ARI</span>
-                                    <span class="gc-mini-val" id="ariMean">--</span>
-                                </div>
-                                <div class="gc-mini-stat">
-                                    <span class="gc-mini-label">Min ARI</span>
-                                    <span class="gc-mini-val" id="ariMin">--</span>
-                                </div>
-                                <div class="gc-mini-stat">
-                                    <span class="gc-mini-label">Max ARI</span>
-                                    <span class="gc-mini-val" id="ariMax">--</span>
-                                </div>
+                            <div class="gc-deterministic-note" id="ariDeterministicNote" hidden>
+                                <p><strong>Deterministic algorithm (no random seed).</strong></p>
+                                <p>Girvan-Newman always removes edges in the same order on a given graph, so seed-to-seed ARI is 1.0 by construction rather than an empirical stability measurement. Every returned community is also connected by construction.</p>
                             </div>
 
-                            <div class="gc-row gc-row-between">
-                                <span class="gc-meta" id="ariPairs">--</span>
-                                <span class="gc-pill status-ok" id="ariDisconnected">--</span>
-                            </div>
+                            <div id="ariSweepBody">
+                                <div class="gc-mini-stats">
+                                    <div class="gc-mini-stat">
+                                        <span class="gc-mini-label">Mean ARI</span>
+                                        <span class="gc-mini-val" id="ariMean">--</span>
+                                    </div>
+                                    <div class="gc-mini-stat">
+                                        <span class="gc-mini-label">Min ARI</span>
+                                        <span class="gc-mini-val" id="ariMin">--</span>
+                                    </div>
+                                    <div class="gc-mini-stat">
+                                        <span class="gc-mini-label">Max ARI</span>
+                                        <span class="gc-mini-val" id="ariMax">--</span>
+                                    </div>
+                                </div>
 
-                            <div class="gc-chart-wrap gc-row-tight">
-                                <canvas class="gc-hist-canvas" id="ariHistogram" aria-label="Pairwise ARI distribution histogram"></canvas>
+                                <div class="gc-row gc-row-between">
+                                    <span class="gc-meta" id="ariPairs">--</span>
+                                    <span class="gc-pill status-ok" id="ariDisconnected">--</span>
+                                </div>
+
+                                <div class="gc-chart-wrap gc-row-tight">
+                                    <canvas class="gc-hist-canvas" id="ariHistogram" aria-label="Pairwise ARI distribution histogram"></canvas>
+                                </div>
+                                <p class="gc-hint" id="ariVerdict"></p>
                             </div>
-                            <p class="gc-hint" id="ariVerdict"></p>
                         </section>
 
                         <section class="gc-panel" aria-labelledby="nullHeading">
@@ -323,7 +350,7 @@ Last Updated: December 2026
             </div>
 
             <section class="gc-panel" aria-labelledby="guideHeading">
-                <h2 class="gc-h2" id="guideHeading">What Louvain and Leiden Actually Guarantee</h2>
+                <h2 class="gc-h2" id="guideHeading">How These Algorithms Work and What They Guarantee</h2>
                 <div class="gc-guide-grid">
                     <article class="gc-guide-card">
                         <h3>Connectivity: Why Leiden Refines</h3>
@@ -341,12 +368,16 @@ Last Updated: December 2026
                         <h3>Why Check a Rewired Null Model</h3>
                         <p>Modularity maximization finds positive Q even on random graphs. Rewiring edges while preserving every node's exact degree sequence creates a matched null graph with no planted groups. A raw Q of 0.40 carries little weight if the degree-matched null scores 0.38 under the same algorithm and resolution.</p>
                     </article>
+                    <article class="gc-guide-card gc-guide-card-wide">
+                        <h3>Girvan-Newman: Divisive Hierarchy &amp; Dendrogram</h3>
+                        <p>Girvan-Newman (Girvan and Newman 2002; Newman and Girvan 2004) works top-down rather than greedily merging nodes. It computes edge betweenness (the share of shortest paths passing through each edge, which peaks on bridges between groups), removes the highest-betweenness edge, recomputes all edge betweenness scores, and repeats until no edges remain. At every split, the communities are the connected components that remain, so every community is internally connected by construction. Reading the full split hierarchy produces a dendrogram that the engine cuts where modularity Q is highest. Because that cut still optimizes Q, it inherits modularity's resolution limit: on the 30-clique ring at &gamma; = 1.0 it merges cliques into 16 communities (Q = 0.8871) just as Louvain and Leiden do, and separates all 30 cliques once &gamma; rises above 660/484. On Zachary's Karate Club at &gamma; = 1.0, its best-Q cut has 5 communities (Q = 0.4013), while its first 2-way split (after 11 edge removals, sizes 15 and 19) differs from the bundled 1977 club split at two nodes (0-indexed nodes 2 and 8, ARI = 0.7717). Because recomputing betweenness after every edge removal costs O(m<sup>2</sup>n), this tool caps Girvan-Newman at 500 edges; it is included to teach divisive clustering and dendrogram cuts rather than as a practical choice on large graphs.</p>
+                    </article>
                 </div>
             </section>
 
             <p class="disclaimer">
                 <strong>A graph partition is an optimization output, not a finding about the world.</strong>
-                Finding communities in a graph does not establish that those groups mean anything about the system the graph came from. Modularity is subject to the resolution limit under both Louvain and Leiden, results vary with random seed and resolution parameter, and random graphs routinely yield nonzero modularity. Everything runs locally in your browser in WebAssembly and sends no data anywhere. Provided as-is, without warranty, and used at your own risk. The <a href="../tools.html#siteDisclaimer">site-wide notice</a> carries the full terms.
+                Finding communities in a graph does not establish that those groups mean anything about the system the graph came from. Modularity is subject to the resolution limit across Louvain, Leiden, and Girvan-Newman, results vary with algorithm, resolution parameter, and random seed (for randomized methods), and random graphs routinely yield nonzero modularity. Everything runs locally in your browser in WebAssembly and sends no data anywhere. Provided as-is, without warranty, and used at your own risk. The <a href="../tools.html#siteDisclaimer">site-wide notice</a> carries the full terms.
             </p>
 
             <div class="gc-row">

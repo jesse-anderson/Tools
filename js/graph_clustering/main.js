@@ -17,7 +17,11 @@ import {
     findDisconnectedCommunities,
     runStabilityAnalysis,
     runNullModelComparison,
-    formatNullVerdict
+    formatNullVerdict,
+    defaultNullDraws,
+    GIRVAN_NEWMAN_MAX_EDGES,
+    isGirvanNewmanAllowed,
+    girvanNewmanCapReason
 } from './analysis.js';
 import {
     drawGraphCanvas,
@@ -25,8 +29,16 @@ import {
     drawAriHistogram,
     drawNullComparisonChart,
     hitTestNode,
-    screenToWorld
+    screenToWorld,
+    readThemeColors,
+    getCommunityColor
 } from './renderer.js';
+import { buildGirvanNewmanDendrogram } from './gn-dendrogram.js';
+import {
+    createDendrogramController,
+    layoutDendrogramTree,
+    cutDendrogramAtLevel
+} from '../algo_viz_common/dendrogram.js';
 
 const PHASE_INFO = {
     init: 'Every node starts in its own singleton community.',
@@ -35,8 +47,22 @@ const PHASE_INFO = {
     refine: 'Leiden refinement: splitting communities into connected subcommunities.',
     refine_merge: 'Leiden refinement merge: building connected subcommunities.',
     aggregate: 'Graph aggregation: collapsing communities into super-nodes for the next level.',
+    remove_edge: 'Removing the remaining edge with the highest shortest-path betweenness.',
+    split: 'Edge removal disconnected a component, creating a new level in the dendrogram.',
     done: 'Converged: no further aggregation improves modularity.'
 };
+
+function getPhaseInfo(phase, algorithm) {
+    if (algorithm === 'girvan_newman') {
+        if (phase === 'init') {
+            return 'Starts with the graph\'s connected components before any edges are removed.';
+        }
+        if (phase === 'done') {
+            return 'Finished removing edges and selected the dendrogram cut with highest modularity Q.';
+        }
+    }
+    return PHASE_INFO[phase] || '';
+}
 
 const FINE_TRACE_CAP_NODE_THRESHOLD = 80;
 const FINE_TRACE_MAX_FRAMES = 400;
@@ -63,6 +89,12 @@ const state = {
     directCommunities: 0,
     connected: true,
     disconnectedList: [],
+    gnAllowed: true,
+    gnTraceBusy: false,
+    gnNullBusy: false,
+    dendrogram: null,
+    activeCut: null,
+    dendroHover: null,
     stability: null,
     nullModel: null,
     playing: false,
@@ -74,6 +106,53 @@ const state = {
 };
 
 const dom = {};
+let dendroCtrl = null;
+let gnWorker = null;
+let gnRunToken = 0;
+let idleWaiters = [];
+
+function checkIdle() {
+    if (!state.gnTraceBusy && !state.gnNullBusy && idleWaiters.length) {
+        const waiters = idleWaiters.splice(0, idleWaiters.length);
+        for (const resolve of waiters) resolve();
+    }
+}
+
+function whenIdle() {
+    if (!state.gnTraceBusy && !state.gnNullBusy) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        idleWaiters.push(resolve);
+    });
+}
+
+function cancelPendingGnWorker() {
+    gnRunToken++;
+    if ((state.gnTraceBusy || state.gnNullBusy) && gnWorker) {
+        gnWorker.terminate();
+        gnWorker = null;
+    }
+    state.gnTraceBusy = false;
+    state.gnNullBusy = false;
+    if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
+    showBanner('');
+    checkIdle();
+}
+
+function ensureGnWorker() {
+    if (gnWorker) return gnWorker;
+    gnWorker = new Worker(new URL('./gn-worker.js', import.meta.url), { type: 'module' });
+    gnWorker.addEventListener('message', handleGnWorkerMessage);
+    gnWorker.addEventListener('error', (err) => {
+        state.gnTraceBusy = false;
+        state.gnNullBusy = false;
+        if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
+        showBanner(`Girvan-Newman worker failed: ${err.message || 'unknown error'}`, true);
+        checkIdle();
+    });
+    return gnWorker;
+}
 
 function $(id) {
     return document.getElementById(id);
@@ -84,15 +163,19 @@ function collectDom() {
         'engineBanner', 'sampleSelect', 'sampleDescription', 'mixingControls',
         'mixingSlider', 'mixingValue', 'newPlantedBtn', 'customControls',
         'edgeListInput', 'applyCustomBtn', 'customStatus',
-        'algoLouvain', 'algoLeiden', 'resolutionSlider', 'resolutionInput',
-        'seedInput', 'granularitySelect', 'runBtn', 'showLabelsCheck',
+        'algoLouvain', 'algoLeiden', 'algoGirvanNewman', 'gnCapNotice',
+        'resolutionSlider', 'resolutionInput',
+        'seedInput', 'seedHint', 'granularitySelect', 'granFineOpt', 'granCoarseOpt',
+        'runBtn', 'showLabelsCheck',
         'graphCanvas', 'graphMeta', 'hoverReadout',
         'stepStartBtn', 'stepBackBtn', 'playPauseBtn', 'stepForwardBtn',
         'stepEndBtn', 'speedSelect', 'traceScrubber', 'stepCounter',
         'phaseBadge', 'phaseExplain', 'frameNote', 'frameMetric', 'traceCapNotice',
         'modularityChart',
+        'dendrogramPanel', 'dendrogramCanvas', 'dendroCutMeta', 'resetBestCutBtn', 'dendroReadout',
         'metricQ', 'metricK', 'metricConnected', 'connectivityDetail',
         'plantedAriRow', 'metricPlantedAri',
+        'ariControls', 'ariDeterministicNote', 'ariSweepBody',
         'ariSeedsInput', 'runAriBtn', 'ariMean', 'ariMin', 'ariMax',
         'ariPairs', 'ariDisconnected', 'ariVerdict', 'ariHistogram',
         'nullRealQ', 'nullRewiredQ', 'nullDeltaQ', 'nullRange', 'nullDrawsMeta',
@@ -158,15 +241,68 @@ function togglePlayback() {
 
 function setAlgorithmUi(algo) {
     state.algorithm = algo;
-    if (dom.algoLouvain && dom.algoLeiden) {
+    const isGn = algo === 'girvan_newman';
+    if (dom.algoLouvain) {
         dom.algoLouvain.setAttribute('aria-pressed', String(algo === 'louvain'));
-        dom.algoLeiden.setAttribute('aria-pressed', String(algo === 'leiden'));
         dom.algoLouvain.classList.toggle('is-active', algo === 'louvain');
+    }
+    if (dom.algoLeiden) {
+        dom.algoLeiden.setAttribute('aria-pressed', String(algo === 'leiden'));
         dom.algoLeiden.classList.toggle('is-active', algo === 'leiden');
+    }
+    if (dom.algoGirvanNewman) {
+        dom.algoGirvanNewman.setAttribute('aria-pressed', String(isGn));
+        dom.algoGirvanNewman.classList.toggle('is-active', isGn);
+    }
+    if (dom.seedInput) {
+        dom.seedInput.disabled = isGn;
+    }
+    if (dom.seedHint) {
+        dom.seedHint.hidden = !isGn;
+    }
+    if (dom.granFineOpt) {
+        dom.granFineOpt.textContent = isGn ? 'Fine (edge removals)' : 'Fine (node moves)';
+    }
+    if (dom.granCoarseOpt) {
+        dom.granCoarseOpt.textContent = isGn ? 'Coarse (splits)' : 'Coarse (passes)';
+    }
+    if (dom.dendrogramPanel) {
+        dom.dendrogramPanel.hidden = !isGn;
+    }
+    if (dom.ariDeterministicNote) {
+        dom.ariDeterministicNote.hidden = !isGn;
+    }
+    if (dom.ariSweepBody) {
+        dom.ariSweepBody.hidden = isGn;
+    }
+    if (dom.ariSeedsInput) {
+        dom.ariSeedsInput.disabled = isGn;
+    }
+    if (dom.runAriBtn) {
+        dom.runAriBtn.disabled = isGn;
+    }
+}
+
+function updateGirvanNewmanCapUi() {
+    const edgeCount = state.graph ? state.graph.edges.length / 2 : 0;
+    const allowed = isGirvanNewmanAllowed(edgeCount);
+    state.gnAllowed = allowed;
+
+    if (dom.algoGirvanNewman) {
+        dom.algoGirvanNewman.disabled = !allowed;
+        dom.algoGirvanNewman.setAttribute('aria-disabled', String(!allowed));
+    }
+    if (dom.gnCapNotice) {
+        dom.gnCapNotice.hidden = allowed;
+        dom.gnCapNotice.textContent = allowed ? '' : girvanNewmanCapReason(edgeCount);
+    }
+    if (!allowed && state.algorithm === 'girvan_newman') {
+        setAlgorithmUi('leiden');
     }
 }
 
 function syncControlsFromState() {
+    updateGirvanNewmanCapUi();
     setAlgorithmUi(state.algorithm);
     if (dom.resolutionSlider) dom.resolutionSlider.value = String(state.resolution);
     if (dom.resolutionInput) dom.resolutionInput.value = String(state.resolution);
@@ -271,11 +407,256 @@ function applyCustomEdgeList() {
     return true;
 }
 
+function updateDendroReadout() {
+    if (!dom.dendroCutMeta && !dom.dendroReadout) return;
+    const cut = state.activeCut;
+    const tree = state.dendrogram;
+    if (!cut || !tree) {
+        if (dom.dendroCutMeta) dom.dendroCutMeta.textContent = '--';
+        if (dom.resetBestCutBtn) dom.resetBestCutBtn.disabled = true;
+        return;
+    }
+
+    const bestLevel = tree.levels[cut.bestLevelIndex];
+    const isBest = cut.levelIndex === cut.bestLevelIndex;
+    const bestTag = isBest ? 'best Q' : `best Q = ${bestLevel.modularity.toFixed(4)} at k = ${bestLevel.k}`;
+
+    if (dom.dendroCutMeta) {
+        dom.dendroCutMeta.textContent = `k = ${cut.k}, Q = ${cut.modularity.toFixed(4)} (${bestTag})`;
+    }
+    if (dom.resetBestCutBtn) {
+        dom.resetBestCutBtn.disabled = isBest;
+    }
+    if (dom.dendroReadout) {
+        if (state.dendroHover) {
+            dom.dendroReadout.textContent = `Leaf ${state.dendroHover.label} (id ${state.dendroHover.leafIndex}) | community ${state.dendroHover.community} | ${cut.level?.label || ''}`;
+        } else {
+            const lvlText = cut.level?.label ? `${cut.level.label} | ` : '';
+            dom.dendroReadout.textContent = `${lvlText}Drag the cut line or press Up/Down arrows (Home/End for extremes, B for best Q).`;
+        }
+    }
+}
+
+function findDendroLevelForFrame(frameIndex) {
+    const tree = state.dendrogram;
+    const frames = state.trace?.frames;
+    if (!tree || !frames || !frames.length) return 0;
+    const frame = frames[Math.max(0, Math.min(frames.length - 1, frameIndex))];
+    if (frame && frame.phase === 'done') {
+        return tree.bestLevelIndex;
+    }
+    let matched = 0;
+    for (let i = 0; i < tree.levels.length; i++) {
+        const fi = tree.levels[i].meta?.frameIndex;
+        if (fi !== undefined && fi <= frameIndex) {
+            matched = i;
+        }
+    }
+    return matched;
+}
+
+function onDendrogramCutChange(cut) {
+    if (!state.graph || state.algorithm !== 'girvan_newman' || !cut) return;
+    stopPlayback();
+    state.activeCut = cut;
+
+    const g = state.graph;
+    const connected = engine.allCommunitiesConnected(g.n, g.edges, cut.membership);
+    const disconnectedList = connected ? [] : findDisconnectedCommunities(g.n, g.edges, cut.membership);
+
+    // Update Partition Summary to reflect the cut partition selected on the dendrogram.
+    renderSummaryMetrics({
+        membership: cut.membership,
+        modularity: cut.modularity,
+        communities: cut.k,
+        connected,
+        disconnectedList
+    });
+
+    // Keep trace player and graph view synced to the corresponding split frame.
+    const fi = cut.level?.meta?.frameIndex;
+    if (fi !== undefined && state.trace && fi >= 0 && fi < state.trace.frames.length) {
+        state.frameIndex = fi;
+        renderFrame({ syncDendrogram: false, overrideMembership: cut.membership, overrideRemovedEdges: cut.level.meta.removedEdges || [] });
+    } else if (dom.graphCanvas) {
+        drawGraphCanvas(dom.graphCanvas, {
+            graph: g,
+            membership: cut.membership,
+            removedEdges: cut.level?.meta?.removedEdges || [],
+            disconnectedCommunities: new Set(disconnectedList.map((d) => d.community)),
+            hoverNode: state.hoverNode,
+            showLabels: state.showLabels
+        });
+    }
+
+    updateDendroReadout();
+}
+
+function renderNullModelResult(nm) {
+    state.nullModel = nm;
+    if (!nm) return;
+    if (dom.nullRealQ) dom.nullRealQ.textContent = nm.realQ.toFixed(4);
+    if (dom.nullRewiredQ) dom.nullRewiredQ.textContent = nm.nullQMean.toFixed(4);
+    if (dom.nullDeltaQ) {
+        const sign = nm.deltaQ >= 0 ? '+' : '';
+        dom.nullDeltaQ.textContent = `${sign}${nm.deltaQ.toFixed(4)}`;
+    }
+    if (dom.nullRange) {
+        dom.nullRange.textContent = `Null range: ${nm.nullQMin.toFixed(4)} to ${nm.nullQMax.toFixed(4)}`;
+    }
+    if (dom.nullDrawsMeta) {
+        dom.nullDrawsMeta.textContent = `${nm.numDraws} rewired ${nm.numDraws === 1 ? 'draw' : 'draws'}`;
+    }
+    if (dom.nullVerdict) {
+        dom.nullVerdict.textContent = formatNullVerdict(nm);
+    }
+    if (dom.nullChart) {
+        drawNullComparisonChart(dom.nullChart, nm);
+    }
+}
+
+function runGnNullInWorker(token, nullSeed) {
+    const g = state.graph;
+    if (!g) return;
+    const edgeCount = g.edges.length / 2;
+    const draws = defaultNullDraws(g.n, edgeCount, 'girvan_newman');
+    state.gnNullBusy = true;
+    if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = true;
+    if (dom.nullRealQ) dom.nullRealQ.textContent = state.directQ.toFixed(4);
+    if (dom.nullRewiredQ) dom.nullRewiredQ.textContent = '...';
+    if (dom.nullDeltaQ) dom.nullDeltaQ.textContent = '...';
+    if (dom.nullRange) dom.nullRange.textContent = 'Null range: computing...';
+    if (dom.nullDrawsMeta) {
+        dom.nullDrawsMeta.textContent = `Computing ${draws} rewired ${draws === 1 ? 'draw' : 'draws'}...`;
+    }
+    if (dom.nullVerdict) {
+        dom.nullVerdict.textContent = `Running Girvan-Newman on ${draws} degree-matched null ${draws === 1 ? 'graph' : 'graphs'} in background worker...`;
+    }
+
+    const worker = ensureGnWorker();
+    worker.postMessage({
+        type: 'runNullModel',
+        requestId: token,
+        n: g.n,
+        edges: g.edges,
+        resolution: state.resolution,
+        seed: nullSeed,
+        swapsPerEdge: state.swapsPerEdge,
+        draws,
+        realQ: state.directQ
+    });
+}
+
+function handleGnWorkerMessage(event) {
+    const msg = event.data || {};
+    if (msg.requestId !== gnRunToken) {
+        return;
+    }
+
+    if (msg.type === 'error') {
+        state.gnTraceBusy = false;
+        state.gnNullBusy = false;
+        if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
+        showBanner(`Girvan-Newman failed: ${msg.message}`, true);
+        checkIdle();
+        return;
+    }
+
+    if (msg.type === 'traceResult') {
+        const g = state.graph;
+        state.gnTraceBusy = false;
+        showBanner('');
+
+        const rawTrace = msg.trace;
+        const membership = new Uint32Array(rawTrace.membership || []);
+        state.directMembership = membership;
+        state.directQ = Number(rawTrace.modularity) || 0;
+        state.directCommunities = countCommunities(membership);
+        state.connected = Boolean(msg.connected);
+        state.disconnectedList = state.connected
+            ? []
+            : findDisconnectedCommunities(g.n, g.edges, membership);
+
+        state.trace = rawTrace;
+        state.traceTruncated = false;
+        state.traceMaxFrames = 0;
+
+        const frames = state.trace.frames || [];
+        state.frameIndex = Math.max(0, frames.length - 1);
+
+        if (dom.traceScrubber) {
+            dom.traceScrubber.min = '0';
+            dom.traceScrubber.max = String(Math.max(0, frames.length - 1));
+            dom.traceScrubber.value = String(state.frameIndex);
+        }
+
+        state.dendrogram = buildGirvanNewmanDendrogram(rawTrace, g.labels);
+        state.dendroHover = null;
+        if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = false;
+        if (dendroCtrl) {
+            state.activeCut = dendroCtrl.setTree(state.dendrogram, { emit: false });
+        }
+
+        renderSummaryMetrics();
+        renderFrame({ syncDendrogram: false });
+        updateDendroReadout();
+        runStabilityAndRender();
+        runGnNullInWorker(msg.requestId, state.seed);
+        return;
+    }
+
+    if (msg.type === 'nullModelResult') {
+        state.gnNullBusy = false;
+        if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
+        renderNullModelResult(msg.nullModel);
+        checkIdle();
+    }
+}
+
 function runClustering() {
     if (!state.ready || !state.graph) return null;
     stopPlayback();
+    updateGirvanNewmanCapUi();
 
     const g = state.graph;
+
+    if (state.algorithm === 'girvan_newman') {
+        cancelPendingGnWorker();
+        const token = ++gnRunToken;
+        state.gnTraceBusy = true;
+        state.gnNullBusy = false;
+        state.nullModel = null;
+        if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = true;
+        if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = false;
+        showBanner('Running Girvan-Newman in background worker...');
+
+        const worker = ensureGnWorker();
+        worker.postMessage({
+            type: 'runTrace',
+            requestId: token,
+            n: g.n,
+            edges: g.edges,
+            resolution: state.resolution,
+            granularity: state.granularity
+        });
+        return whenIdle().then(() => ({
+            membership: state.directMembership,
+            modularity: state.directQ,
+            communities: state.directCommunities,
+            connected: state.connected,
+            trace: state.trace,
+            traceTruncated: state.traceTruncated,
+            dendrogram: state.dendrogram
+        }));
+    }
+
+    cancelPendingGnWorker();
+    state.dendrogram = null;
+    state.activeCut = null;
+    state.dendroHover = null;
+    if (dendroCtrl) dendroCtrl.setTree(null);
+    if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
+
     const capApplied = state.granularity === 1 && g.n > FINE_TRACE_CAP_NODE_THRESHOLD;
     const maxFrames = capApplied ? FINE_TRACE_MAX_FRAMES : 0;
 
@@ -335,24 +716,34 @@ function runClustering() {
     };
 }
 
-function renderSummaryMetrics() {
+function renderSummaryMetrics(override = null) {
     const g = state.graph;
-    if (dom.metricQ) dom.metricQ.textContent = state.directQ.toFixed(4);
-    if (dom.metricK) dom.metricK.textContent = String(state.directCommunities);
+    const membership = override ? override.membership : state.directMembership;
+    const qVal = override ? override.modularity : state.directQ;
+    const kVal = override ? override.communities : state.directCommunities;
+    const isConn = override ? override.connected : state.connected;
+    const discList = override ? override.disconnectedList : state.disconnectedList;
+
+    if (dom.metricQ) dom.metricQ.textContent = Number(qVal).toFixed(4);
+    if (dom.metricK) dom.metricK.textContent = String(kVal);
 
     if (dom.metricConnected) {
-        dom.metricConnected.textContent = state.connected ? 'All connected' : 'Disconnected';
-        dom.metricConnected.classList.toggle('status-ok', state.connected);
-        dom.metricConnected.classList.toggle('status-bad', !state.connected);
+        dom.metricConnected.textContent = isConn ? 'All connected' : 'Disconnected';
+        dom.metricConnected.classList.toggle('status-ok', isConn);
+        dom.metricConnected.classList.toggle('status-bad', !isConn);
     }
 
     if (dom.connectivityDetail) {
-        if (state.connected) {
-            dom.connectivityDetail.textContent = state.algorithm === 'leiden'
-                ? 'Every returned community is internally connected (guaranteed by Leiden refinement).'
-                : 'Every returned community is internally connected for this seed and resolution.';
+        if (isConn) {
+            if (state.algorithm === 'leiden') {
+                dom.connectivityDetail.textContent = 'Every returned community is internally connected (guaranteed by Leiden refinement).';
+            } else if (state.algorithm === 'girvan_newman') {
+                dom.connectivityDetail.textContent = 'Every community is internally connected by construction because Girvan-Newman communities are connected components.';
+            } else {
+                dom.connectivityDetail.textContent = 'Every returned community is internally connected for this seed and resolution.';
+            }
         } else {
-            const detail = state.disconnectedList
+            const detail = discList
                 .map((d) => `community ${d.community} (${d.size} nodes, largest piece ${d.largestPiece})`)
                 .join('; ');
             dom.connectivityDetail.textContent = `Louvain produced a disconnected community: ${detail}. Switch to Leiden to compare.`;
@@ -360,8 +751,8 @@ function renderSummaryMetrics() {
     }
 
     if (dom.plantedAriRow && dom.metricPlantedAri) {
-        if (g && g.planted && g.planted.length === g.n) {
-            const ari = engine.adjustedRandIndex(g.planted, state.directMembership);
+        if (g && g.planted && membership && g.planted.length === g.n) {
+            const ari = engine.adjustedRandIndex(g.planted, membership);
             dom.plantedAriRow.hidden = false;
             dom.metricPlantedAri.textContent = `${ari.toFixed(4)} vs ${g.plantedLabel}`;
         } else {
@@ -376,7 +767,7 @@ function currentFrame() {
     return state.trace.frames[idx];
 }
 
-function renderFrame() {
+function renderFrame(opts = {}) {
     const g = state.graph;
     const frame = currentFrame();
     if (!g || !frame) return;
@@ -405,7 +796,7 @@ function renderFrame() {
         dom.phaseBadge.dataset.phase = frame.phase;
     }
     if (dom.phaseExplain) {
-        dom.phaseExplain.textContent = PHASE_INFO[frame.phase] || '';
+        dom.phaseExplain.textContent = getPhaseInfo(frame.phase, state.algorithm);
     }
     if (dom.frameNote) {
         dom.frameNote.textContent = frame.note || `Q = ${Number(frame.modularity).toFixed(4)}`;
@@ -428,12 +819,18 @@ function renderFrame() {
         for (const d of state.disconnectedList) frameDiscSet.add(d.community);
     }
 
+    const membershipToDraw = opts.overrideMembership || frame.membership;
+    const removedToDraw = opts.overrideRemovedEdges !== undefined
+        ? opts.overrideRemovedEdges
+        : (frame.removed_edges || []);
+
     if (dom.graphCanvas) {
         drawGraphCanvas(dom.graphCanvas, {
             graph: g,
-            membership: frame.membership,
+            membership: membershipToDraw,
             focusNodes: frame.focus_nodes || [],
             focusEdges: frame.focus_edges || [],
+            removedEdges: removedToDraw,
             disconnectedCommunities: frameDiscSet,
             hoverNode: state.hoverNode,
             showLabels: state.showLabels
@@ -442,6 +839,22 @@ function renderFrame() {
 
     if (dom.modularityChart) {
         drawModularityChart(dom.modularityChart, state.trace.frames, idx);
+    }
+
+    if (opts.syncDendrogram !== false && state.algorithm === 'girvan_newman' && dendroCtrl && state.dendrogram) {
+        const matchedLevel = findDendroLevelForFrame(idx);
+        state.activeCut = dendroCtrl.setCutLevel(matchedLevel, { emit: false });
+        if (state.activeCut) {
+            const cutConn = engine.allCommunitiesConnected(g.n, g.edges, state.activeCut.membership);
+            renderSummaryMetrics({
+                membership: state.activeCut.membership,
+                modularity: state.activeCut.modularity,
+                communities: state.activeCut.k,
+                connected: cutConn,
+                disconnectedList: cutConn ? [] : findDisconnectedCommunities(g.n, g.edges, state.activeCut.membership)
+            });
+        }
+        updateDendroReadout();
     }
 
     updateHoverReadout();
@@ -472,6 +885,15 @@ function runStabilityAndRender() {
     );
 
     const s = state.stability;
+    if (s.deterministic) {
+        if (dom.ariDeterministicNote) dom.ariDeterministicNote.hidden = false;
+        if (dom.ariSweepBody) dom.ariSweepBody.hidden = true;
+        return s;
+    }
+
+    if (dom.ariDeterministicNote) dom.ariDeterministicNote.hidden = true;
+    if (dom.ariSweepBody) dom.ariSweepBody.hidden = false;
+
     if (dom.ariMean) dom.ariMean.textContent = s.mean.toFixed(4);
     if (dom.ariMin) dom.ariMin.textContent = s.min.toFixed(4);
     if (dom.ariMax) dom.ariMax.textContent = s.max.toFixed(4);
@@ -500,7 +922,12 @@ function runStabilityAndRender() {
 
 function runNullAndRender(nullSeed = state.seed) {
     if (!state.ready || !state.graph) return null;
-    state.nullModel = runNullModelComparison(
+    if (state.algorithm === 'girvan_newman') {
+        if (state.gnTraceBusy) return null;
+        runGnNullInWorker(gnRunToken, nullSeed);
+        return null;
+    }
+    const nm = runNullModelComparison(
         state.graph,
         state.algorithm,
         state.resolution,
@@ -508,33 +935,18 @@ function runNullAndRender(nullSeed = state.seed) {
         state.swapsPerEdge,
         state.directQ
     );
-
-    const nm = state.nullModel;
-    if (dom.nullRealQ) dom.nullRealQ.textContent = nm.realQ.toFixed(4);
-    if (dom.nullRewiredQ) dom.nullRewiredQ.textContent = nm.nullQMean.toFixed(4);
-    if (dom.nullDeltaQ) {
-        const sign = nm.deltaQ >= 0 ? '+' : '';
-        dom.nullDeltaQ.textContent = `${sign}${nm.deltaQ.toFixed(4)}`;
-    }
-    if (dom.nullRange) {
-        dom.nullRange.textContent = `Null range: ${nm.nullQMin.toFixed(4)} to ${nm.nullQMax.toFixed(4)}`;
-    }
-    if (dom.nullDrawsMeta) {
-        dom.nullDrawsMeta.textContent = `${nm.numDraws} rewired ${nm.numDraws === 1 ? 'draw' : 'draws'}`;
-    }
-    if (dom.nullVerdict) {
-        dom.nullVerdict.textContent = formatNullVerdict(nm);
-    }
-
-    if (dom.nullChart) {
-        drawNullComparisonChart(dom.nullChart, nm);
-    }
+    renderNullModelResult(nm);
     return nm;
 }
 
 function redrawAllCanvases() {
-    renderFrame();
-    if (dom.ariHistogram && state.stability) drawAriHistogram(dom.ariHistogram, state.stability);
+    renderFrame({ syncDendrogram: false });
+    if (dendroCtrl && state.algorithm === 'girvan_newman' && state.dendrogram) {
+        dendroCtrl.redraw();
+    }
+    if (dom.ariHistogram && state.stability && !state.stability.deterministic) {
+        drawAriHistogram(dom.ariHistogram, state.stability);
+    }
     if (dom.nullChart && state.nullModel) drawNullComparisonChart(dom.nullChart, state.nullModel);
 }
 
@@ -629,16 +1041,35 @@ function wireEvents() {
         runClustering();
     });
 
-    const onResolutionChange = (val) => {
+    dom.algoGirvanNewman?.addEventListener('click', () => {
+        if (!state.gnAllowed) return;
+        setAlgorithmUi('girvan_newman');
+        runClustering();
+    });
+
+    dom.resetBestCutBtn?.addEventListener('click', () => {
+        if (dendroCtrl && state.dendrogram) {
+            dendroCtrl.resetToBest({ emit: true });
+        }
+    });
+
+    let resDebounceTimer = null;
+    const onResolutionChange = (val, immediate = true) => {
         const parsed = Math.max(0.05, Math.min(5.0, Number(val) || 1.0));
         state.resolution = Math.round(parsed * 100) / 100;
         if (dom.resolutionSlider) dom.resolutionSlider.value = String(Math.min(3.0, Math.max(0.05, state.resolution)));
         if (dom.resolutionInput) dom.resolutionInput.value = String(state.resolution);
-        runClustering();
+        clearTimeout(resDebounceTimer);
+        if (!immediate && state.algorithm === 'girvan_newman') {
+            resDebounceTimer = setTimeout(() => runClustering(), 120);
+        } else {
+            runClustering();
+        }
     };
 
-    dom.resolutionSlider?.addEventListener('input', () => onResolutionChange(dom.resolutionSlider.value));
-    dom.resolutionInput?.addEventListener('change', () => onResolutionChange(dom.resolutionInput.value));
+    dom.resolutionSlider?.addEventListener('input', () => onResolutionChange(dom.resolutionSlider.value, false));
+    dom.resolutionSlider?.addEventListener('change', () => onResolutionChange(dom.resolutionSlider.value, true));
+    dom.resolutionInput?.addEventListener('change', () => onResolutionChange(dom.resolutionInput.value, true));
 
     dom.seedInput?.addEventListener('change', () => {
         state.seed = Math.max(1, Math.round(Number(dom.seedInput.value) || 1));
@@ -749,6 +1180,10 @@ const publicApi = {
     whenReady() {
         return readyPromise;
     },
+    whenIdle() {
+        return whenIdle();
+    },
+    GIRVAN_NEWMAN_MAX_EDGES,
     engine,
     SAMPLES: {
         karate: buildKarateGraph,
@@ -759,6 +1194,10 @@ const publicApi = {
     },
     parseEdgeList,
     buildPlantedPartition: buildPlantedPartitionGraph,
+    buildGirvanNewmanDendrogram,
+    layoutDendrogramTree,
+    cutDendrogramAtLevel,
+    defaultNullDraws,
     runStability(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1) {
         return runStabilityAnalysis(graph, algorithm, resolution, numSeeds, baseSeed);
     },
@@ -771,7 +1210,18 @@ const publicApi = {
         return this.getState();
     },
     setParams(opts = {}) {
-        if (opts.algorithm === 'louvain' || opts.algorithm === 'leiden') setAlgorithmUi(opts.algorithm);
+        if (opts.algorithm === 'louvain' || opts.algorithm === 'leiden') {
+            setAlgorithmUi(opts.algorithm);
+        } else if (opts.algorithm === 'girvan_newman') {
+            updateGirvanNewmanCapUi();
+            if (!state.gnAllowed) {
+                return {
+                    skipped: true,
+                    reason: girvanNewmanCapReason(state.graph ? state.graph.edges.length / 2 : 0)
+                };
+            }
+            setAlgorithmUi('girvan_newman');
+        }
         if (opts.resolution !== undefined) state.resolution = Number(opts.resolution);
         if (opts.seed !== undefined) state.seed = Math.max(1, Math.round(Number(opts.seed)));
         if (opts.granularity !== undefined) state.granularity = Number(opts.granularity) === 0 ? 0 : 1;
@@ -781,6 +1231,14 @@ const publicApi = {
     },
     run() {
         return runClustering();
+    },
+    setCutLevel(levelIndex) {
+        if (!dendroCtrl || !state.dendrogram) return null;
+        return dendroCtrl.setCutLevel(levelIndex, { emit: true });
+    },
+    resetBestCut() {
+        if (!dendroCtrl || !state.dendrogram) return null;
+        return dendroCtrl.resetToBest({ emit: true });
     },
     stepTo(index) {
         if (!state.trace || !state.trace.frames.length) return null;
@@ -798,6 +1256,10 @@ const publicApi = {
     getState() {
         return {
             ready: state.ready,
+            busy: state.gnTraceBusy || state.gnNullBusy,
+            gnTraceBusy: state.gnTraceBusy,
+            gnNullBusy: state.gnNullBusy,
+            gnAllowed: state.gnAllowed,
             algorithm: state.algorithm,
             seed: state.seed,
             resolution: state.resolution,
@@ -814,6 +1276,8 @@ const publicApi = {
             directCommunities: state.directCommunities,
             connected: state.connected,
             disconnectedList: state.disconnectedList,
+            dendrogram: state.dendrogram,
+            dendrogramCut: dendroCtrl ? dendroCtrl.getCutState() : null,
             stability: state.stability,
             nullModel: state.nullModel
         };
@@ -826,6 +1290,18 @@ async function bootstrap() {
     collectDom();
     if (dom.edgeListInput) {
         dom.edgeListInput.value = DEFAULT_CUSTOM_EDGE_LIST;
+    }
+    if (dom.dendrogramCanvas) {
+        dendroCtrl = createDendrogramController({
+            canvas: dom.dendrogramCanvas,
+            onCutChange: onDendrogramCutChange,
+            onHover: (info) => {
+                state.dendroHover = info;
+                updateDendroReadout();
+            },
+            colorForCluster: (commId, light) => getCommunityColor(commId, light),
+            getTheme: () => readThemeColors()
+        });
     }
     wireEvents();
     showBanner('Loading WebAssembly clustering engine...');
