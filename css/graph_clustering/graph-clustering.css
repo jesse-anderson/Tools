@@ -1,4 +1,4 @@
-/* Graph Clustering (Louvain, Leiden, Girvan-Newman, Agglomerative & Walktrap) styles.
+/* Graph Clustering (Louvain, Leiden, Hierarchical, Spectral & Label Propagation) styles.
    Uses only tool-namespaced --gc-* custom properties so shared.css theme tokens remain intact. */
 
 :root {
@@ -183,25 +183,51 @@
     outline-offset: 2px;
 }
 
+.gc-algo-groups {
+    display: grid;
+    gap: 8px;
+}
+
+.gc-algo-group {
+    display: grid;
+    gap: 4px;
+}
+
+.gc-algo-group-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+}
+
 .gc-seg {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
     gap: 6px;
 }
 
+.gc-seg-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.gc-seg-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .gc-seg-btn {
-    flex: 1 1 calc(33.333% - 6px);
-    min-width: 92px;
-    min-height: 38px;
-    padding: 6px 8px;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 6px;
     border-radius: 6px;
     border: 1px solid var(--border-color);
     background: var(--bg-secondary);
     color: var(--text-primary);
     font-family: 'Space Grotesk', system-ui, sans-serif;
-    font-size: 0.84rem;
+    font-size: 0.8rem;
     font-weight: 600;
     line-height: 1.2;
+    text-align: center;
     cursor: pointer;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -229,6 +255,12 @@
     color: var(--text-primary);
     font-size: 0.8rem;
     line-height: 1.45;
+}
+
+.gc-convergence-warn {
+    border-left-color: var(--accent-error);
+    background: var(--gc-bad-bg);
+    color: var(--gc-bad-text);
 }
 
 .gc-input:disabled {
@@ -412,6 +444,36 @@
 }
 
 /* Canvas and trace player */
+.gc-visual-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+}
+
+.gc-visual-grid.has-embedding {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.gc-visual-col {
+    min-width: 0;
+}
+
+.gc-visual-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+}
+
+.gc-subhead {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
 .gc-canvas-wrap {
     border: 1px solid var(--border-color);
     border-radius: 8px;
@@ -425,6 +487,14 @@
     height: 430px;
     cursor: grab;
     touch-action: none;
+}
+
+.gc-visual-grid.has-embedding .gc-canvas {
+    height: 380px;
+}
+
+.gc-embedding-canvas {
+    cursor: crosshair;
 }
 
 .gc-canvas.is-dragging {
@@ -507,19 +577,29 @@
 }
 
 .gc-phase-badge[data-phase="aggregate"],
-.gc-phase-badge[data-phase="merge"] {
+.gc-phase-badge[data-phase="merge"],
+.gc-phase-badge[data-phase="embed"] {
     background: var(--gc-agg-bg);
     color: var(--gc-agg-text);
 }
 
-.gc-phase-badge[data-phase="remove_edge"] {
+.gc-phase-badge[data-phase="remove_edge"],
+.gc-phase-badge[data-phase="assign"],
+.gc-phase-badge[data-phase="relabel"] {
     background: var(--gc-phase-bg);
     color: var(--gc-phase-text);
 }
 
-.gc-phase-badge[data-phase="split"] {
+.gc-phase-badge[data-phase="split"],
+.gc-phase-badge[data-phase="init_centroid"] {
     background: var(--gc-split-bg);
     color: var(--gc-split-text);
+}
+
+.gc-phase-badge[data-phase="iterate"],
+.gc-phase-badge[data-phase="sweep"] {
+    background: var(--gc-refine-bg);
+    color: var(--gc-refine-text);
 }
 
 .gc-phase-badge[data-phase="done"] {
@@ -749,6 +829,7 @@
         grid-template-columns: 1fr;
     }
 
+    .gc-visual-grid.has-embedding,
     .gc-diagnostics,
     .gc-guide-grid {
         grid-template-columns: 1fr;
@@ -756,7 +837,8 @@
 }
 
 @media (max-width: 768px) {
-    .gc-canvas {
+    .gc-canvas,
+    .gc-visual-grid.has-embedding .gc-canvas {
         height: 320px;
     }
 

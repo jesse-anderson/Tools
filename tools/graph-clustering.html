@@ -1,12 +1,13 @@
 <!DOCTYPE html>
 <!--
 ============================================
-GRAPH CLUSTERING (LOUVAIN, LEIDEN & HIERARCHICAL) v0.3.0
+GRAPH CLUSTERING (7 COMMUNITY DETECTION METHODS) v0.4.0
 ============================================
 Description: Interactive browser tool for Louvain, Leiden, Girvan-Newman,
-agglomerative, and Walktrap community detection with step-by-step trace
-playback, interactive dendrogram cutting, ARI seed-stability testing,
-degree-preserving null-model comparison, and internal connectivity checks.
+agglomerative, Walktrap, spectral, and label propagation community detection
+with step-by-step trace playback, 2D spectral eigenvector embedding, interactive
+dendrogram cutting, ARI seed-stability testing, degree-preserving null-model
+comparison, and internal connectivity checks.
 
 Dependencies:
 - graph_clustering_bg.wasm (the clustering engine, vendored in js/graph_clustering/WASM/)
@@ -27,12 +28,14 @@ Features:
   Badly-Connected Bridge demo, and a Planted Partition generator with mixing slider
 - Paste-your-own undirected edge list ("a,b" or "a b" per line)
 - Step-through trace playback (fine and coarse granularity) with modularity curve
+- 2D spectral eigenvector embedding (2nd and 3rd eigenvectors) linked to the graph
+  view with k-means++ centroid and iteration stepping
 - Interactive dendrogram with draggable, keyboard-operable cut line (Girvan-Newman,
   agglomerative, and Walktrap)
 - Pairwise ARI seed-stability analysis and histogram (deterministic notice for
   Girvan-Newman, agglomerative, and Walktrap)
 - Degree-preserving rewired null-model comparison
-- Internal community connectivity checks across all five methods
+- Internal community connectivity checks across all seven methods
 
 Last Updated: December 2026
 ============================================
@@ -41,16 +44,16 @@ Last Updated: December 2026
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Step through Louvain, Leiden, Girvan-Newman, agglomerative, and Walktrap graph clustering in your browser: dendrogram cuts, ARI stability, and null models.">
+    <meta name="description" content="Step through Louvain, Leiden, Girvan-Newman, agglomerative, Walktrap, spectral, and label propagation graph clustering with traces, dendrograms, and ARI.">
     <link rel="canonical" href="https://tools.jesse-anderson.net/tools/graph-clustering.html">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools Hub">
-    <meta property="og:title" content="Graph Clustering (Louvain, Leiden &amp; Hierarchical)">
-    <meta property="og:description" content="Step through Louvain, Leiden, Girvan-Newman, agglomerative, and Walktrap graph clustering in your browser: dendrogram cuts, ARI stability, and null models.">
+    <meta property="og:title" content="Graph Clustering (Louvain, Leiden, Spectral &amp; More)">
+    <meta property="og:description" content="Step through Louvain, Leiden, Girvan-Newman, agglomerative, Walktrap, spectral, and label propagation graph clustering with traces, dendrograms, and ARI.">
     <meta property="og:url" content="https://tools.jesse-anderson.net/tools/graph-clustering.html">
     <meta name="twitter:card" content="summary">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>Graph Clustering (Louvain, Leiden &amp; Hierarchical) | Tools Hub</title>
+    <title>Graph Clustering (Louvain, Leiden, Spectral &amp; More) | Tools Hub</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -99,7 +102,7 @@ Last Updated: December 2026
                 </div>
                 <div>
                     <h1>Graph Clustering</h1>
-                    <p class="tagline">// LOUVAIN &bull; LEIDEN &bull; GIRVAN-NEWMAN &bull; AGGLOMERATIVE &bull; WALKTRAP &bull; DENDROGRAM</p>
+                    <p class="tagline">// LOUVAIN &bull; LEIDEN &bull; HIERARCHICAL &bull; SPECTRAL &bull; LABEL PROPAGATION</p>
                 </div>
             </div>
         </header>
@@ -149,14 +152,49 @@ Last Updated: December 2026
                         <h2 class="gc-h2" id="algoPanelHeading">2. Algorithm &amp; Parameters</h2>
 
                         <span class="gc-label">Algorithm</span>
-                        <div class="gc-seg" role="group" aria-label="Clustering algorithm">
-                            <button type="button" class="gc-seg-btn" id="algoLouvain" aria-pressed="false">Louvain</button>
-                            <button type="button" class="gc-seg-btn is-active" id="algoLeiden" aria-pressed="true">Leiden</button>
-                            <button type="button" class="gc-seg-btn" id="algoGirvanNewman" aria-pressed="false">Girvan-Newman</button>
-                            <button type="button" class="gc-seg-btn" id="algoAgglomerative" aria-pressed="false">Agglomerative</button>
-                            <button type="button" class="gc-seg-btn" id="algoWalktrap" aria-pressed="false">Walktrap</button>
+                        <div class="gc-algo-groups" role="group" aria-label="Clustering algorithm">
+                            <div class="gc-algo-group">
+                                <span class="gc-algo-group-label">Modularity</span>
+                                <div class="gc-seg gc-seg-2">
+                                    <button type="button" class="gc-seg-btn" id="algoLouvain" aria-pressed="false">Louvain</button>
+                                    <button type="button" class="gc-seg-btn is-active" id="algoLeiden" aria-pressed="true">Leiden</button>
+                                </div>
+                            </div>
+                            <div class="gc-algo-group">
+                                <span class="gc-algo-group-label">Hierarchical</span>
+                                <div class="gc-seg gc-seg-3">
+                                    <button type="button" class="gc-seg-btn" id="algoGirvanNewman" aria-pressed="false">Girvan-Newman</button>
+                                    <button type="button" class="gc-seg-btn" id="algoAgglomerative" aria-pressed="false">Agglomerative</button>
+                                    <button type="button" class="gc-seg-btn" id="algoWalktrap" aria-pressed="false">Walktrap</button>
+                                </div>
+                            </div>
+                            <div class="gc-algo-group">
+                                <span class="gc-algo-group-label">Spectral &amp; Propagation</span>
+                                <div class="gc-seg gc-seg-2">
+                                    <button type="button" class="gc-seg-btn" id="algoSpectral" aria-pressed="false">Spectral</button>
+                                    <button type="button" class="gc-seg-btn" id="algoLabelPropagation" aria-pressed="false">Label Propagation</button>
+                                </div>
+                            </div>
                         </div>
                         <p class="gc-cap-notice" id="gnCapNotice" role="status" hidden></p>
+
+                        <div id="spectralControls" hidden>
+                            <div class="gc-row gc-row-between">
+                                <label class="gc-label" for="spectralKInput">Clusters (k)</label>
+                                <span class="gc-meta" id="spectralPickedK">Auto</span>
+                            </div>
+                            <div class="gc-row">
+                                <label class="gc-check" for="spectralAutoCheck">
+                                    <input type="checkbox" id="spectralAutoCheck" checked>
+                                    Automatic (best Q, k = 1..8)
+                                </label>
+                            </div>
+                            <div class="gc-field-pair gc-row-tight">
+                                <input class="gc-range" type="range" id="spectralKSlider" min="2" max="15" step="1" value="4" aria-label="Target cluster count k" disabled>
+                                <input class="gc-input gc-input-mono" type="number" id="spectralKInput" min="2" max="20" step="1" value="4" aria-label="Target cluster count k value" disabled>
+                            </div>
+                            <p class="gc-hint" id="spectralKHint">Automatic tries k = 1 to 8 and keeps the partition with highest modularity Q at the current resolution.</p>
+                        </div>
 
                         <div id="agglomerativeControls" hidden>
                             <div class="gc-two-col">
@@ -192,6 +230,7 @@ Last Updated: December 2026
                             <input class="gc-range" type="range" id="resolutionSlider" min="0.05" max="3.0" step="0.01" value="1.0" aria-label="Resolution slider">
                             <input class="gc-input gc-input-mono" type="number" id="resolutionInput" min="0.05" max="5.0" step="0.01" value="1.0" aria-label="Resolution value">
                         </div>
+                        <p class="gc-hint" id="resolutionHint" hidden></p>
 
                         <div class="gc-two-col">
                             <div>
@@ -228,6 +267,7 @@ Last Updated: December 2026
                             </div>
                         </div>
                         <p class="gc-hint" id="connectivityDetail"></p>
+                        <p class="gc-cap-notice gc-convergence-warn" id="convergenceNotice" role="status" hidden></p>
                         <div class="gc-planted-row" id="plantedAriRow" hidden>
                             <span>ARI vs reference</span>
                             <strong id="metricPlantedAri">--</strong>
@@ -245,10 +285,25 @@ Last Updated: December 2026
                             </label>
                         </div>
 
-                        <div class="gc-canvas-wrap">
-                            <canvas class="gc-canvas" id="graphCanvas" aria-label="Graph clustering canvas"></canvas>
+                        <div class="gc-visual-grid" id="visualGrid">
+                            <div class="gc-visual-col">
+                                <div class="gc-canvas-wrap">
+                                    <canvas class="gc-canvas" id="graphCanvas" aria-label="Graph clustering canvas"></canvas>
+                                </div>
+                                <div class="gc-hover-bar" id="hoverReadout">Hover a node to inspect its degree and community. Drag nodes to rearrange.</div>
+                            </div>
+
+                            <div class="gc-visual-col" id="embeddingColumn" hidden>
+                                <div class="gc-visual-head">
+                                    <span class="gc-subhead">2D Spectral Embedding</span>
+                                    <span class="gc-meta" id="embeddingMeta">Eigenvectors 2 &amp; 3</span>
+                                </div>
+                                <div class="gc-canvas-wrap">
+                                    <canvas class="gc-canvas gc-embedding-canvas" id="embeddingCanvas" aria-label="2D spectral embedding plotted on the second and third eigenvectors"></canvas>
+                                </div>
+                                <div class="gc-hover-bar" id="embeddingReadout">Hover a node here or on the graph to highlight both views. Diamonds mark k-means centroids projected onto eigenvectors 2 and 3.</div>
+                            </div>
                         </div>
-                        <div class="gc-hover-bar" id="hoverReadout">Hover a node to inspect its degree and community. Drag nodes to rearrange.</div>
 
                         <div class="gc-player" aria-label="Trace playback controls">
                             <div class="gc-player-controls">
@@ -413,12 +468,20 @@ Last Updated: December 2026
                         <h3>Walktrap: Random-Walk Distances &amp; Ward Merges</h3>
                         <p>Walktrap (Pons and Latapy 2005) rests on the observation that short random walks tend to stay inside a community, so nodes whose t-step walk probability distributions look alike belong together. Starting from singletons, it merges only adjacent communities (producing a forest on disconnected graphs and keeping every community internally connected) by choosing the pair with the smallest increase in a Ward-style squared-distance variance (&Delta;&sigma;). Walk length t sets the scale: too short sees only immediate neighbors, while too long lets the walk forget where it started (Pons and Latapy use t = 4). Cutting where modularity Q is highest again inherits the resolution limit (15 pairs on the 30-clique ring at &gamma; = 1.0, Q = 293/330). Because Ward merge costs span several orders of magnitude and can decrease on consecutive steps, the dendrogram plots them on a log10 axis and clamps any inverted parent to its children's height (labeled when clamping occurs). Exact ties are broken by smallest cluster index. Note that this engine does not add a self-loop to every node, which Pons and Latapy's original program and igraph do, so its numbers differ from igraph's.</p>
                     </article>
+                    <article class="gc-guide-card">
+                        <h3>Spectral Clustering: Eigenvector Embedding &amp; k-Means</h3>
+                        <p>Normalized spectral clustering (Ng, Jordan, and Weiss 2001) maps the graph into geometry before partitioning: it forms D<sup>-1/2</sup> A D<sup>-1/2</sup>, takes the top k eigenvectors, normalizes each node's row, and runs k-means++ (10 restarts, keeping the lowest inertia). Groups that are well separated in the graph land far apart in the eigenvector picture, which is why k-means can separate them. The 2D embedding view plots the second and third eigenvectors (the first carries degree information) and steps through k-means++ centroid picks and reassignments directly in that space. Spectral is the only method here that requires k; setting k to Automatic tries k = 1 to 8 and keeps the partition with highest modularity Q at the current resolution (picking k = 4, Q = 0.4198 on Zachary's Karate Club). It can struggle when node degrees are very uneven, and k-means does not guarantee internally connected communities.</p>
+                    </article>
+                    <article class="gc-guide-card">
+                        <h3>Label Propagation: Linear-Time Majority Voting</h3>
+                        <p>Label propagation (Raghavan, Albert, and Kumara 2007) starts with every node holding a unique label and repeatedly visits nodes in a random order, assigning each node the most common label among its neighbors (breaking ties randomly) until every node holds a label that is among its neighbors' most common or the 100-sweep cap is reached. It optimizes no objective score (resolution &gamma; affects only the reported modularity Q), runs in roughly linear time, and depends heavily on the random seed. On clean clusters it recovers structure immediately, but on noisy graphs such as the planted partition at high mixing it often floods the whole graph with one label. This is the method the ARI seed-stability panel was built for.</p>
+                    </article>
                 </div>
             </section>
 
             <p class="disclaimer">
                 <strong>A graph partition is an optimization output, not a finding about the world.</strong>
-                Finding communities in a graph does not establish that those groups mean anything about the system the graph came from. Modularity is subject to the resolution limit across Louvain, Leiden, Girvan-Newman, agglomerative, and Walktrap, results vary with algorithm, parameters, tie-breaking, and random seed (for randomized methods), and random graphs routinely yield nonzero modularity. Everything runs locally in your browser in WebAssembly and sends no data anywhere. Provided as-is, without warranty, and used at your own risk. The <a href="../tools.html#siteDisclaimer">site-wide notice</a> carries the full terms.
+                Finding communities in a graph does not establish that those groups mean anything about the system the graph came from. Modularity is subject to the resolution limit across Louvain, Leiden, Girvan-Newman, agglomerative, Walktrap, and automatic-k spectral selection, results vary with algorithm, parameters, tie-breaking, and random seed (for Louvain, Leiden, spectral, and label propagation), and random graphs routinely yield nonzero modularity. Everything runs locally in your browser in WebAssembly and sends no data anywhere. Provided as-is, without warranty, and used at your own risk. The <a href="../tools.html#siteDisclaimer">site-wide notice</a> carries the full terms.
             </p>
 
             <div class="gc-row">

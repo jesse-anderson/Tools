@@ -23,7 +23,9 @@ import {
     isGirvanNewmanAllowed,
     girvanNewmanCapReason,
     isHierarchicalAlgorithm,
-    isDeterministicAlgorithm
+    isDeterministicAlgorithm,
+    isWorkerAlgorithm,
+    formatConvergenceNotice
 } from './analysis.js';
 import {
     drawGraphCanvas,
@@ -35,6 +37,12 @@ import {
     readThemeColors,
     getCommunityColor
 } from './renderer.js';
+import {
+    drawEmbeddingCanvas,
+    hitTestEmbeddingNode,
+    extractSpectralStepState,
+    computeEmbeddingBounds
+} from './embedding.js';
 import { buildGirvanNewmanDendrogram } from './gn-dendrogram.js';
 import { buildMergeDendrogram } from './merge-dendrogram.js';
 import {
@@ -53,6 +61,12 @@ const PHASE_INFO = {
     remove_edge: 'Removing the remaining edge with the highest shortest-path betweenness.',
     split: 'Edge removal disconnected a component, creating a new level in the dendrogram.',
     merge: 'Merging the closest pair of clusters into a new level in the dendrogram.',
+    embed: 'Computed top k normalized Laplacian eigenvectors and row-normalized each node.',
+    init_centroid: 'k-means++ selecting an initial centroid in the eigenvector embedding.',
+    assign: 'Assigning every node in the eigenvector embedding to its nearest k-means centroid.',
+    iterate: 'Completed one k-means assignment and centroid-update iteration.',
+    relabel: 'Node adopts the most common label among its neighbors (ties broken randomly).',
+    sweep: 'Completed one randomized asynchronous sweep across all nodes.',
     done: 'Converged: no further aggregation improves modularity.'
 };
 
@@ -61,10 +75,12 @@ const ALGO_LABELS = {
     leiden: 'Leiden',
     girvan_newman: 'Girvan-Newman',
     agglomerative: 'Agglomerative',
-    walktrap: 'Walktrap'
+    walktrap: 'Walktrap',
+    spectral: 'Spectral',
+    label_propagation: 'Label Propagation'
 };
 
-function getPhaseInfo(phase, algorithm) {
+function getPhaseInfo(phase, algorithm, trace = null) {
     if (algorithm === 'girvan_newman') {
         if (phase === 'init') {
             return 'Starts with the graph\'s connected components before any edges are removed.';
@@ -90,6 +106,25 @@ function getPhaseInfo(phase, algorithm) {
         }
         if (phase === 'done') {
             return 'Finished adjacent merges and selected the dendrogram cut with highest modularity Q.';
+        }
+    }
+    if (algorithm === 'spectral') {
+        if (phase === 'init') {
+            return 'Preparing normalized adjacency D^(-1/2) A D^(-1/2) for spectral embedding.';
+        }
+        if (phase === 'done') {
+            return 'k-means converged on the normalized eigenvector embedding (best of 10 restarts by inertia).';
+        }
+    }
+    if (algorithm === 'label_propagation') {
+        if (phase === 'init') {
+            return 'Every node starts with its own unique label.';
+        }
+        if (phase === 'done') {
+            if (trace && trace.converged === false) {
+                return 'Stopped at the 100-sweep cap before every node agreed with its neighborhood.';
+            }
+            return 'Converged: every node holds a label that is among its neighbors\' most common.';
         }
     }
     return PHASE_INFO[phase] || '';
@@ -120,6 +155,9 @@ const state = {
     aggMetric: 0,
     aggLinkage: 0,
     walktrapSteps: 4,
+    spectralK: 0,
+    spectralFixedK: 4,
+    spectralPickedK: null,
     mixing: 0.15,
     graphSeed: 7,
     stabilitySeeds: 20,
@@ -135,6 +173,7 @@ const state = {
     disconnectedList: [],
     gnAllowed: true,
     gnTraceBusy: false,
+    gnStabilityBusy: false,
     gnNullBusy: false,
     pendingCapApplied: false,
     pendingMaxFrames: 0,
@@ -158,14 +197,14 @@ let gnRunToken = 0;
 let idleWaiters = [];
 
 function checkIdle() {
-    if (!state.gnTraceBusy && !state.gnNullBusy && idleWaiters.length) {
+    if (!state.gnTraceBusy && !state.gnStabilityBusy && !state.gnNullBusy && idleWaiters.length) {
         const waiters = idleWaiters.splice(0, idleWaiters.length);
         for (const resolve of waiters) resolve();
     }
 }
 
 function whenIdle() {
-    if (!state.gnTraceBusy && !state.gnNullBusy) {
+    if (!state.gnTraceBusy && !state.gnStabilityBusy && !state.gnNullBusy) {
         return Promise.resolve();
     }
     return new Promise((resolve) => {
@@ -175,13 +214,17 @@ function whenIdle() {
 
 function cancelPendingGnWorker() {
     gnRunToken++;
-    if ((state.gnTraceBusy || state.gnNullBusy) && gnWorker) {
+    if ((state.gnTraceBusy || state.gnStabilityBusy || state.gnNullBusy) && gnWorker) {
         gnWorker.terminate();
         gnWorker = null;
     }
     state.gnTraceBusy = false;
+    state.gnStabilityBusy = false;
     state.gnNullBusy = false;
     if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
+    if (dom.runAriBtn && !isDeterministicAlgorithm(state.algorithm)) {
+        dom.runAriBtn.disabled = false;
+    }
     showBanner('');
     checkIdle();
 }
@@ -192,8 +235,12 @@ function ensureGnWorker() {
     gnWorker.addEventListener('message', handleGnWorkerMessage);
     gnWorker.addEventListener('error', (err) => {
         state.gnTraceBusy = false;
+        state.gnStabilityBusy = false;
         state.gnNullBusy = false;
         if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
+        if (dom.runAriBtn && !isDeterministicAlgorithm(state.algorithm)) {
+            dom.runAriBtn.disabled = false;
+        }
         showBanner(`Clustering worker failed: ${err.message || 'unknown error'}`, true);
         checkIdle();
     });
@@ -206,6 +253,9 @@ function activeAlgoOpts() {
     }
     if (state.algorithm === 'walktrap') {
         return { steps: state.walktrapSteps };
+    }
+    if (state.algorithm === 'spectral') {
+        return { k: state.spectralK };
     }
     return {};
 }
@@ -220,18 +270,22 @@ function collectDom() {
         'mixingSlider', 'mixingValue', 'newPlantedBtn', 'customControls',
         'edgeListInput', 'applyCustomBtn', 'customStatus',
         'algoLouvain', 'algoLeiden', 'algoGirvanNewman', 'algoAgglomerative', 'algoWalktrap',
-        'gnCapNotice', 'agglomerativeControls', 'aggMetricSelect', 'aggLinkageSelect',
+        'algoSpectral', 'algoLabelPropagation',
+        'gnCapNotice', 'spectralControls', 'spectralPickedK', 'spectralAutoCheck',
+        'spectralKSlider', 'spectralKInput', 'spectralKHint',
+        'agglomerativeControls', 'aggMetricSelect', 'aggLinkageSelect',
         'walktrapControls', 'walktrapStepsSlider', 'walktrapStepsValue',
-        'resolutionSlider', 'resolutionInput',
+        'resolutionSlider', 'resolutionInput', 'resolutionHint',
         'seedInput', 'seedHint', 'granularitySelect', 'granFineOpt', 'granCoarseOpt',
         'runBtn', 'showLabelsCheck',
-        'graphCanvas', 'graphMeta', 'hoverReadout',
+        'visualGrid', 'graphCanvas', 'graphMeta', 'hoverReadout',
+        'embeddingColumn', 'embeddingMeta', 'embeddingCanvas', 'embeddingReadout',
         'stepStartBtn', 'stepBackBtn', 'playPauseBtn', 'stepForwardBtn',
         'stepEndBtn', 'speedSelect', 'traceScrubber', 'stepCounter',
         'phaseBadge', 'phaseExplain', 'frameNote', 'frameMetric', 'traceCapNotice',
         'modularityChart',
         'dendrogramPanel', 'dendrogramCanvas', 'dendroCutMeta', 'resetBestCutBtn', 'dendroReadout',
-        'metricQ', 'metricK', 'metricConnected', 'connectivityDetail',
+        'metricQ', 'metricK', 'metricConnected', 'connectivityDetail', 'convergenceNotice',
         'plantedAriRow', 'metricPlantedAri',
         'ariControls', 'ariDeterministicNote', 'ariDeterministicDetail', 'ariSweepBody',
         'ariSeedsInput', 'runAriBtn', 'ariMean', 'ariMin', 'ariMax',
@@ -297,11 +351,41 @@ function togglePlayback() {
     else startPlayback();
 }
 
+function syncSpectralControlsUi() {
+    const isAuto = state.spectralK === 0;
+    if (dom.spectralAutoCheck) dom.spectralAutoCheck.checked = isAuto;
+    if (dom.spectralKSlider) {
+        dom.spectralKSlider.disabled = isAuto;
+        dom.spectralKSlider.value = String(Math.min(15, Math.max(2, state.spectralFixedK)));
+    }
+    if (dom.spectralKInput) {
+        dom.spectralKInput.disabled = isAuto;
+        dom.spectralKInput.value = String(state.spectralFixedK);
+    }
+    if (dom.spectralPickedK) {
+        if (isAuto) {
+            dom.spectralPickedK.textContent = state.spectralPickedK
+                ? `Picked k = ${state.spectralPickedK} (auto)`
+                : 'Auto (k = 1..8)';
+        } else {
+            dom.spectralPickedK.textContent = `Fixed k = ${state.spectralK}`;
+        }
+    }
+    if (dom.resolutionHint && state.algorithm === 'spectral') {
+        dom.resolutionHint.hidden = false;
+        dom.resolutionHint.textContent = isAuto
+            ? 'Resolution gamma affects reported Q and which k (1 to 8) automatic mode picks.'
+            : 'Resolution gamma affects reported Q only (fixed-k spectral embedding and k-means do not use it).';
+    }
+}
+
 function setAlgorithmUi(algo) {
     state.algorithm = algo;
     const isGn = algo === 'girvan_newman';
     const isAgg = algo === 'agglomerative';
     const isWt = algo === 'walktrap';
+    const isSpec = algo === 'spectral';
+    const isLpa = algo === 'label_propagation';
     const isHier = isHierarchicalAlgorithm(algo);
     const isDet = isDeterministicAlgorithm(algo);
 
@@ -325,11 +409,33 @@ function setAlgorithmUi(algo) {
         dom.algoWalktrap.setAttribute('aria-pressed', String(isWt));
         dom.algoWalktrap.classList.toggle('is-active', isWt);
     }
+    if (dom.algoSpectral) {
+        dom.algoSpectral.setAttribute('aria-pressed', String(isSpec));
+        dom.algoSpectral.classList.toggle('is-active', isSpec);
+    }
+    if (dom.algoLabelPropagation) {
+        dom.algoLabelPropagation.setAttribute('aria-pressed', String(isLpa));
+        dom.algoLabelPropagation.classList.toggle('is-active', isLpa);
+    }
+    if (dom.spectralControls) {
+        dom.spectralControls.hidden = !isSpec;
+    }
     if (dom.agglomerativeControls) {
         dom.agglomerativeControls.hidden = !isAgg;
     }
     if (dom.walktrapControls) {
         dom.walktrapControls.hidden = !isWt;
+    }
+    if (dom.resolutionHint) {
+        if (isLpa) {
+            dom.resolutionHint.hidden = false;
+            dom.resolutionHint.textContent = 'Label propagation optimizes no score; resolution gamma affects reported Q only.';
+        } else if (isSpec) {
+            syncSpectralControlsUi();
+        } else {
+            dom.resolutionHint.hidden = true;
+            dom.resolutionHint.textContent = '';
+        }
     }
     if (dom.seedInput) {
         dom.seedInput.disabled = isDet;
@@ -342,14 +448,28 @@ function setAlgorithmUi(algo) {
             ? 'Fine (edge removals)'
             : (isAgg || isWt)
                 ? 'Fine (all merges)'
-                : 'Fine (node moves)';
+                : isSpec
+                    ? 'Fine (centroids & assigns)'
+                    : isLpa
+                        ? 'Fine (node relabels)'
+                        : 'Fine (node moves)';
     }
     if (dom.granCoarseOpt) {
         dom.granCoarseOpt.textContent = isGn
             ? 'Coarse (splits)'
             : (isAgg || isWt)
                 ? 'Coarse (key merges)'
-                : 'Coarse (passes)';
+                : isSpec
+                    ? 'Coarse (k-means iterations)'
+                    : isLpa
+                        ? 'Coarse (sweeps)'
+                        : 'Coarse (passes)';
+    }
+    if (dom.embeddingColumn) {
+        dom.embeddingColumn.hidden = !isSpec;
+    }
+    if (dom.visualGrid) {
+        dom.visualGrid.classList.toggle('has-embedding', isSpec);
     }
     if (dom.dendrogramPanel) {
         dom.dendrogramPanel.hidden = !isHier;
@@ -400,6 +520,7 @@ function syncControlsFromState() {
     if (dom.aggLinkageSelect) dom.aggLinkageSelect.value = String(state.aggLinkage);
     if (dom.walktrapStepsSlider) dom.walktrapStepsSlider.value = String(state.walktrapSteps);
     if (dom.walktrapStepsValue) dom.walktrapStepsValue.textContent = `t = ${state.walktrapSteps}`;
+    syncSpectralControlsUi();
     if (dom.mixingSlider) dom.mixingSlider.value = String(state.mixing);
     if (dom.mixingValue) dom.mixingValue.textContent = state.mixing.toFixed(2);
     if (dom.ariSeedsInput) dom.ariSeedsInput.value = String(state.stabilitySeeds);
@@ -661,6 +782,37 @@ function runGnNullInWorker(token, nullSeed) {
     });
 }
 
+function runSpectralStabilityInWorker(token, explicitSeeds = null) {
+    const g = state.graph;
+    if (!g) return;
+    const count = explicitSeeds !== null
+        ? Math.max(2, Math.min(60, Math.round(explicitSeeds)))
+        : (g.n > 100 ? Math.min(state.stabilitySeeds, 4) : state.stabilitySeeds);
+
+    state.gnStabilityBusy = true;
+    if (dom.runAriBtn) dom.runAriBtn.disabled = true;
+    if (dom.ariDeterministicNote) dom.ariDeterministicNote.hidden = true;
+    if (dom.ariSweepBody) dom.ariSweepBody.hidden = false;
+    if (dom.ariMean) dom.ariMean.textContent = '...';
+    if (dom.ariMin) dom.ariMin.textContent = '...';
+    if (dom.ariMax) dom.ariMax.textContent = '...';
+    if (dom.ariPairs) dom.ariPairs.textContent = `Computing ${count} seeds in background worker...`;
+    if (dom.ariVerdict) dom.ariVerdict.textContent = `Running Spectral across ${count} seeds in background worker...`;
+
+    const worker = ensureGnWorker();
+    worker.postMessage({
+        type: 'runStability',
+        requestId: token,
+        algorithm: 'spectral',
+        algoOpts: activeAlgoOpts(),
+        n: g.n,
+        edges: g.edges,
+        resolution: state.resolution,
+        numSeeds: count,
+        baseSeed: 1
+    });
+}
+
 function handleGnWorkerMessage(event) {
     const msg = event.data || {};
     if (msg.requestId !== gnRunToken) {
@@ -669,8 +821,12 @@ function handleGnWorkerMessage(event) {
 
     if (msg.type === 'error') {
         state.gnTraceBusy = false;
+        state.gnStabilityBusy = false;
         state.gnNullBusy = false;
         if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
+        if (dom.runAriBtn && !isDeterministicAlgorithm(state.algorithm)) {
+            dom.runAriBtn.disabled = false;
+        }
         showBanner(`${ALGO_LABELS[state.algorithm] || state.algorithm} failed: ${msg.message}`, true);
         checkIdle();
         return;
@@ -713,6 +869,25 @@ function handleGnWorkerMessage(event) {
             dom.traceScrubber.value = String(state.frameIndex);
         }
 
+        if (algo === 'spectral') {
+            state.dendrogram = null;
+            state.activeCut = null;
+            state.dendroHover = null;
+            if (dendroCtrl) dendroCtrl.setTree(null);
+            if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
+
+            const stepState = extractSpectralStepState(rawTrace, state.frameIndex);
+            state.spectralPickedK = stepState.pickedK || state.directCommunities;
+            syncSpectralControlsUi();
+
+            renderSummaryMetrics();
+            renderFrame({ syncDendrogram: false });
+            runSpectralStabilityInWorker(msg.requestId, null);
+            runGnNullInWorker(msg.requestId, state.seed);
+            return;
+        }
+
+        state.spectralPickedK = null;
         if (algo === 'girvan_newman') {
             state.dendrogram = buildGirvanNewmanDendrogram(rawTrace, g.labels);
         } else if (algo === 'agglomerative') {
@@ -742,6 +917,16 @@ function handleGnWorkerMessage(event) {
         return;
     }
 
+    if (msg.type === 'stabilityResult') {
+        state.gnStabilityBusy = false;
+        if (dom.runAriBtn && !isDeterministicAlgorithm(state.algorithm)) {
+            dom.runAriBtn.disabled = false;
+        }
+        renderStabilityResult(msg.stability);
+        checkIdle();
+        return;
+    }
+
     if (msg.type === 'nullModelResult') {
         state.gnNullBusy = false;
         if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = false;
@@ -757,9 +942,10 @@ function runClustering() {
 
     const g = state.graph;
 
-    if (isHierarchicalAlgorithm(state.algorithm)) {
+    if (isWorkerAlgorithm(state.algorithm)) {
         cancelPendingGnWorker();
         const token = ++gnRunToken;
+        const isHier = isHierarchicalAlgorithm(state.algorithm);
         const isMergeAlgo = state.algorithm === 'agglomerative' || state.algorithm === 'walktrap';
         const capApplied = isMergeAlgo && state.granularity === 1 && g.n > FINE_TRACE_CAP_NODE_THRESHOLD;
         const maxFrames = capApplied ? FINE_TRACE_MAX_FRAMES : 0;
@@ -768,10 +954,12 @@ function runClustering() {
         state.pendingCapApplied = capApplied;
         state.pendingMaxFrames = maxFrames;
         state.gnTraceBusy = true;
+        state.gnStabilityBusy = false;
         state.gnNullBusy = false;
         state.nullModel = null;
         if (dom.rewireAgainBtn) dom.rewireAgainBtn.disabled = true;
-        if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = false;
+        if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = !isHier;
+        if (dom.embeddingColumn) dom.embeddingColumn.hidden = state.algorithm !== 'spectral';
         showBanner(`Running ${ALGO_LABELS[state.algorithm] || state.algorithm} in background worker...`);
 
         const worker = ensureGnWorker();
@@ -782,6 +970,7 @@ function runClustering() {
             algoOpts: activeAlgoOpts(),
             n: g.n,
             edges: g.edges,
+            seed: state.seed,
             resolution: state.resolution,
             granularity: state.granularity,
             maxFrames: requestCap
@@ -793,7 +982,8 @@ function runClustering() {
             connected: state.connected,
             trace: state.trace,
             traceTruncated: state.traceTruncated,
-            dendrogram: state.dendrogram
+            dendrogram: state.dendrogram,
+            pickedK: state.spectralPickedK
         }));
     }
 
@@ -801,14 +991,17 @@ function runClustering() {
     state.dendrogram = null;
     state.activeCut = null;
     state.dendroHover = null;
+    state.spectralPickedK = null;
     if (dendroCtrl) dendroCtrl.setTree(null);
     if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
+    if (dom.embeddingColumn) dom.embeddingColumn.hidden = true;
 
     const capApplied = state.granularity === 1 && g.n > FINE_TRACE_CAP_NODE_THRESHOLD;
     const maxFrames = capApplied ? FINE_TRACE_MAX_FRAMES : 0;
+    const opts = activeAlgoOpts();
 
     // Direct WASM partition + trace WASM partition.
-    state.directMembership = engine.runAlgorithm(state.algorithm, g.n, g.edges, state.seed, state.resolution);
+    state.directMembership = engine.runAlgorithm(state.algorithm, g.n, g.edges, state.seed, state.resolution, opts);
     state.directQ = engine.modularity(g.n, g.edges, state.directMembership, state.resolution);
     state.directCommunities = countCommunities(state.directMembership);
     state.connected = engine.allCommunitiesConnected(g.n, g.edges, state.directMembership);
@@ -825,7 +1018,8 @@ function runClustering() {
         state.seed,
         state.resolution,
         state.granularity,
-        requestCap
+        requestCap,
+        opts
     );
 
     const rawFrames = rawTrace.frames || [];
@@ -890,6 +1084,10 @@ function renderSummaryMetrics(override = null) {
                 dom.connectivityDetail.textContent = 'Every community is internally connected by construction because Walktrap only merges adjacent communities.';
             } else if (state.algorithm === 'agglomerative') {
                 dom.connectivityDetail.textContent = 'Every returned community is internally connected for this metric, linkage, and cut.';
+            } else if (state.algorithm === 'spectral') {
+                dom.connectivityDetail.textContent = 'Every returned community is internally connected for this k and seed (not guaranteed in general by spectral k-means).';
+            } else if (state.algorithm === 'label_propagation') {
+                dom.connectivityDetail.textContent = 'Every returned community is internally connected for this seed (not guaranteed in general by label propagation).';
             } else {
                 dom.connectivityDetail.textContent = 'Every returned community is internally connected for this seed and resolution.';
             }
@@ -899,10 +1097,22 @@ function renderSummaryMetrics(override = null) {
                 .join('; ');
             if (state.algorithm === 'agglomerative') {
                 dom.connectivityDetail.textContent = `Agglomerative clustering produced a disconnected community: ${detail} (nodes can share neighbors without sharing a direct edge).`;
+            } else if (state.algorithm === 'spectral') {
+                dom.connectivityDetail.textContent = `Spectral clustering produced a disconnected community: ${detail} (k-means partitions eigenvector coordinates without enforcing graph connectivity).`;
+            } else if (state.algorithm === 'label_propagation') {
+                dom.connectivityDetail.textContent = `Label propagation produced a disconnected community: ${detail} (a label can survive on separate pockets after intermediate nodes relabel).`;
             } else {
                 dom.connectivityDetail.textContent = `Louvain produced a disconnected community: ${detail}. Switch to Leiden to compare.`;
             }
         }
+    }
+
+    if (dom.convergenceNotice) {
+        const notice = override && override.converged !== undefined
+            ? formatConvergenceNotice({ converged: override.converged })
+            : formatConvergenceNotice(state.trace);
+        dom.convergenceNotice.hidden = !notice;
+        dom.convergenceNotice.textContent = notice;
     }
 
     if (dom.plantedAriRow && dom.metricPlantedAri) {
@@ -945,7 +1155,11 @@ function renderFrame(opts = {}) {
                 : '';
             const coarseLabel = isHierarchicalAlgorithm(state.algorithm)
                 ? 'Coarse (key merges)'
-                : 'Coarse (passes)';
+                : state.algorithm === 'label_propagation'
+                    ? 'Coarse (sweeps)'
+                    : state.algorithm === 'spectral'
+                        ? 'Coarse (k-means iterations)'
+                        : 'Coarse (passes)';
             dom.traceCapNotice.textContent = `Fine trace capped at ${state.traceMaxFrames} frames: showing the first ${state.traceMaxFrames - 1} steps plus the final converged state (intermediate steps omitted). Switch Trace detail to ${coarseLabel} for a complete pass-level trace.${dendroNote}`;
         } else {
             dom.traceCapNotice.hidden = true;
@@ -957,7 +1171,7 @@ function renderFrame(opts = {}) {
         dom.phaseBadge.dataset.phase = frame.phase;
     }
     if (dom.phaseExplain) {
-        dom.phaseExplain.textContent = getPhaseInfo(frame.phase, state.algorithm);
+        dom.phaseExplain.textContent = getPhaseInfo(frame.phase, state.algorithm, state.trace);
     }
     if (dom.frameNote) {
         dom.frameNote.textContent = frame.note || `Q = ${Number(frame.modularity).toFixed(4)}`;
@@ -1001,6 +1215,24 @@ function renderFrame(opts = {}) {
         });
     }
 
+    if (state.algorithm === 'spectral' && dom.embeddingCanvas) {
+        drawEmbeddingCanvas(dom.embeddingCanvas, {
+            graph: g,
+            trace: state.trace,
+            frameIndex: idx,
+            disconnectedCommunities: frameDiscSet,
+            hoverNode: state.hoverNode,
+            showLabels: state.showLabels
+        });
+        if (dom.embeddingMeta) {
+            const stepState = extractSpectralStepState(state.trace, idx);
+            const kLabel = state.spectralK === 0
+                ? `Picked k = ${stepState.pickedK || state.directCommunities} (auto)`
+                : `k = ${state.spectralK}`;
+            dom.embeddingMeta.textContent = `${kLabel} | eigenvectors 2 & 3`;
+        }
+    }
+
     if (dom.modularityChart) {
         drawModularityChart(dom.modularityChart, state.trace.frames, idx);
     }
@@ -1032,6 +1264,9 @@ function updateHoverReadout() {
         : frame?.membership;
     if (state.hoverNode < 0 || !activeMembership) {
         dom.hoverReadout.textContent = 'Hover a node to inspect its degree and community. Drag nodes to rearrange.';
+        if (dom.embeddingReadout && state.algorithm === 'spectral') {
+            dom.embeddingReadout.textContent = 'Hover a node here or on the graph to highlight both views. Diamonds mark k-means centroids projected onto eigenvectors 2 and 3.';
+        }
         return;
     }
     const i = state.hoverNode;
@@ -1039,19 +1274,18 @@ function updateHoverReadout() {
     const deg = state.degrees[i];
     const comm = activeMembership[i];
     dom.hoverReadout.textContent = `Node ${label} (id ${i}) | degree ${deg} | community ${comm}`;
+
+    if (dom.embeddingReadout && state.algorithm === 'spectral') {
+        const pt = state.trace?.embedding?.[i];
+        if (pt && pt.length >= 2) {
+            dom.embeddingReadout.textContent = `Node ${label} (id ${i}) | v2 = ${Number(pt[0]).toFixed(4)}, v3 = ${Number(pt[1]).toFixed(4)} | community ${comm}`;
+        }
+    }
 }
 
-function runStabilityAndRender() {
-    if (!state.ready || !state.graph) return null;
-    state.stability = runStabilityAnalysis(
-        state.graph,
-        state.algorithm,
-        state.resolution,
-        state.stabilitySeeds,
-        1
-    );
-
-    const s = state.stability;
+function renderStabilityResult(s) {
+    state.stability = s;
+    if (!s) return s;
     if (s.deterministic) {
         if (dom.ariDeterministicNote) dom.ariDeterministicNote.hidden = false;
         if (dom.ariSweepBody) dom.ariSweepBody.hidden = true;
@@ -1087,9 +1321,27 @@ function runStabilityAndRender() {
     return s;
 }
 
+function runStabilityAndRender(explicitSeeds = null) {
+    if (!state.ready || !state.graph) return null;
+    if (state.algorithm === 'spectral') {
+        if (state.gnTraceBusy) return null;
+        runSpectralStabilityInWorker(gnRunToken, explicitSeeds ?? state.stabilitySeeds);
+        return null;
+    }
+    const s = runStabilityAnalysis(
+        state.graph,
+        state.algorithm,
+        state.resolution,
+        explicitSeeds ?? state.stabilitySeeds,
+        1,
+        activeAlgoOpts()
+    );
+    return renderStabilityResult(s);
+}
+
 function runNullAndRender(nullSeed = state.seed) {
     if (!state.ready || !state.graph) return null;
-    if (isHierarchicalAlgorithm(state.algorithm)) {
+    if (isWorkerAlgorithm(state.algorithm)) {
         if (state.gnTraceBusy) return null;
         runGnNullInWorker(gnRunToken, nullSeed);
         return null;
@@ -1165,6 +1417,23 @@ function wireCanvasInteractions() {
         }
     });
 
+    if (dom.embeddingCanvas) {
+        dom.embeddingCanvas.addEventListener('pointermove', (e) => {
+            if (state.algorithm !== 'spectral' || !state.trace?.embedding?.length) return;
+            const hit = hitTestEmbeddingNode(dom.embeddingCanvas, state.trace.embedding, e.clientX, e.clientY);
+            if (hit !== state.hoverNode) {
+                state.hoverNode = hit;
+                renderFrame({ syncDendrogram: false });
+            }
+        });
+        dom.embeddingCanvas.addEventListener('pointerleave', () => {
+            if (state.dragNode < 0 && state.hoverNode !== -1) {
+                state.hoverNode = -1;
+                renderFrame({ syncDendrogram: false });
+            }
+        });
+    }
+
     if (dom.modularityChart) {
         dom.modularityChart.addEventListener('click', (e) => {
             if (!state.trace || !state.trace.frames.length) return;
@@ -1226,6 +1495,41 @@ function wireEvents() {
         runClustering();
     });
 
+    dom.algoSpectral?.addEventListener('click', () => {
+        setAlgorithmUi('spectral');
+        runClustering();
+    });
+
+    dom.algoLabelPropagation?.addEventListener('click', () => {
+        setAlgorithmUi('label_propagation');
+        runClustering();
+    });
+
+    dom.spectralAutoCheck?.addEventListener('change', () => {
+        const isAuto = Boolean(dom.spectralAutoCheck.checked);
+        state.spectralK = isAuto ? 0 : state.spectralFixedK;
+        syncSpectralControlsUi();
+        if (state.algorithm === 'spectral') runClustering();
+    });
+
+    let spectralKTimer = null;
+    const onSpectralKChange = (val, immediate = true) => {
+        const k = Math.max(2, Math.min(20, Math.round(Number(val) || 4)));
+        state.spectralFixedK = k;
+        state.spectralK = k;
+        syncSpectralControlsUi();
+        clearTimeout(spectralKTimer);
+        if (state.algorithm !== 'spectral') return;
+        if (!immediate) {
+            spectralKTimer = setTimeout(() => runClustering(), 120);
+        } else {
+            runClustering();
+        }
+    };
+    dom.spectralKSlider?.addEventListener('input', () => onSpectralKChange(dom.spectralKSlider.value, false));
+    dom.spectralKSlider?.addEventListener('change', () => onSpectralKChange(dom.spectralKSlider.value, true));
+    dom.spectralKInput?.addEventListener('change', () => onSpectralKChange(dom.spectralKInput.value, true));
+
     dom.aggMetricSelect?.addEventListener('change', () => {
         state.aggMetric = Number(dom.aggMetricSelect.value) === 1 ? 1 : 0;
         if (state.algorithm === 'agglomerative') runClustering();
@@ -1267,7 +1571,7 @@ function wireEvents() {
         if (dom.resolutionSlider) dom.resolutionSlider.value = String(Math.min(3.0, Math.max(0.05, state.resolution)));
         if (dom.resolutionInput) dom.resolutionInput.value = String(state.resolution);
         clearTimeout(resDebounceTimer);
-        if (!immediate && isHierarchicalAlgorithm(state.algorithm)) {
+        if (!immediate && isWorkerAlgorithm(state.algorithm)) {
             resDebounceTimer = setTimeout(() => runClustering(), 120);
         } else {
             runClustering();
@@ -1405,9 +1709,13 @@ const publicApi = {
     buildMergeDendrogram,
     layoutDendrogramTree,
     cutDendrogramAtLevel,
+    extractSpectralStepState,
+    computeEmbeddingBounds,
+    hitTestEmbeddingNode,
+    formatConvergenceNotice,
     defaultNullDraws,
-    runStability(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1) {
-        return runStabilityAnalysis(graph, algorithm, resolution, numSeeds, baseSeed);
+    runStability(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1, algoOpts = {}) {
+        return runStabilityAnalysis(graph, algorithm, resolution, numSeeds, baseSeed, algoOpts);
     },
     runNullModel(graph, algorithm, resolution, seed = 1, swapsPerEdge = 10, numDraws = null, algoOpts = {}) {
         return runNullModelComparison(graph, algorithm, resolution, seed, swapsPerEdge, null, numDraws, algoOpts);
@@ -1418,14 +1726,17 @@ const publicApi = {
         return this.getState();
     },
     setParams(opts = {}) {
+        const algoOpt = opts.algorithm === 'spectral_kmeans' ? 'spectral' : opts.algorithm;
         if (
-            opts.algorithm === 'louvain'
-            || opts.algorithm === 'leiden'
-            || opts.algorithm === 'agglomerative'
-            || opts.algorithm === 'walktrap'
+            algoOpt === 'louvain'
+            || algoOpt === 'leiden'
+            || algoOpt === 'agglomerative'
+            || algoOpt === 'walktrap'
+            || algoOpt === 'spectral'
+            || algoOpt === 'label_propagation'
         ) {
-            setAlgorithmUi(opts.algorithm);
-        } else if (opts.algorithm === 'girvan_newman') {
+            setAlgorithmUi(algoOpt);
+        } else if (algoOpt === 'girvan_newman') {
             updateGirvanNewmanCapUi();
             if (!state.gnAllowed) {
                 return {
@@ -1446,12 +1757,26 @@ const publicApi = {
         if (opts.steps !== undefined) {
             state.walktrapSteps = Math.max(2, Math.min(8, Math.round(Number(opts.steps) || 4)));
         }
+        if (opts.k !== undefined) {
+            const parsedK = Math.max(0, Math.min(20, Math.round(Number(opts.k) || 0)));
+            state.spectralK = parsedK;
+            if (parsedK >= 2) {
+                state.spectralFixedK = parsedK;
+            }
+        }
         if (opts.stabilitySeeds !== undefined) state.stabilitySeeds = Math.max(2, Math.min(60, Math.round(Number(opts.stabilitySeeds))));
         syncControlsFromState();
         return runClustering();
     },
     run() {
         return runClustering();
+    },
+    setHoverNode(nodeIndex) {
+        const n = state.graph ? state.graph.n : 0;
+        const next = Number.isInteger(nodeIndex) && nodeIndex >= 0 && nodeIndex < n ? nodeIndex : -1;
+        state.hoverNode = next;
+        renderFrame({ syncDendrogram: false });
+        return next;
     },
     setCutLevel(levelIndex) {
         if (!dendroCtrl || !state.dendrogram) return null;
@@ -1477,8 +1802,9 @@ const publicApi = {
     getState() {
         return {
             ready: state.ready,
-            busy: state.gnTraceBusy || state.gnNullBusy,
+            busy: state.gnTraceBusy || state.gnStabilityBusy || state.gnNullBusy,
             gnTraceBusy: state.gnTraceBusy,
+            gnStabilityBusy: state.gnStabilityBusy,
             gnNullBusy: state.gnNullBusy,
             gnAllowed: state.gnAllowed,
             algorithm: state.algorithm,
@@ -1488,6 +1814,10 @@ const publicApi = {
             aggMetric: state.aggMetric,
             aggLinkage: state.aggLinkage,
             walktrapSteps: state.walktrapSteps,
+            spectralK: state.spectralK,
+            spectralPickedK: state.spectralPickedK,
+            converged: state.trace ? state.trace.converged !== false : true,
+            hoverNode: state.hoverNode,
             graph: state.graph,
             frameIndex: state.frameIndex,
             frameCount: state.trace ? state.trace.frames.length : 0,
