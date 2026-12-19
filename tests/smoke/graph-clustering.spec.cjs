@@ -228,35 +228,80 @@ test('connectivity readout flags Louvain disconnected communities on badly-conne
   await expect(page.locator('#metricConnected')).toHaveText('All connected');
 });
 
-test('ring of 6 cliques demonstrates the resolution limit under both Louvain and Leiden', async ({ page, baseURL }) => {
+test('ring of 30 K5 cliques matches closed-form modularity and demonstrates the resolution limit at gamma = 1', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
 
   const ringCheck = await page.evaluate(() => {
     const { engine, SAMPLES } = window.GraphClustering;
     const ring = SAMPLES.ring_cliques();
     const count = (m) => new Set(m).size;
+
+    // Closed-form reference partitions: 30 separate K5 cliques and 15 adjacent clique pairs.
+    const cliques30 = ring.planted;
+    const pairs15 = new Uint32Array(ring.n);
+    for (let i = 0; i < ring.n; i++) {
+      pairs15[i] = Math.floor(cliques30[i] / 2);
+    }
+
+    const q30 = engine.modularity(ring.n, ring.edges, cliques30, 1.0);
+    const q15 = engine.modularity(ring.n, ring.edges, pairs15, 1.0);
+
+    const sweep = (algo, gamma) => {
+      const ks = [];
+      const qs = [];
+      const aris = [];
+      for (let s = 1; s <= 20; s++) {
+        const mem = engine.runAlgorithm(algo, ring.n, ring.edges, s, gamma);
+        ks.push(count(mem));
+        qs.push(engine.modularity(ring.n, ring.edges, mem, gamma));
+        aris.push(engine.adjustedRandIndex(cliques30, mem));
+      }
+      return { ks, qs, aris };
+    };
+
     return {
       n: ring.n,
       edges: ring.edges.length / 2,
-      louvainLow: count(engine.louvain(ring.n, ring.edges, 1, 0.08)),
-      leidenLow: count(engine.leiden(ring.n, ring.edges, 1, 0.08)),
-      leidenBelowLimit: count(engine.leiden(ring.n, ring.edges, 1, 0.15)),
-      louvainUnit: count(engine.louvain(ring.n, ring.edges, 1, 1.0)),
-      leidenUnit: count(engine.leiden(ring.n, ring.edges, 1, 1.0))
+      recommended: ring.recommended,
+      q30,
+      q15,
+      louvain1: sweep('louvain', 1.0),
+      leiden1: sweep('leiden', 1.0),
+      louvain136: sweep('louvain', 1.36),
+      leiden136: sweep('leiden', 1.36),
+      louvain137: sweep('louvain', 1.37),
+      leiden137: sweep('leiden', 1.37)
     };
   });
 
-  expect(ringCheck.n).toBe(36);
-  expect(ringCheck.edges).toBe(96);
-  // Below the resolution-limit threshold, both Louvain and Leiden merge adjacent cliques.
-  expect(ringCheck.louvainLow).toBeLessThan(6);
-  expect(ringCheck.leidenLow).toBeLessThan(6);
-  expect(ringCheck.leidenBelowLimit).toBeLessThan(6);
-  expect(ringCheck.louvainUnit).toBe(6);
-  expect(ringCheck.leidenUnit).toBe(6);
+  // Closed-form exact values for 30 K5 cliques (n = 150, m = 330, clique degree d = 22).
+  const expectedQ30 = 289 / 330;
+  const expectedQ15 = 293 / 330;
+
+  expect(ringCheck.n).toBe(150);
+  expect(ringCheck.edges).toBe(330);
+  expect(ringCheck.recommended.resolution).toBe(1.0);
+  expect(Math.abs(ringCheck.q30 - expectedQ30)).toBeLessThan(1e-9);
+  expect(Math.abs(ringCheck.q15 - expectedQ15)).toBeLessThan(1e-9);
+
+  // At gamma = 1.0 (below threshold 660/484 = 15/11), both merge cliques on every seed 1..20.
+  for (const run of [ringCheck.louvain1, ringCheck.leiden1]) {
+    expect(run.ks.every((k) => k < 30)).toBe(true);
+    expect(run.qs.every((q) => q > expectedQ30)).toBe(true);
+  }
+
+  // At gamma = 1.36 (just below 660/484), both still merge cliques on every seed 1..20.
+  expect(ringCheck.louvain136.ks.every((k) => k < 30)).toBe(true);
+  expect(ringCheck.leiden136.ks.every((k) => k < 30)).toBe(true);
+
+  // At gamma = 1.37 (just above 660/484), both recover all 30 cliques with ARI 1.0 on every seed 1..20.
+  for (const run of [ringCheck.louvain137, ringCheck.leiden137]) {
+    expect(run.ks.every((k) => k === 30)).toBe(true);
+    expect(run.aris.every((ari) => Math.abs(ari - 1.0) < 1e-9)).toBe(true);
+  }
 });
 
-test('degree-preserving null model preserves degree sequence and custom edge list loads cleanly', async ({ page, baseURL }) => {
+test('multi-draw degree-preserving null model reports draws and range, and custom edge list loads cleanly', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
 
   const check = await page.evaluate(() => {
@@ -286,7 +331,10 @@ test('degree-preserving null model preserves degree sequence and custom edge lis
     return {
       degreesMatch,
       realQ: nm.realQ,
-      nullQ: nm.nullQ,
+      numDraws: nm.numDraws,
+      nullQMean: nm.nullQMean,
+      nullQMin: nm.nullQMin,
+      nullQMax: nm.nullQMax,
       parsedOk: parsed.ok,
       parsedNodes: parsed.graph.n,
       parsedEdges: parsed.graph.edges.length / 2,
@@ -295,12 +343,88 @@ test('degree-preserving null model preserves degree sequence and custom edge lis
   });
 
   expect(check.degreesMatch).toBe(true);
-  expect(check.realQ).toBeGreaterThan(check.nullQ);
+  expect(check.numDraws).toBeGreaterThanOrEqual(5);
+  expect(check.nullQMean).toBeGreaterThanOrEqual(check.nullQMin - 1e-12);
+  expect(check.nullQMean).toBeLessThanOrEqual(check.nullQMax + 1e-12);
+  expect(check.realQ).toBeGreaterThan(check.nullQMean);
   expect(check.parsedOk).toBe(true);
   expect(check.parsedNodes).toBe(5);
   expect(check.parsedEdges).toBe(6);
   expect(check.warnings.skippedSelfLoops).toBe(1);
   expect(check.warnings.skippedDuplicates).toBe(1);
+
+  // Verify the rendered null-model readout reports the draw count and a range enclosing the mean.
+  const drawsText = await page.locator('#nullDrawsMeta').textContent();
+  const rangeText = await page.locator('#nullRange').textContent();
+  const meanText = await page.locator('#nullRewiredQ').textContent();
+  const verdictText = await page.locator('#nullVerdict').textContent();
+  const drawMatch = drawsText.match(/(\d+)\s+rewired\s+draw/);
+  const rangeMatch = rangeText.match(/(-?\d+\.\d+)\s+to\s+(-?\d+\.\d+)/);
+  expect(drawMatch).not.toBeNull();
+  expect(Number(drawMatch[1])).toBeGreaterThanOrEqual(2);
+  expect(rangeMatch).not.toBeNull();
+  const lo = Number(rangeMatch[1]);
+  const hi = Number(rangeMatch[2]);
+  const mean = Number(meanText);
+  expect(mean).toBeGreaterThanOrEqual(lo - 1e-4);
+  expect(mean).toBeLessThanOrEqual(hi + 1e-4);
+  expect(verdictText).not.toContain('Degree heterogeneity alone');
+});
+
+test('large graph defaults to coarse trace and flags capped fine traces instead of showing them as complete', async ({ page, baseURL }) => {
+  await openReady(page, baseURL);
+
+  // Build a 240-node ring of 48 K5 cliques so fine Leiden trace exceeds the 400-frame cap.
+  const edgeLines = [];
+  for (let c = 0; c < 48; c++) {
+    const base = c * 5;
+    for (let i = 0; i < 5; i++) {
+      for (let j = i + 1; j < 5; j++) {
+        edgeLines.push(`${base + i},${base + j}`);
+      }
+    }
+    edgeLines.push(`${base + 1},${((c + 1) % 48) * 5}`);
+  }
+
+  await page.selectOption('#sampleSelect', 'custom');
+  await page.fill('#edgeListInput', edgeLines.join('\n'));
+  await page.click('#applyCustomBtn');
+
+  // Graphs over 200 nodes default to coarse granularity and show a complete trace.
+  const coarseState = await page.evaluate(() => {
+    const st = window.GraphClustering.getState();
+    return {
+      n: st.graph.n,
+      granularity: st.granularity,
+      traceTruncated: st.traceTruncated,
+      frameCount: st.frameCount
+    };
+  });
+  expect(coarseState.n).toBe(240);
+  expect(coarseState.granularity).toBe(0);
+  expect(coarseState.traceTruncated).toBe(false);
+  await expect(page.locator('#traceCapNotice')).toBeHidden();
+
+  // Switching to fine triggers the 400-frame cap and surfaces an explicit truncation warning.
+  await page.selectOption('#granularitySelect', '1');
+  const fineState = await page.evaluate(() => {
+    const st = window.GraphClustering.getState();
+    return {
+      frameCount: st.frameCount,
+      traceTruncated: st.traceTruncated,
+      lastPhase: st.trace.frames[st.trace.frames.length - 1].phase
+    };
+  });
+  expect(fineState.frameCount).toBe(400);
+  expect(fineState.traceTruncated).toBe(true);
+  expect(fineState.lastPhase).toBe('done');
+  await expect(page.locator('#traceCapNotice')).toBeVisible();
+  await expect(page.locator('#traceCapNotice')).toContainText('capped at 400 frames');
+  await expect(page.locator('#stepCounter')).toContainText('(capped)');
+
+  // Switching back to coarse clears the cap notice.
+  await page.selectOption('#granularitySelect', '0');
+  await expect(page.locator('#traceCapNotice')).toBeHidden();
 });
 
 test('scope notice, teaching copy, theme switch, and 768px responsive layout hold', async ({ page, baseURL }) => {
@@ -315,8 +439,17 @@ test('scope notice, teaching copy, theme switch, and 768px responsive layout hol
   await expect(note).toContainText('used at your own risk');
   await expect(note.locator('a[href="../tools.html#siteDisclaimer"]')).toHaveCount(1);
 
-  // Accurate teaching copy: Leiden does not fix the resolution limit.
-  await expect(page.locator('body')).toContainText('Leiden does not fix the resolution limit');
+  // Accurate teaching copy: Leiden does not fix the resolution limit, anchored to 30xK5 closed forms.
+  const resLimitCard = page.locator('.gc-guide-card', { hasText: 'Resolution Limit: Leiden Does Not Fix It' });
+  await expect(resLimitCard).toHaveCount(1);
+  await expect(resLimitCard).toContainText('Leiden does not fix the resolution limit');
+  await expect(resLimitCard).toContainText('Fortunato');
+  await expect(resLimitCard).toContainText('289/330');
+  await expect(resLimitCard).toContainText('293/330');
+  await expect(resLimitCard).not.toContainText('0.08');
+  await expect(resLimitCard).not.toContainText('0.1875');
+  await expect(page.locator('body')).not.toContainText('choosing arbitrarily');
+  await expect(page.locator('body')).not.toContainText('Degree heterogeneity alone');
 
   // Toggle light theme and verify canvas stays non-empty and theme updates.
   await page.click('[data-theme-toggle="light"]');
