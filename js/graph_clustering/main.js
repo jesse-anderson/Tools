@@ -16,7 +16,8 @@ import {
     nodeDegrees,
     findDisconnectedCommunities,
     runStabilityAnalysis,
-    runNullModelComparison
+    runNullModelComparison,
+    formatNullVerdict
 } from './analysis.js';
 import {
     drawGraphCanvas,
@@ -522,14 +523,7 @@ function runNullAndRender(nullSeed = state.seed) {
         dom.nullDrawsMeta.textContent = `${nm.numDraws} rewired ${nm.numDraws === 1 ? 'draw' : 'draws'}`;
     }
     if (dom.nullVerdict) {
-        const rangeText = `${nm.nullQMin.toFixed(4)} to ${nm.nullQMax.toFixed(4)} across ${nm.numDraws} draws`;
-        if (nm.exceedsRange && nm.deltaQ > 0.12) {
-            dom.nullVerdict.textContent = `Real Q (${nm.realQ.toFixed(4)}) exceeds the degree-matched null range (${rangeText}; mean ${nm.nullQMean.toFixed(4)}, +${nm.deltaQ.toFixed(4)}).`;
-        } else if (nm.exceedsRange && nm.deltaQ > 0.03) {
-            dom.nullVerdict.textContent = `Modest margin over the degree-matched null (+${nm.deltaQ.toFixed(4)} above the mean of ${nm.nullQMean.toFixed(4)}; range ${rangeText}). The partition is not much better than chance given these degrees.`;
-        } else {
-            dom.nullVerdict.textContent = `Real Q (${nm.realQ.toFixed(4)}) lies within or close to the degree-matched null range (${rangeText}; mean ${nm.nullQMean.toFixed(4)}). The partition is not much better than chance given these degrees.`;
-        }
+        dom.nullVerdict.textContent = formatNullVerdict(nm);
     }
 
     if (dom.nullChart) {
@@ -771,6 +765,7 @@ const publicApi = {
     runNullModel(graph, algorithm, resolution, seed = 1, swapsPerEdge = 10, numDraws = null) {
         return runNullModelComparison(graph, algorithm, resolution, seed, swapsPerEdge, null, numDraws);
     },
+    formatNullVerdict,
     loadSample(id, opts) {
         loadSampleById(id, opts);
         return this.getState();

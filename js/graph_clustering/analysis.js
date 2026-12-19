@@ -201,3 +201,19 @@ export function runNullModelComparison(
         edgeCount
     };
 }
+
+// Format a factual readout stating only what was measured: where real Q falls
+// relative to the null draws, its offset from the null mean, and the draw count.
+export function formatNullVerdict(nm) {
+    const drawWord = nm.numDraws === 1 ? 'draw' : 'draws';
+    const sign = nm.deltaQ >= 0 ? '+' : '';
+    const detail = `range ${nm.nullQMin.toFixed(4)} to ${nm.nullQMax.toFixed(4)}, mean ${nm.nullQMean.toFixed(4)}, ${sign}${nm.deltaQ.toFixed(4)} vs null mean`;
+
+    if (nm.realQ > nm.nullQMax) {
+        return `Real Q (${nm.realQ.toFixed(4)}) is above all ${nm.numDraws} degree-matched null ${drawWord} (${detail}).`;
+    }
+    if (nm.realQ < nm.nullQMin) {
+        return `Real Q (${nm.realQ.toFixed(4)}) is below all ${nm.numDraws} degree-matched null ${drawWord} (${detail}).`;
+    }
+    return `Real Q (${nm.realQ.toFixed(4)}) falls within the ${nm.numDraws} degree-matched null ${drawWord} (${detail}).`;
+}
