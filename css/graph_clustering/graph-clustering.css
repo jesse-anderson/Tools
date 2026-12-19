@@ -508,6 +508,17 @@
     margin: 0;
 }
 
+.gc-trace-cap {
+    margin: 2px 0 0;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border-left: 3px solid var(--gc-focus);
+    background: var(--gc-focus-dim);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
 .gc-chart-wrap {
     border: 1px solid var(--border-color);
     border-radius: 8px;

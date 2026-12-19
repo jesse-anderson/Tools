@@ -37,6 +37,10 @@ const PHASE_INFO = {
     done: 'Converged: no further aggregation improves modularity.'
 };
 
+const FINE_TRACE_CAP_NODE_THRESHOLD = 80;
+const FINE_TRACE_MAX_FRAMES = 400;
+const AUTO_COARSE_NODE_THRESHOLD = 200;
+
 const state = {
     ready: false,
     graph: null,
@@ -50,6 +54,8 @@ const state = {
     stabilitySeeds: 20,
     swapsPerEdge: 10,
     trace: null,
+    traceTruncated: false,
+    traceMaxFrames: 0,
     frameIndex: 0,
     directMembership: null,
     directQ: 0,
@@ -82,7 +88,7 @@ function collectDom() {
         'graphCanvas', 'graphMeta', 'hoverReadout',
         'stepStartBtn', 'stepBackBtn', 'playPauseBtn', 'stepForwardBtn',
         'stepEndBtn', 'speedSelect', 'traceScrubber', 'stepCounter',
-        'phaseBadge', 'phaseExplain', 'frameNote', 'frameMetric',
+        'phaseBadge', 'phaseExplain', 'frameNote', 'frameMetric', 'traceCapNotice',
         'modularityChart',
         'metricQ', 'metricK', 'metricConnected', 'connectivityDetail',
         'plantedAriRow', 'metricPlantedAri',
@@ -186,8 +192,13 @@ function loadGraphObject(graph, applyRecommended = true) {
         state.algorithm = graph.recommended.algorithm;
         state.resolution = graph.recommended.resolution;
         state.seed = graph.recommended.seed;
-        syncControlsFromState();
     }
+
+    // Default large custom graphs to pass-level coarse trace so they stay complete and fast.
+    if (graph.n > AUTO_COARSE_NODE_THRESHOLD) {
+        state.granularity = 0;
+    }
+    syncControlsFromState();
 
     if (dom.sampleDescription) {
         dom.sampleDescription.textContent = graph.description;
@@ -264,7 +275,8 @@ function runClustering() {
     stopPlayback();
 
     const g = state.graph;
-    const maxFrames = g.n > 80 ? 400 : 0;
+    const capApplied = state.granularity === 1 && g.n > FINE_TRACE_CAP_NODE_THRESHOLD;
+    const maxFrames = capApplied ? FINE_TRACE_MAX_FRAMES : 0;
 
     // Direct WASM partition + trace WASM partition.
     state.directMembership = engine.runAlgorithm(state.algorithm, g.n, g.edges, state.seed, state.resolution);
@@ -275,15 +287,28 @@ function runClustering() {
         ? []
         : findDisconnectedCommunities(g.n, g.edges, state.directMembership);
 
-    state.trace = engine.runTrace(
+    // Request one frame above the cap so an exact 400-frame trace is not mistaken for a truncated one.
+    const requestCap = capApplied ? maxFrames + 1 : 0;
+    const rawTrace = engine.runTrace(
         state.algorithm,
         g.n,
         g.edges,
         state.seed,
         state.resolution,
         state.granularity,
-        maxFrames
+        requestCap
     );
+
+    const rawFrames = rawTrace.frames || [];
+    const truncated = capApplied && rawFrames.length > maxFrames;
+    if (truncated) {
+        // Keep the first (maxFrames - 1) steps plus the final converged done frame.
+        rawTrace.frames = [...rawFrames.slice(0, maxFrames - 1), rawFrames[rawFrames.length - 1]];
+    }
+
+    state.trace = rawTrace;
+    state.traceTruncated = truncated;
+    state.traceMaxFrames = maxFrames;
 
     const frames = state.trace.frames || [];
     state.frameIndex = Math.max(0, frames.length - 1);
@@ -304,7 +329,8 @@ function runClustering() {
         modularity: state.directQ,
         communities: state.directCommunities,
         connected: state.connected,
-        trace: state.trace
+        trace: state.trace,
+        traceTruncated: state.traceTruncated
     };
 }
 
@@ -359,7 +385,20 @@ function renderFrame() {
     state.frameIndex = idx;
 
     if (dom.traceScrubber) dom.traceScrubber.value = String(idx);
-    if (dom.stepCounter) dom.stepCounter.textContent = `Step ${idx + 1} / ${total}`;
+    if (dom.stepCounter) {
+        dom.stepCounter.textContent = state.traceTruncated
+            ? `Step ${idx + 1} / ${total} (capped)`
+            : `Step ${idx + 1} / ${total}`;
+    }
+    if (dom.traceCapNotice) {
+        if (state.traceTruncated) {
+            dom.traceCapNotice.hidden = false;
+            dom.traceCapNotice.textContent = `Fine trace capped at ${state.traceMaxFrames} frames: showing the first ${state.traceMaxFrames - 1} steps plus the final converged state (intermediate steps omitted). Switch Trace detail to Coarse (passes) for the complete pass-level trace.`;
+        } else {
+            dom.traceCapNotice.hidden = true;
+            dom.traceCapNotice.textContent = '';
+        }
+    }
     if (dom.phaseBadge) {
         dom.phaseBadge.textContent = frame.phase;
         dom.phaseBadge.dataset.phase = frame.phase;
@@ -771,6 +810,8 @@ const publicApi = {
             graph: state.graph,
             frameIndex: state.frameIndex,
             frameCount: state.trace ? state.trace.frames.length : 0,
+            traceTruncated: state.traceTruncated,
+            traceMaxFrames: state.traceMaxFrames,
             currentFrame: currentFrame(),
             trace: state.trace,
             directMembership: state.directMembership ? Array.from(state.directMembership) : null,
