@@ -1,4 +1,4 @@
-/* Graph Clustering (Louvain, Leiden & Girvan-Newman) styles.
+/* Graph Clustering (Louvain, Leiden, Girvan-Newman, Agglomerative & Walktrap) styles.
    Uses only tool-namespaced --gc-* custom properties so shared.css theme tokens remain intact. */
 
 :root {
@@ -184,12 +184,14 @@
 }
 
 .gc-seg {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 6px;
 }
 
 .gc-seg-btn {
+    flex: 1 1 calc(33.333% - 6px);
+    min-width: 92px;
     min-height: 38px;
     padding: 6px 8px;
     border-radius: 6px;
@@ -504,7 +506,8 @@
     color: var(--gc-refine-text);
 }
 
-.gc-phase-badge[data-phase="aggregate"] {
+.gc-phase-badge[data-phase="aggregate"],
+.gc-phase-badge[data-phase="merge"] {
     background: var(--gc-agg-bg);
     color: var(--gc-agg-text);
 }
