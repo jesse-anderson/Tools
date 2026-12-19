@@ -38,6 +38,7 @@ module.exports = defineConfig({
     'graph-playground-samples.spec.cjs',
     'graph-clustering.spec.cjs',
     'graph-clustering-gn.spec.cjs',
+    'graph-clustering-hier.spec.cjs',
     'pdf-diff.spec.cjs',
     'ai-image-detector.spec.cjs',
     'toxicology-body-burden.spec.cjs',
