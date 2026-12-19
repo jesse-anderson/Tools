@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<!--
+============================================
+GRAPH CLUSTERING (LOUVAIN & LEIDEN) v0.1.0
+============================================
+Description: Interactive browser tool for Louvain and Leiden community detection
+with step-by-step trace playback, ARI seed-stability testing, degree-preserving
+null-model comparison, and internal community connectivity checks.
+
+Dependencies:
+- graph_clustering_bg.wasm (the clustering engine, vendored in js/graph_clustering/WASM/)
+    Copyright Jesse Anderson, all rights reserved. Licensed for use on
+    tools.jesse-anderson.net only. Not covered by this repository's
+    GPL-3.0 license. Terms: js/graph_clustering/WASM/LICENSE.txt
+- wasm-bindgen loader (js/graph_clustering/WASM/graph_clustering.js)
+    MIT / Apache-2.0
+- Google Fonts (JetBrains Mono, Space Grotesk) loaded from CDN.
+
+Project: Tools Hub by Jesse Anderson
+Repository: https://github.com/jesse-anderson/Tools
+License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
+(this page and its JavaScript; the WASM engine above is licensed separately)
+
+Features:
+- Built-in samples: Zachary's Karate Club, Ring of 6 Cliques (resolution limit),
+  Badly-Connected Bridge demo, and a Planted Partition generator with mixing slider
+- Paste-your-own undirected edge list ("a,b" or "a b" per line)
+- Step-through trace playback (fine and coarse granularity) with modularity curve
+- Pairwise ARI seed-stability analysis and histogram
+- Degree-preserving rewired null-model comparison
+- Internal community connectivity check contrasting Louvain and Leiden
+
+Last Updated: December 2026
+============================================
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Step through Louvain and Leiden graph clustering in your browser: trace modularity, ARI seed stability, rewired null models, and connectivity.">
+    <link rel="canonical" href="https://tools.jesse-anderson.net/tools/graph-clustering.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Tools Hub">
+    <meta property="og:title" content="Graph Clustering (Louvain &amp; Leiden)">
+    <meta property="og:description" content="Step through Louvain and Leiden graph clustering in your browser: trace modularity, ARI seed stability, rewired null models, and connectivity.">
+    <meta property="og:url" content="https://tools.jesse-anderson.net/tools/graph-clustering.html">
+    <meta name="twitter:card" content="summary">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Graph Clustering (Louvain &amp; Leiden) | Tools Hub</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/shared.css">
+    <link rel="stylesheet" href="../css/graph_clustering/graph-clustering.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-content">
+                <div class="header-left">
+                    <a href="../tools.html" class="back-link">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <line x1="19" y1="12" x2="5" y2="12"/>
+                            <polyline points="12 19 5 12 12 5"/>
+                        </svg>
+                        Back to Tools
+                    </a>
+                </div>
+                <div class="header-right">
+                    <div class="theme-toggle">
+                        <button type="button" data-theme-toggle="light" aria-pressed="false" title="Light mode" aria-label="Light mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <circle cx="12" cy="12" r="5"/>
+                                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+                            </svg>
+                        </button>
+                        <button type="button" data-theme-toggle="dark" aria-pressed="false" title="Dark mode" aria-label="Dark mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="gc-title-row">
+                <div class="tool-icon-header educational" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <circle cx="6" cy="7" r="2.5"/>
+                        <circle cx="12" cy="5" r="2.5"/>
+                        <circle cx="8" cy="13" r="2.5"/>
+                        <circle cx="18" cy="15" r="2.5"/>
+                        <circle cx="15" cy="19" r="2.5"/>
+                        <path d="M8.3 6.2L9.7 5.8M7 9.4L7.4 10.6M10.4 12.2L15.8 14.2M17 17.2L16.2 17.8"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Graph Clustering</h1>
+                    <p class="tagline">// LOUVAIN &bull; LEIDEN &bull; TRACE &bull; ARI &bull; NULL MODEL</p>
+                </div>
+            </div>
+        </header>
+
+        <main class="gc-main">
+            <p class="gc-banner" id="engineBanner" role="status" aria-live="polite" hidden></p>
+
+            <div class="gc-workspace">
+                <aside class="gc-sidebar" aria-label="Graph and algorithm controls">
+                    <section class="gc-panel" aria-labelledby="graphPanelHeading">
+                        <div class="gc-panel-head">
+                            <h2 class="gc-h2" id="graphPanelHeading">1. Graph Input</h2>
+                            <span class="gc-meta" id="graphMeta">--</span>
+                        </div>
+
+                        <label class="gc-label" for="sampleSelect">Sample or custom edge list</label>
+                        <select class="gc-select" id="sampleSelect">
+                            <option value="karate">Zachary Karate Club (34 nodes)</option>
+                            <option value="ring_cliques">Ring of 6 Cliques (Resolution Limit)</option>
+                            <option value="badly_connected">Badly-Connected Bridge Demo (39 nodes)</option>
+                            <option value="planted">Planted Partition (Mixing Slider)</option>
+                            <option value="custom">Paste Your Own Edge List</option>
+                        </select>
+                        <p class="gc-hint" id="sampleDescription"></p>
+
+                        <div id="mixingControls" hidden>
+                            <div class="gc-row gc-row-between">
+                                <label class="gc-label" for="mixingSlider">Mixing parameter</label>
+                                <span class="gc-meta" id="mixingValue">0.15</span>
+                            </div>
+                            <input class="gc-range" type="range" id="mixingSlider" min="0" max="0.75" step="0.05" value="0.15">
+                            <p class="gc-hint">0.00 = clean planted clusters; 0.75 = structure blends into noise.</p>
+                            <button type="button" class="gc-btn gc-btn-small" id="newPlantedBtn">Regenerate random draw</button>
+                        </div>
+
+                        <div id="customControls" hidden>
+                            <label class="gc-label" for="edgeListInput">Edges (one <code>a,b</code> or <code>a b</code> pair per line)</label>
+                            <textarea class="gc-textarea" id="edgeListInput" rows="6" spellcheck="false" placeholder="A,B&#10;B,C&#10;C,A"></textarea>
+                            <div class="gc-row gc-row-tight">
+                                <button type="button" class="gc-btn gc-btn-small gc-btn-primary" id="applyCustomBtn">Load edge list</button>
+                            </div>
+                            <p class="gc-hint" id="customStatus" role="status" aria-live="polite"></p>
+                        </div>
+                    </section>
+
+                    <section class="gc-panel" aria-labelledby="algoPanelHeading">
+                        <h2 class="gc-h2" id="algoPanelHeading">2. Algorithm &amp; Parameters</h2>
+
+                        <span class="gc-label">Algorithm</span>
+                        <div class="gc-seg" role="group" aria-label="Clustering algorithm">
+                            <button type="button" class="gc-seg-btn" id="algoLouvain" aria-pressed="false">Louvain</button>
+                            <button type="button" class="gc-seg-btn is-active" id="algoLeiden" aria-pressed="true">Leiden</button>
+                        </div>
+
+                        <label class="gc-label" for="resolutionSlider">Resolution (&gamma;)</label>
+                        <div class="gc-field-pair">
+                            <input class="gc-range" type="range" id="resolutionSlider" min="0.05" max="3.0" step="0.01" value="1.0" aria-label="Resolution slider">
+                            <input class="gc-input gc-input-mono" type="number" id="resolutionInput" min="0.05" max="5.0" step="0.01" value="1.0" aria-label="Resolution value">
+                        </div>
+
+                        <div class="gc-two-col">
+                            <div>
+                                <label class="gc-label" for="seedInput">Random seed</label>
+                                <input class="gc-input gc-input-mono" type="number" id="seedInput" min="1" max="999999" step="1" value="1">
+                            </div>
+                            <div>
+                                <label class="gc-label" for="granularitySelect">Trace detail</label>
+                                <select class="gc-select" id="granularitySelect">
+                                    <option value="1" selected>Fine (node moves)</option>
+                                    <option value="0">Coarse (passes)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <button type="button" class="gc-btn gc-btn-primary gc-btn-full" id="runBtn">Run &amp; Trace</button>
+                    </section>
+
+                    <section class="gc-panel" aria-labelledby="resultPanelHeading">
+                        <h2 class="gc-h2" id="resultPanelHeading">3. Partition Summary</h2>
+                        <div class="gc-stats">
+                            <div class="gc-stat">
+                                <span class="gc-stat-label">Modularity Q</span>
+                                <span class="gc-stat-value" id="metricQ">--</span>
+                            </div>
+                            <div class="gc-stat">
+                                <span class="gc-stat-label">Communities</span>
+                                <span class="gc-stat-value" id="metricK">--</span>
+                            </div>
+                            <div class="gc-stat gc-stat-wide">
+                                <span class="gc-stat-label">Connectivity</span>
+                                <span class="gc-pill status-ok" id="metricConnected">--</span>
+                            </div>
+                        </div>
+                        <p class="gc-hint" id="connectivityDetail"></p>
+                        <div class="gc-planted-row" id="plantedAriRow" hidden>
+                            <span>ARI vs reference</span>
+                            <strong id="metricPlantedAri">--</strong>
+                        </div>
+                    </section>
+                </aside>
+
+                <section class="gc-stage" aria-label="Graph visualization and step trace">
+                    <div class="gc-panel">
+                        <div class="gc-panel-head">
+                            <h2 class="gc-h2">Graph &amp; Step-Through Trace</h2>
+                            <label class="gc-check">
+                                <input type="checkbox" id="showLabelsCheck" checked>
+                                Show node labels
+                            </label>
+                        </div>
+
+                        <div class="gc-canvas-wrap">
+                            <canvas class="gc-canvas" id="graphCanvas" aria-label="Graph clustering canvas"></canvas>
+                        </div>
+                        <div class="gc-hover-bar" id="hoverReadout">Hover a node to inspect its degree and community. Drag nodes to rearrange.</div>
+
+                        <div class="gc-player" aria-label="Trace playback controls">
+                            <div class="gc-player-controls">
+                                <button type="button" class="gc-btn gc-btn-small" id="stepStartBtn" aria-label="Jump to first step">Start</button>
+                                <button type="button" class="gc-btn gc-btn-small" id="stepBackBtn" aria-label="Step back">Back</button>
+                                <button type="button" class="gc-btn gc-btn-small gc-btn-primary" id="playPauseBtn" aria-pressed="false">Play</button>
+                                <button type="button" class="gc-btn gc-btn-small" id="stepForwardBtn" aria-label="Step forward">Step</button>
+                                <button type="button" class="gc-btn gc-btn-small" id="stepEndBtn" aria-label="Jump to final step">End</button>
+                                <label class="gc-speed-wrap" for="speedSelect">
+                                    Speed
+                                    <select class="gc-select gc-speed-select" id="speedSelect">
+                                        <option value="1100">Slow</option>
+                                        <option value="550" selected>Medium</option>
+                                        <option value="180">Fast</option>
+                                    </select>
+                                </label>
+                            </div>
+
+                            <input class="gc-range" type="range" id="traceScrubber" min="0" max="0" value="0" aria-label="Trace step scrubber">
+
+                            <div class="gc-trace-card">
+                                <div class="gc-trace-head">
+                                    <span class="gc-phase-badge" id="phaseBadge" data-phase="init">init</span>
+                                    <span class="gc-hint" id="phaseExplain"></span>
+                                    <span class="gc-step-counter" id="stepCounter">Step 0 / 0</span>
+                                </div>
+                                <p class="gc-frame-note" id="frameNote" aria-live="polite">Loading trace...</p>
+                                <p class="gc-frame-metric" id="frameMetric"></p>
+                            </div>
+
+                            <div class="gc-chart-wrap">
+                                <canvas class="gc-chart" id="modularityChart" aria-label="Modularity Q across trace steps"></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="gc-diagnostics">
+                        <section class="gc-panel" aria-labelledby="ariHeading">
+                            <div class="gc-panel-head">
+                                <h2 class="gc-h2" id="ariHeading">ARI Seed Stability</h2>
+                                <div class="gc-row">
+                                    <label class="gc-seed-inline" for="ariSeedsInput">
+                                        Seeds
+                                        <input class="gc-input gc-input-mono" type="number" id="ariSeedsInput" min="2" max="60" step="1" value="20">
+                                    </label>
+                                    <button type="button" class="gc-btn gc-btn-small" id="runAriBtn">Recompute</button>
+                                </div>
+                            </div>
+
+                            <div class="gc-mini-stats">
+                                <div class="gc-mini-stat">
+                                    <span class="gc-mini-label">Mean ARI</span>
+                                    <span class="gc-mini-val" id="ariMean">--</span>
+                                </div>
+                                <div class="gc-mini-stat">
+                                    <span class="gc-mini-label">Min ARI</span>
+                                    <span class="gc-mini-val" id="ariMin">--</span>
+                                </div>
+                                <div class="gc-mini-stat">
+                                    <span class="gc-mini-label">Max ARI</span>
+                                    <span class="gc-mini-val" id="ariMax">--</span>
+                                </div>
+                            </div>
+
+                            <div class="gc-row gc-row-between">
+                                <span class="gc-meta" id="ariPairs">--</span>
+                                <span class="gc-pill status-ok" id="ariDisconnected">--</span>
+                            </div>
+
+                            <div class="gc-chart-wrap gc-row-tight">
+                                <canvas class="gc-hist-canvas" id="ariHistogram" aria-label="Pairwise ARI distribution histogram"></canvas>
+                            </div>
+                            <p class="gc-hint" id="ariVerdict"></p>
+                        </section>
+
+                        <section class="gc-panel" aria-labelledby="nullHeading">
+                            <div class="gc-panel-head">
+                                <h2 class="gc-h2" id="nullHeading">Degree-Matched Null Model</h2>
+                                <button type="button" class="gc-btn gc-btn-small" id="rewireAgainBtn">Rewire again</button>
+                            </div>
+
+                            <div class="gc-mini-stats">
+                                <div class="gc-mini-stat">
+                                    <span class="gc-mini-label">Real Q</span>
+                                    <span class="gc-mini-val" id="nullRealQ">--</span>
+                                </div>
+                                <div class="gc-mini-stat">
+                                    <span class="gc-mini-label">Null Q</span>
+                                    <span class="gc-mini-val" id="nullRewiredQ">--</span>
+                                </div>
+                                <div class="gc-mini-stat">
+                                    <span class="gc-mini-label">Delta Q</span>
+                                    <span class="gc-mini-val" id="nullDeltaQ">--</span>
+                                </div>
+                            </div>
+
+                            <div class="gc-chart-wrap">
+                                <canvas class="gc-null-canvas" id="nullChart" aria-label="Real modularity versus rewired null modularity"></canvas>
+                            </div>
+                            <p class="gc-hint" id="nullVerdict"></p>
+                        </section>
+                    </div>
+                </section>
+            </div>
+
+            <section class="gc-panel" aria-labelledby="guideHeading">
+                <h2 class="gc-h2" id="guideHeading">What Louvain and Leiden Actually Guarantee</h2>
+                <div class="gc-guide-grid">
+                    <article class="gc-guide-card">
+                        <h3>Connectivity: Why Leiden Refines</h3>
+                        <p>Leiden adds a refinement phase before aggregating super-nodes, guaranteeing that every returned community is internally connected. Louvain has no refinement step and can merge nodes into a community whose bridge later leaves, stranding pieces in the same label. On the badly-connected bridge sample across 400 runs (resolutions 1.0, 1.5, 2.0, 2.5 across seeds 1 to 100), Louvain returned a disconnected community on 33 runs and Leiden returned 0.</p>
+                    </article>
+                    <article class="gc-guide-card">
+                        <h3>Resolution Limit: Leiden Does Not Fix It</h3>
+                        <p>Leiden does not fix the resolution limit. The limit belongs to modularity itself (Fortunato &amp; Barthelemy 2007): below a scale set by total edge count, modularity assigns higher Q to merged small cliques than to separate ones regardless of optimizer. On the ring of 6 cliques of 6, both Louvain and Leiden merge adjacent cliques at low resolution (for example at 0.08; the exact modularity merge threshold for six K6 cliques is 2m / d_c^2 = 0.1875).</p>
+                    </article>
+                    <article class="gc-guide-card">
+                        <h3>Seed Dependence &amp; ARI Stability</h3>
+                        <p>Both Louvain and Leiden visit nodes in a randomized order, so different random seeds can land in different local optima of modularity. Pairwise Adjusted Rand Index (ARI) across seeds tests whether the partition is consistent: high mean ARI indicates reproducible structure, while low mean ARI indicates arbitrary splits that should not be trusted.</p>
+                    </article>
+                    <article class="gc-guide-card">
+                        <h3>Why Check a Rewired Null Model</h3>
+                        <p>Modularity maximization finds positive Q even on random graphs. Rewiring edges while preserving every node's exact degree sequence creates a matched null graph with no planted groups. A raw Q of 0.40 carries little weight if the degree-matched null scores 0.38 under the same algorithm and resolution.</p>
+                    </article>
+                </div>
+            </section>
+
+            <p class="disclaimer">
+                <strong>A graph partition is an optimization output, not a finding about the world.</strong>
+                Finding communities in a graph does not establish that those groups mean anything about the system the graph came from. Modularity is subject to the resolution limit under both Louvain and Leiden, results vary with random seed and resolution parameter, and random graphs routinely yield nonzero modularity. Everything runs locally in your browser in WebAssembly and sends no data anywhere. Provided as-is, without warranty, and used at your own risk. The <a href="../tools.html#siteDisclaimer">site-wide notice</a> carries the full terms.
+            </p>
+
+            <div class="gc-row">
+                <button type="button" class="gc-btn" id="viewLicensesBtn">View Licenses</button>
+            </div>
+
+            <dialog class="gc-dialog" id="licensesDialog" aria-labelledby="licensesTitle">
+                <div class="gc-row gc-row-between">
+                    <h2 class="gc-h2" id="licensesTitle">Attributions &amp; Licenses</h2>
+                    <button type="button" class="gc-btn gc-btn-small" id="closeLicensesBtn">Close</button>
+                </div>
+
+                <h3 class="gc-h3">Graph Clustering Engine (WASM)</h3>
+                <p>Copyright Jesse Anderson, all rights reserved. Licensed for use on tools.jesse-anderson.net only. Not covered by this repository's GPL-3.0 license. <a href="../js/graph_clustering/WASM/LICENSE.txt">Read the terms</a>.</p>
+                <p id="engineBuildMeta"></p>
+
+                <h3 class="gc-h3">wasm-bindgen</h3>
+                <p>JavaScript loader glue generated by wasm-bindgen. Dual-licensed under MIT and Apache-2.0.</p>
+
+                <h3 class="gc-h3">Zachary's Karate Club Sample</h3>
+                <p>Network structure and faction split from Wayne W. Zachary (1977), "An Information Flow Model for Conflict and Fission in Small Groups," Journal of Anthropological Research 33(4): 452-473.</p>
+
+                <h3 class="gc-h3">Tools Hub</h3>
+                <p>This page, its stylesheet, and its JavaScript modules are licensed under GPL-3.0. <a href="https://github.com/jesse-anderson/Tools/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">View License</a>.</p>
+            </dialog>
+        </main>
+
+        <footer data-footer></footer>
+    </div>
+
+    <script src="../js/shared.js"></script>
+    <script type="module" src="../js/footer.js"></script>
+    <script type="module" src="../js/graph_clustering/main.js"></script>
+</body>
+</html>
