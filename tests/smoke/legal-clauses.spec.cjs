@@ -17,6 +17,7 @@ const CLAUSE_PAGES = [
   '/tools/hed-calculator.html',
   '/tools/toxicology-and-body-burden.html',
   '/tools/oral-multidose.html',
+  '/tools/nicotine-patch-lab.html',
   '/tools/beam-deflection.html',
   '/tools/control-valve-sizing.html',
   '/tools/moody-chart.html',
@@ -86,6 +87,7 @@ for (const path of [
   '/tools/hed-calculator.html',
   '/tools/toxicology-and-body-burden.html',
   '/tools/oral-multidose.html',
+  '/tools/nicotine-patch-lab.html',
 ]) {
   test(`${path} disclaims any professional relationship`, async ({ page }) => {
     await page.goto(path, { waitUntil: 'domcontentloaded' });
