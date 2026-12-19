@@ -1,0 +1,159 @@
+// Pure analysis helpers backed by the WASM engine: ARI seed stability,
+// degree-preserving null model, and community summaries.
+
+import { engine } from './engine.js';
+
+export function countCommunities(membership) {
+    const seen = new Set();
+    for (let i = 0; i < membership.length; i++) {
+        seen.add(membership[i]);
+    }
+    return seen.size;
+}
+
+export function nodeDegrees(n, edges) {
+    const deg = new Uint32Array(n);
+    for (let i = 0; i < edges.length; i += 2) {
+        deg[edges[i]]++;
+        deg[edges[i + 1]]++;
+    }
+    return deg;
+}
+
+// Identifies which community labels are internally disconnected so the UI can annotate them.
+// The connectivity verdict itself always comes from WASM allCommunitiesConnected().
+export function findDisconnectedCommunities(n, edges, membership) {
+    const adj = Array.from({ length: n }, () => []);
+    for (let i = 0; i < edges.length; i += 2) {
+        const u = edges[i];
+        const v = edges[i + 1];
+        adj[u].push(v);
+        adj[v].push(u);
+    }
+
+    const groups = new Map();
+    for (let i = 0; i < n; i++) {
+        const c = membership[i];
+        if (!groups.has(c)) groups.set(c, []);
+        groups.get(c).push(i);
+    }
+
+    const disconnected = [];
+    for (const [commId, members] of groups.entries()) {
+        if (members.length <= 1) continue;
+        const memberSet = new Set(members);
+        const visited = new Set([members[0]]);
+        const queue = [members[0]];
+        while (queue.length) {
+            const cur = queue.shift();
+            for (const nb of adj[cur]) {
+                if (memberSet.has(nb) && !visited.has(nb)) {
+                    visited.add(nb);
+                    queue.push(nb);
+                }
+            }
+        }
+        if (visited.size < members.length) {
+            disconnected.push({ community: commId, size: members.length, largestPiece: visited.size });
+        }
+    }
+    return disconnected;
+}
+
+// Run the selected algorithm across N deterministic seeds and measure pairwise ARI via WASM.
+export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1) {
+    const count = Math.max(2, Math.min(60, Math.round(numSeeds)));
+    const start = Math.max(1, Math.round(baseSeed));
+    const partitions = [];
+    const modularities = [];
+    const communityCounts = [];
+    let disconnectedRuns = 0;
+
+    for (let i = 0; i < count; i++) {
+        const seed = start + i;
+        const membership = engine.runAlgorithm(algorithm, graph.n, graph.edges, seed, resolution);
+        partitions.push(membership);
+        modularities.push(engine.modularity(graph.n, graph.edges, membership, resolution));
+        communityCounts.push(countCommunities(membership));
+        if (!engine.allCommunitiesConnected(graph.n, graph.edges, membership)) {
+            disconnectedRuns++;
+        }
+    }
+
+    const pairs = [];
+    let sum = 0;
+    let min = Infinity;
+    let max = -Infinity;
+
+    for (let i = 0; i < count; i++) {
+        for (let j = i + 1; j < count; j++) {
+            const ari = engine.adjustedRandIndex(partitions[i], partitions[j]);
+            pairs.push(ari);
+            sum += ari;
+            if (ari < min) min = ari;
+            if (ari > max) max = ari;
+        }
+    }
+
+    const mean = pairs.length ? sum / pairs.length : 1;
+
+    // Build 10 histogram bins over [0, 1], with values < 0 folded into bin 0 and exact 1.0 in bin 9.
+    const binCount = 10;
+    const bins = new Array(binCount).fill(0);
+    for (const v of pairs) {
+        const clamped = Math.max(0, Math.min(1, v));
+        const idx = clamped >= 1 ? binCount - 1 : Math.floor(clamped * binCount);
+        bins[idx]++;
+    }
+
+    let verdict = 'low';
+    if (mean >= 0.85) verdict = 'high';
+    else if (mean >= 0.55) verdict = 'moderate';
+
+    return {
+        algorithm,
+        resolution,
+        numSeeds: count,
+        baseSeed: start,
+        pairCount: pairs.length,
+        mean,
+        min,
+        max,
+        bins,
+        disconnectedRuns,
+        verdict,
+        qMin: Math.min(...modularities),
+        qMax: Math.max(...modularities),
+        kMin: Math.min(...communityCounts),
+        kMax: Math.max(...communityCounts)
+    };
+}
+
+// Rewire the graph degree-preservingly via WASM, cluster it, and compare Q against the real graph.
+export function runNullModelComparison(graph, algorithm, resolution, seed, swapsPerEdge = 10, realQ = null) {
+    const actualRealQ = realQ !== null
+        ? realQ
+        : engine.modularity(
+            graph.n,
+            graph.edges,
+            engine.runAlgorithm(algorithm, graph.n, graph.edges, seed, resolution),
+            resolution
+        );
+
+    const rewiredEdges = engine.rewire(graph.n, graph.edges, seed, swapsPerEdge);
+    const nullMembership = engine.runAlgorithm(algorithm, graph.n, rewiredEdges, seed, resolution);
+    const nullQ = engine.modularity(graph.n, rewiredEdges, nullMembership, resolution);
+    const nullCommunities = countCommunities(nullMembership);
+
+    return {
+        algorithm,
+        resolution,
+        seed,
+        swapsPerEdge,
+        realQ: actualRealQ,
+        nullQ,
+        deltaQ: actualRealQ - nullQ,
+        nullCommunities,
+        edgeCount: rewiredEdges.length / 2
+    };
+}
