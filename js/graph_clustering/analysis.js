@@ -7,8 +7,16 @@ import { engine } from './engine.js';
 // Capping at 500 edges keeps single runs near or under 1 s in Chromium.
 export const GIRVAN_NEWMAN_MAX_EDGES = 500;
 
+// Spectral clustering runs a dense Jacobi eigensolver, O(n^3).
+// Capping at 200 nodes keeps single runs under 2 s in Chromium.
+export const SPECTRAL_MAX_NODES = 200;
+
 export function isGirvanNewmanAllowed(edgeCount) {
     return edgeCount <= GIRVAN_NEWMAN_MAX_EDGES;
+}
+
+export function isSpectralAllowed(nodeCount) {
+    return nodeCount <= SPECTRAL_MAX_NODES;
 }
 
 export function isHierarchicalAlgorithm(algorithm) {
@@ -30,6 +38,19 @@ export function formatConvergenceNotice(trace) {
 
 export function girvanNewmanCapReason(edgeCount) {
     return `Girvan-Newman is disabled above ${GIRVAN_NEWMAN_MAX_EDGES} edges (this graph has ${edgeCount}) because recomputing edge betweenness after each removal grows with the square of the edge count, O(m^2 n).`;
+}
+
+export function spectralCapReason(nodeCount) {
+    return `Spectral is disabled above ${SPECTRAL_MAX_NODES} nodes (this graph has ${nodeCount}) because the eigenvector computation grows with the cube of the node count, O(n^3).`;
+}
+
+// Budget automatic spectral ARI sweeps by node count since each seed reruns the O(n^3) eigensolver.
+export function defaultSpectralStabilitySeeds(n, requestedSeeds = 20) {
+    const base = Math.max(2, Math.min(60, Math.round(requestedSeeds || 20)));
+    if (n > 160) return Math.min(base, 3);
+    if (n > 120) return Math.min(base, 4);
+    if (n > 60) return Math.min(base, 6);
+    return base;
 }
 
 export function countCommunities(membership) {
@@ -195,7 +216,7 @@ export function defaultNullDraws(n, edgeCount, algorithm = 'leiden') {
         return 8;
     }
     if (algorithm === 'spectral') {
-        if (n > 100) return 2;
+        if (n > 120) return 2;
         if (n > 60) return 3;
         return 6;
     }
