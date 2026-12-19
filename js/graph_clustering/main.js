@@ -84,6 +84,16 @@ const ALGO_LABELS = {
     label_propagation: 'Label Propagation'
 };
 
+const ALGO_GUIDE_IDS = {
+    louvain: 'guide-louvain',
+    leiden: 'guide-leiden',
+    girvan_newman: 'guide-girvan-newman',
+    agglomerative: 'guide-agglomerative',
+    walktrap: 'guide-walktrap',
+    label_propagation: 'guide-label-propagation',
+    spectral: 'guide-spectral'
+};
+
 function getPhaseInfo(phase, algorithm, trace = null) {
     if (algorithm === 'girvan_newman') {
         if (phase === 'init') {
@@ -275,7 +285,7 @@ function collectDom() {
         'mixingSlider', 'mixingValue', 'newPlantedBtn', 'customControls',
         'edgeListInput', 'applyCustomBtn', 'customStatus',
         'algoLouvain', 'algoLeiden', 'algoGirvanNewman', 'algoAgglomerative', 'algoWalktrap',
-        'algoSpectral', 'algoLabelPropagation',
+        'algoSpectral', 'algoLabelPropagation', 'algoHowToLink', 'algoStepGuide',
         'gnCapNotice', 'spectralCapNotice', 'spectralControls', 'spectralPickedK', 'spectralAutoCheck',
         'spectralKSlider', 'spectralKInput', 'spectralKHint',
         'agglomerativeControls', 'aggMetricSelect', 'aggLinkageSelect',
@@ -443,6 +453,10 @@ function setAlgorithmUi(algo) {
     if (dom.algoLabelPropagation) {
         dom.algoLabelPropagation.setAttribute('aria-pressed', String(isLpa));
         dom.algoLabelPropagation.classList.toggle('is-active', isLpa);
+    }
+    if (dom.algoHowToLink) {
+        const targetId = ALGO_GUIDE_IDS[algo] || 'guide-leiden';
+        dom.algoHowToLink.setAttribute('href', `#${targetId}`);
     }
     if (dom.spectralControls) {
         dom.spectralControls.hidden = !isSpec;
@@ -1500,6 +1514,29 @@ function wireCanvasInteractions() {
     }
 }
 
+function openGuideSectionById(sectionId) {
+    const outer = dom.algoStepGuide;
+    const section = sectionId ? $(sectionId) : null;
+    if (!outer || !section || !outer.contains(section)) return false;
+    outer.open = true;
+    section.open = true;
+    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const summary = section.querySelector(':scope > summary');
+    if (summary) summary.focus({ preventScroll: true });
+    return true;
+}
+
+function openAlgorithmGuide(algo = state.algorithm) {
+    return openGuideSectionById(ALGO_GUIDE_IDS[algo]);
+}
+
+function openGuideFromHash() {
+    const id = window.location.hash.replace(/^#/, '');
+    if (id.startsWith('guide-')) {
+        openGuideSectionById(id);
+    }
+}
+
 function wireEvents() {
     dom.sampleSelect?.addEventListener('change', () => {
         loadSampleById(dom.sampleSelect.value, { applyRecommended: true });
@@ -1556,6 +1593,13 @@ function wireEvents() {
         setAlgorithmUi('label_propagation');
         runClustering();
     });
+
+    dom.algoHowToLink?.addEventListener('click', (e) => {
+        e.preventDefault();
+        openAlgorithmGuide(state.algorithm);
+    });
+
+    window.addEventListener('hashchange', openGuideFromHash);
 
     dom.spectralAutoCheck?.addEventListener('change', () => {
         const isAuto = Boolean(dom.spectralAutoCheck.checked);
@@ -1921,6 +1965,7 @@ async function bootstrap() {
         });
     }
     wireEvents();
+    openGuideFromHash();
     showBanner('Loading WebAssembly clustering engine...');
 
     try {
