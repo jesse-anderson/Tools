@@ -11,6 +11,14 @@ export function isGirvanNewmanAllowed(edgeCount) {
     return edgeCount <= GIRVAN_NEWMAN_MAX_EDGES;
 }
 
+export function isHierarchicalAlgorithm(algorithm) {
+    return algorithm === 'girvan_newman' || algorithm === 'agglomerative' || algorithm === 'walktrap';
+}
+
+export function isDeterministicAlgorithm(algorithm) {
+    return algorithm === 'girvan_newman' || algorithm === 'agglomerative' || algorithm === 'walktrap';
+}
+
 export function girvanNewmanCapReason(edgeCount) {
     return `Girvan-Newman is disabled above ${GIRVAN_NEWMAN_MAX_EDGES} edges (this graph has ${edgeCount}) because recomputing edge betweenness after each removal grows with the square of the edge count, O(m^2 n).`;
 }
@@ -73,9 +81,9 @@ export function findDisconnectedCommunities(n, edges, membership) {
 }
 
 // Run the selected algorithm across N deterministic seeds and measure pairwise ARI via WASM.
-// Deterministic methods like Girvan-Newman skip the sweep and report determinism explicitly.
+// Deterministic methods skip the sweep and report determinism explicitly.
 export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1) {
-    if (algorithm === 'girvan_newman') {
+    if (isDeterministicAlgorithm(algorithm)) {
         return {
             algorithm,
             resolution,
@@ -171,6 +179,12 @@ export function defaultNullDraws(n, edgeCount, algorithm = 'leiden') {
         if (edgeCount > 120) return 5;
         return 8;
     }
+    if (algorithm === 'agglomerative' || algorithm === 'walktrap') {
+        if (n > 300) return 2;
+        if (n > 180) return 3;
+        if (n > 100) return 5;
+        return 8;
+    }
     if (edgeCount > 1500 || n > 300) return 3;
     if (edgeCount > 600 || n > 180) return 5;
     return 10;
@@ -185,7 +199,8 @@ export function runNullModelComparison(
     seed = 1,
     swapsPerEdge = 10,
     realQ = null,
-    numDraws = null
+    numDraws = null,
+    algoOpts = {}
 ) {
     const edgeCount = graph.edges.length / 2;
     const draws = numDraws !== null && numDraws !== undefined
@@ -198,7 +213,7 @@ export function runNullModelComparison(
         : engine.modularity(
             graph.n,
             graph.edges,
-            engine.runAlgorithm(algorithm, graph.n, graph.edges, startSeed, resolution),
+            engine.runAlgorithm(algorithm, graph.n, graph.edges, startSeed, resolution, algoOpts),
             resolution
         );
 
@@ -211,7 +226,7 @@ export function runNullModelComparison(
     for (let i = 0; i < draws; i++) {
         const drawSeed = startSeed + i;
         const rewiredEdges = engine.rewire(graph.n, graph.edges, drawSeed, swapsPerEdge);
-        const nullMembership = engine.runAlgorithm(algorithm, graph.n, rewiredEdges, drawSeed, resolution);
+        const nullMembership = engine.runAlgorithm(algorithm, graph.n, rewiredEdges, drawSeed, resolution, algoOpts);
         const q = engine.modularity(graph.n, rewiredEdges, nullMembership, resolution);
         nullQs.push(q);
         nullCommunities.push(countCommunities(nullMembership));

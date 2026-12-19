@@ -1,5 +1,5 @@
-// Module Web Worker for Girvan-Newman trace and degree-matched null-model runs
-// so O(m^2 n) edge-betweenness computation never blocks the main UI thread.
+// Module Web Worker for hierarchical clustering traces (Girvan-Newman, agglomerative,
+// and walktrap) and degree-matched null-model runs so heavy jobs do not block the UI thread.
 
 let wasmModule = null;
 let initPromise = null;
@@ -38,6 +38,49 @@ function countUnique(arr) {
     return seen.size;
 }
 
+function runAlgorithmDirect(wasm, algorithm, n, edges, resolution, opts = {}) {
+    if (algorithm === 'agglomerative') {
+        return wasm.agglomerative(
+            n,
+            edges,
+            (opts.metric ?? 0) >>> 0,
+            (opts.linkage ?? 0) >>> 0,
+            resolution,
+            (opts.targetK ?? 0) >>> 0
+        );
+    }
+    if (algorithm === 'walktrap') {
+        return wasm.walktrap(n, edges, (opts.steps ?? 4) >>> 0, resolution);
+    }
+    return wasm.girvanNewman(n, edges, resolution);
+}
+
+function runAlgorithmTrace(wasm, algorithm, n, edges, resolution, granularity, maxFrames, opts = {}) {
+    if (algorithm === 'agglomerative') {
+        return wasm.agglomerativeTrace(
+            n,
+            edges,
+            (opts.metric ?? 0) >>> 0,
+            (opts.linkage ?? 0) >>> 0,
+            resolution,
+            (opts.targetK ?? 0) >>> 0,
+            granularity >>> 0,
+            maxFrames >>> 0
+        );
+    }
+    if (algorithm === 'walktrap') {
+        return wasm.walktrapTrace(
+            n,
+            edges,
+            (opts.steps ?? 4) >>> 0,
+            resolution,
+            granularity >>> 0,
+            maxFrames >>> 0
+        );
+    }
+    return wasm.girvanNewmanTrace(n, edges, resolution, granularity >>> 0, maxFrames >>> 0);
+}
+
 self.addEventListener('message', async (event) => {
     const msg = event.data || {};
     const { type, requestId } = msg;
@@ -46,13 +89,17 @@ self.addEventListener('message', async (event) => {
         const wasm = await ensureWasm();
 
         if (type === 'runTrace') {
+            const algorithm = msg.algorithm || 'girvan_newman';
             const edges = msg.edges instanceof Uint32Array ? msg.edges : new Uint32Array(msg.edges);
-            const raw = wasm.girvanNewmanTrace(
+            const raw = runAlgorithmTrace(
+                wasm,
+                algorithm,
                 msg.n,
                 edges,
                 Number(msg.resolution),
                 msg.granularity >>> 0,
-                0
+                (msg.maxFrames || 0) >>> 0,
+                msg.algoOpts || {}
             );
             const trace = JSON.parse(raw);
             const membership = new Uint32Array(trace.membership || []);
@@ -60,6 +107,7 @@ self.addEventListener('message', async (event) => {
             self.postMessage({
                 type: 'traceResult',
                 requestId,
+                algorithm,
                 trace,
                 connected
             });
@@ -67,6 +115,8 @@ self.addEventListener('message', async (event) => {
         }
 
         if (type === 'runNullModel') {
+            const algorithm = msg.algorithm || 'girvan_newman';
+            const algoOpts = msg.algoOpts || {};
             const edges = msg.edges instanceof Uint32Array ? msg.edges : new Uint32Array(msg.edges);
             const n = msg.n;
             const resolution = Number(msg.resolution);
@@ -84,7 +134,7 @@ self.addEventListener('message', async (event) => {
             for (let i = 0; i < draws; i++) {
                 const drawSeed = startSeed + i;
                 const rewiredEdges = wasm.rewire(n, edges, drawSeed >>> 0, swapsPerEdge >>> 0);
-                const nullMembership = wasm.girvanNewman(n, rewiredEdges, resolution);
+                const nullMembership = runAlgorithmDirect(wasm, algorithm, n, rewiredEdges, resolution, algoOpts);
                 const q = wasm.modularity(n, rewiredEdges, nullMembership, resolution);
                 nullQs.push(q);
                 nullCommunities.push(countUnique(nullMembership));
@@ -98,7 +148,7 @@ self.addEventListener('message', async (event) => {
                 type: 'nullModelResult',
                 requestId,
                 nullModel: {
-                    algorithm: 'girvan_newman',
+                    algorithm,
                     resolution,
                     seed: startSeed,
                     swapsPerEdge,

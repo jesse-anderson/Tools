@@ -1,5 +1,5 @@
 // Loads the proprietary WASM clustering artifact and exposes Louvain, Leiden,
-// Girvan-Newman, modularity, ARI, degree-preserving rewire, and connectivity.
+// Girvan-Newman, agglomerative, walktrap, modularity, ARI, rewire, and connectivity.
 
 let wasmModule = null;
 let initPromise = null;
@@ -60,7 +60,22 @@ export const engine = {
         return requireWasm().girvanNewman(n, toUint32(edges), Number(resolution));
     },
 
-    runAlgorithm(algorithm, n, edges, seed, resolution) {
+    agglomerative(n, edges, metric, linkage, resolution, targetK = 0) {
+        return requireWasm().agglomerative(
+            n,
+            toUint32(edges),
+            metric >>> 0,
+            linkage >>> 0,
+            Number(resolution),
+            targetK >>> 0
+        );
+    },
+
+    walktrap(n, edges, steps, resolution) {
+        return requireWasm().walktrap(n, toUint32(edges), steps >>> 0, Number(resolution));
+    },
+
+    runAlgorithm(algorithm, n, edges, seed, resolution, opts = {}) {
         if (algorithm === 'louvain') {
             return this.louvain(n, edges, seed, resolution);
         }
@@ -69,6 +84,19 @@ export const engine = {
         }
         if (algorithm === 'girvan_newman') {
             return this.girvanNewman(n, edges, resolution);
+        }
+        if (algorithm === 'agglomerative') {
+            return this.agglomerative(
+                n,
+                edges,
+                opts.metric ?? 0,
+                opts.linkage ?? 0,
+                resolution,
+                opts.targetK ?? 0
+            );
+        }
+        if (algorithm === 'walktrap') {
+            return this.walktrap(n, edges, opts.steps ?? 4, resolution);
         }
         throw new Error(`Unsupported algorithm: ${algorithm}`);
     },
@@ -124,7 +152,33 @@ export const engine = {
         return JSON.parse(raw);
     },
 
-    runTrace(algorithm, n, edges, seed, resolution, granularity = 1, maxFrames = 0) {
+    agglomerativeTrace(n, edges, metric, linkage, resolution, targetK = 0, granularity = 1, maxFrames = 0) {
+        const raw = requireWasm().agglomerativeTrace(
+            n,
+            toUint32(edges),
+            metric >>> 0,
+            linkage >>> 0,
+            Number(resolution),
+            targetK >>> 0,
+            granularity >>> 0,
+            maxFrames >>> 0
+        );
+        return JSON.parse(raw);
+    },
+
+    walktrapTrace(n, edges, steps, resolution, granularity = 1, maxFrames = 0) {
+        const raw = requireWasm().walktrapTrace(
+            n,
+            toUint32(edges),
+            steps >>> 0,
+            Number(resolution),
+            granularity >>> 0,
+            maxFrames >>> 0
+        );
+        return JSON.parse(raw);
+    },
+
+    runTrace(algorithm, n, edges, seed, resolution, granularity = 1, maxFrames = 0, opts = {}) {
         if (algorithm === 'louvain') {
             return this.louvainTrace(n, edges, seed, resolution, granularity, maxFrames);
         }
@@ -133,6 +187,21 @@ export const engine = {
         }
         if (algorithm === 'girvan_newman') {
             return this.girvanNewmanTrace(n, edges, resolution, granularity, maxFrames);
+        }
+        if (algorithm === 'agglomerative') {
+            return this.agglomerativeTrace(
+                n,
+                edges,
+                opts.metric ?? 0,
+                opts.linkage ?? 0,
+                resolution,
+                opts.targetK ?? 0,
+                granularity,
+                maxFrames
+            );
+        }
+        if (algorithm === 'walktrap') {
+            return this.walktrapTrace(n, edges, opts.steps ?? 4, resolution, granularity, maxFrames);
         }
         throw new Error(`Unsupported algorithm: ${algorithm}`);
     }
