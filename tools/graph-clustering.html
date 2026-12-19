@@ -298,7 +298,7 @@ Last Updated: December 2026
                                     <span class="gc-mini-val" id="nullRealQ">--</span>
                                 </div>
                                 <div class="gc-mini-stat">
-                                    <span class="gc-mini-label">Null Q</span>
+                                    <span class="gc-mini-label">Null Q (mean)</span>
                                     <span class="gc-mini-val" id="nullRewiredQ">--</span>
                                 </div>
                                 <div class="gc-mini-stat">
@@ -307,7 +307,12 @@ Last Updated: December 2026
                                 </div>
                             </div>
 
-                            <div class="gc-chart-wrap">
+                            <div class="gc-row gc-row-between">
+                                <span class="gc-meta" id="nullRange">--</span>
+                                <span class="gc-meta" id="nullDrawsMeta">--</span>
+                            </div>
+
+                            <div class="gc-chart-wrap gc-row-tight">
                                 <canvas class="gc-null-canvas" id="nullChart" aria-label="Real modularity versus rewired null modularity"></canvas>
                             </div>
                             <p class="gc-hint" id="nullVerdict"></p>

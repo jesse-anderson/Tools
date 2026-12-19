@@ -129,31 +129,75 @@ export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20
     };
 }
 
-// Rewire the graph degree-preservingly via WASM, cluster it, and compare Q against the real graph.
-export function runNullModelComparison(graph, algorithm, resolution, seed, swapsPerEdge = 10, realQ = null) {
+// Scale null-model draw count down on large custom graphs so rewiring stays responsive.
+export function defaultNullDraws(n, edgeCount) {
+    if (edgeCount > 1500 || n > 300) return 3;
+    if (edgeCount > 600 || n > 180) return 5;
+    return 10;
+}
+
+// Rewire the graph degree-preservingly across multiple draws via WASM, cluster each,
+// and compare the real modularity against the null distribution (mean and range).
+export function runNullModelComparison(
+    graph,
+    algorithm,
+    resolution,
+    seed = 1,
+    swapsPerEdge = 10,
+    realQ = null,
+    numDraws = null
+) {
+    const edgeCount = graph.edges.length / 2;
+    const draws = numDraws !== null && numDraws !== undefined
+        ? Math.max(1, Math.min(20, Math.round(numDraws)))
+        : defaultNullDraws(graph.n, edgeCount);
+    const startSeed = Math.max(1, Math.round(Number(seed) || 1));
+
     const actualRealQ = realQ !== null
         ? realQ
         : engine.modularity(
             graph.n,
             graph.edges,
-            engine.runAlgorithm(algorithm, graph.n, graph.edges, seed, resolution),
+            engine.runAlgorithm(algorithm, graph.n, graph.edges, startSeed, resolution),
             resolution
         );
 
-    const rewiredEdges = engine.rewire(graph.n, graph.edges, seed, swapsPerEdge);
-    const nullMembership = engine.runAlgorithm(algorithm, graph.n, rewiredEdges, seed, resolution);
-    const nullQ = engine.modularity(graph.n, rewiredEdges, nullMembership, resolution);
-    const nullCommunities = countCommunities(nullMembership);
+    const nullQs = [];
+    const nullCommunities = [];
+    let sumQ = 0;
+    let minQ = Infinity;
+    let maxQ = -Infinity;
+
+    for (let i = 0; i < draws; i++) {
+        const drawSeed = startSeed + i;
+        const rewiredEdges = engine.rewire(graph.n, graph.edges, drawSeed, swapsPerEdge);
+        const nullMembership = engine.runAlgorithm(algorithm, graph.n, rewiredEdges, drawSeed, resolution);
+        const q = engine.modularity(graph.n, rewiredEdges, nullMembership, resolution);
+        nullQs.push(q);
+        nullCommunities.push(countCommunities(nullMembership));
+        sumQ += q;
+        if (q < minQ) minQ = q;
+        if (q > maxQ) maxQ = q;
+    }
+
+    const nullQMean = sumQ / draws;
 
     return {
         algorithm,
         resolution,
-        seed,
+        seed: startSeed,
         swapsPerEdge,
+        numDraws: draws,
+        draws: nullQs,
         realQ: actualRealQ,
-        nullQ,
-        deltaQ: actualRealQ - nullQ,
+        nullQ: nullQMean,
+        nullQMean,
+        nullQMin: minQ,
+        nullQMax: maxQ,
+        deltaQ: actualRealQ - nullQMean,
+        marginAboveMax: actualRealQ - maxQ,
+        exceedsRange: actualRealQ > maxQ,
         nullCommunities,
-        edgeCount: rewiredEdges.length / 2
+        edgeCount
     };
 }

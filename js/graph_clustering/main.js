@@ -88,8 +88,8 @@ function collectDom() {
         'plantedAriRow', 'metricPlantedAri',
         'ariSeedsInput', 'runAriBtn', 'ariMean', 'ariMin', 'ariMax',
         'ariPairs', 'ariDisconnected', 'ariVerdict', 'ariHistogram',
-        'nullRealQ', 'nullRewiredQ', 'nullDeltaQ', 'nullVerdict',
-        'rewireAgainBtn', 'nullChart',
+        'nullRealQ', 'nullRewiredQ', 'nullDeltaQ', 'nullRange', 'nullDrawsMeta',
+        'nullVerdict', 'rewireAgainBtn', 'nullChart',
         'viewLicensesBtn', 'licensesDialog', 'closeLicensesBtn', 'engineBuildMeta'
     ];
     for (const id of ids) {
@@ -448,7 +448,7 @@ function runStabilityAndRender() {
         } else if (s.verdict === 'moderate') {
             dom.ariVerdict.textContent = 'Moderate stability: partitions shift across seeds. Treat boundary nodes and fine splits with caution.';
         } else {
-            dom.ariVerdict.textContent = 'Low stability: different seeds produce substantially different partitions. The algorithm is choosing arbitrarily and these communities should not be trusted.';
+            dom.ariVerdict.textContent = 'Low stability: seeds disagree substantially, so no single partition is well supported by this graph at this resolution.';
         }
     }
 
@@ -471,18 +471,25 @@ function runNullAndRender(nullSeed = state.seed) {
 
     const nm = state.nullModel;
     if (dom.nullRealQ) dom.nullRealQ.textContent = nm.realQ.toFixed(4);
-    if (dom.nullRewiredQ) dom.nullRewiredQ.textContent = nm.nullQ.toFixed(4);
+    if (dom.nullRewiredQ) dom.nullRewiredQ.textContent = nm.nullQMean.toFixed(4);
     if (dom.nullDeltaQ) {
         const sign = nm.deltaQ >= 0 ? '+' : '';
         dom.nullDeltaQ.textContent = `${sign}${nm.deltaQ.toFixed(4)}`;
     }
+    if (dom.nullRange) {
+        dom.nullRange.textContent = `Null range: ${nm.nullQMin.toFixed(4)} to ${nm.nullQMax.toFixed(4)}`;
+    }
+    if (dom.nullDrawsMeta) {
+        dom.nullDrawsMeta.textContent = `${nm.numDraws} rewired ${nm.numDraws === 1 ? 'draw' : 'draws'}`;
+    }
     if (dom.nullVerdict) {
-        if (nm.deltaQ > 0.12) {
-            dom.nullVerdict.textContent = `Real Q exceeds the degree-matched null by ${nm.deltaQ.toFixed(4)} (${nm.edgeCount} edges, exact degree sequence preserved).`;
-        } else if (nm.deltaQ > 0.03) {
-            dom.nullVerdict.textContent = `Modest margin over the degree-matched null (${nm.deltaQ.toFixed(4)}). Degree heterogeneity alone explains much of the score.`;
+        const rangeText = `${nm.nullQMin.toFixed(4)} to ${nm.nullQMax.toFixed(4)} across ${nm.numDraws} draws`;
+        if (nm.exceedsRange && nm.deltaQ > 0.12) {
+            dom.nullVerdict.textContent = `Real Q (${nm.realQ.toFixed(4)}) exceeds the degree-matched null range (${rangeText}; mean ${nm.nullQMean.toFixed(4)}, +${nm.deltaQ.toFixed(4)}).`;
+        } else if (nm.exceedsRange && nm.deltaQ > 0.03) {
+            dom.nullVerdict.textContent = `Modest margin over the degree-matched null (+${nm.deltaQ.toFixed(4)} above the mean of ${nm.nullQMean.toFixed(4)}; range ${rangeText}). The partition is not much better than chance given these degrees.`;
         } else {
-            dom.nullVerdict.textContent = `Real Q is close to the degree-matched random null (${nm.nullQ.toFixed(4)}). A high raw Q means little when a randomized graph with the same degrees scores nearly as high.`;
+            dom.nullVerdict.textContent = `Real Q (${nm.realQ.toFixed(4)}) lies within or close to the degree-matched null range (${rangeText}; mean ${nm.nullQMean.toFixed(4)}). The partition is not much better than chance given these degrees.`;
         }
     }
 
@@ -722,8 +729,8 @@ const publicApi = {
     runStability(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1) {
         return runStabilityAnalysis(graph, algorithm, resolution, numSeeds, baseSeed);
     },
-    runNullModel(graph, algorithm, resolution, seed = 1, swapsPerEdge = 10) {
-        return runNullModelComparison(graph, algorithm, resolution, seed, swapsPerEdge);
+    runNullModel(graph, algorithm, resolution, seed = 1, swapsPerEdge = 10, numDraws = null) {
+        return runNullModelComparison(graph, algorithm, resolution, seed, swapsPerEdge, null, numDraws);
     },
     loadSample(id, opts) {
         loadSampleById(id, opts);

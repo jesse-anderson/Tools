@@ -426,16 +426,20 @@ export function drawNullComparisonChart(canvas, nullResult) {
 
     if (!nullResult) return;
 
+    const nullMean = nullResult.nullQMean !== undefined ? nullResult.nullQMean : nullResult.nullQ;
+    const nullMin = nullResult.nullQMin !== undefined ? nullResult.nullQMin : nullMean;
+    const nullMax = nullResult.nullQMax !== undefined ? nullResult.nullQMax : nullMean;
+
     const padL = 62;
-    const padR = 52;
+    const padR = 56;
     const padT = 12;
     const padB = 12;
     const plotW = Math.max(10, width - padL - padR);
-    const maxVal = Math.max(0.1, Math.abs(nullResult.realQ), Math.abs(nullResult.nullQ), 0.5);
+    const maxVal = Math.max(0.1, Math.abs(nullResult.realQ), Math.abs(nullMax), Math.abs(nullMean), 0.5);
 
     const rows = [
-        { label: 'Real Q', value: nullResult.realQ, color: theme.accent },
-        { label: 'Null Q', value: nullResult.nullQ, color: theme.textSecondary }
+        { label: 'Real Q', value: nullResult.realQ, color: theme.accent, min: null, max: null },
+        { label: 'Null Q', value: nullMean, color: theme.textSecondary, min: nullMin, max: nullMax }
     ];
 
     const rowH = (height - padT - padB) / rows.length;
@@ -454,8 +458,28 @@ export function drawNullComparisonChart(canvas, nullResult) {
         ctx.fillStyle = row.color;
         ctx.fillRect(padL, cy - barH / 2, w, barH);
 
+        let labelRight = padL + w;
+        if (row.min !== null && row.max !== null && row.max > row.min) {
+            const xMin = padL + (Math.max(0, row.min) / maxVal) * plotW;
+            const xMax = padL + (Math.max(0, row.max) / maxVal) * plotW;
+            const cap = barH * 0.45;
+            ctx.save();
+            ctx.strokeStyle = theme.text;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(xMin, cy);
+            ctx.lineTo(xMax, cy);
+            ctx.moveTo(xMin, cy - cap);
+            ctx.lineTo(xMin, cy + cap);
+            ctx.moveTo(xMax, cy - cap);
+            ctx.lineTo(xMax, cy + cap);
+            ctx.stroke();
+            ctx.restore();
+            labelRight = Math.max(labelRight, xMax);
+        }
+
         ctx.fillStyle = theme.text;
         ctx.textAlign = 'left';
-        ctx.fillText(row.value.toFixed(4), padL + w + 6, cy);
+        ctx.fillText(row.value.toFixed(4), labelRight + 6, cy);
     });
 }
