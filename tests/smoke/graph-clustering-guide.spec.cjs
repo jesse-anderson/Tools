@@ -50,6 +50,7 @@ const SECTIONS = [
     expectedSteps: 5,
     sentences: [
       'For every pair of nodes, compare their closed neighborhoods, meaning the node itself plus its neighbors.',
+      'The merges form the dendrogram. The tool cuts it where Q is highest, and you can move the cut.',
       'Ties matter here: on the 30-clique ring every pair of neighboring cliques is exactly as close as every other, and the tie order alone decides whether they merge in pairs or in a chain.'
     ]
   },
@@ -59,7 +60,8 @@ const SECTIONS = [
     expectedSteps: 5,
     sentences: [
       'This engine does not add a self-loop at every node, which the original program and igraph do, so its numbers differ from theirs.',
-      'Merge the adjacent pair whose merge adds the least to the spread of profiles within communities: (1/n) * (|C1| * |C2| / (|C1| + |C2|)) times the squared distance between their profiles.'
+      'Merge the adjacent pair whose merge adds the least to the spread of profiles within communities: (1/n) * (|C1| * |C2| / (|C1| + |C2|)) times the squared distance between their profiles.',
+      'The merges form the dendrogram. The tool cuts it where Q is highest, and you can move the cut.'
     ]
   },
   {
@@ -67,8 +69,9 @@ const SECTIONS = [
     heading: 'Label propagation (Raghavan, Albert and Kumara 2007)',
     expectedSteps: 4,
     sentences: [
+      'Each node takes the label that is most common among its neighbors.',
       "Stop when every node holds a label that is among its neighbors' most common labels (Raghavan's rule), or after 100 sweeps, in which case the tool says the run did not settle.",
-      'On the karate club, two seeds can agree as little as ARI 0.18, and Q ranges from 0.13 to 0.42 over 50 seeds.'
+      'On the karate club, over 50 seeds, Q ranges from 0.13 to 0.42, and the least similar pair of runs agrees no better than chance (ARI -0.06).'
     ]
   },
   {
@@ -174,6 +177,12 @@ test('step-by-step fold and eight nested folds are closed on load and show verba
     for (const sentence of spec.sentences) {
       expect(visibleText, `Missing verbatim text in ${spec.id}`).toContain(sentence);
     }
+  }
+
+  // Confirm superseded round-1 phrases do not appear anywhere in the fold.
+  const fullFoldText = await outer.innerText();
+  for (const stale of ['counting edge weights', 'number of clusters you choose', 'as little as ARI 0.18']) {
+    expect(fullFoldText, `Stale phrase still present: ${stale}`).not.toContain(stale);
   }
 });
 
