@@ -3,6 +3,18 @@
 
 import { engine } from './engine.js';
 
+// Girvan-Newman recomputes edge betweenness after each removal, O(m^2 n).
+// Capping at 500 edges keeps single runs near or under 1 s in Chromium.
+export const GIRVAN_NEWMAN_MAX_EDGES = 500;
+
+export function isGirvanNewmanAllowed(edgeCount) {
+    return edgeCount <= GIRVAN_NEWMAN_MAX_EDGES;
+}
+
+export function girvanNewmanCapReason(edgeCount) {
+    return `Girvan-Newman is disabled above ${GIRVAN_NEWMAN_MAX_EDGES} edges (this graph has ${edgeCount}) because recomputing edge betweenness after each removal grows with the square of the edge count, O(m^2 n).`;
+}
+
 export function countCommunities(membership) {
     const seen = new Set();
     for (let i = 0; i < membership.length; i++) {
@@ -61,7 +73,29 @@ export function findDisconnectedCommunities(n, edges, membership) {
 }
 
 // Run the selected algorithm across N deterministic seeds and measure pairwise ARI via WASM.
+// Deterministic methods like Girvan-Newman skip the sweep and report determinism explicitly.
 export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20, baseSeed = 1) {
+    if (algorithm === 'girvan_newman') {
+        return {
+            algorithm,
+            resolution,
+            deterministic: true,
+            numSeeds: 0,
+            baseSeed: 0,
+            pairCount: 0,
+            mean: null,
+            min: null,
+            max: null,
+            bins: null,
+            disconnectedRuns: 0,
+            verdict: 'deterministic',
+            qMin: null,
+            qMax: null,
+            kMin: null,
+            kMax: null
+        };
+    }
+
     const count = Math.max(2, Math.min(60, Math.round(numSeeds)));
     const start = Math.max(1, Math.round(baseSeed));
     const partitions = [];
@@ -129,8 +163,14 @@ export function runStabilityAnalysis(graph, algorithm, resolution, numSeeds = 20
     };
 }
 
-// Scale null-model draw count down on large custom graphs so rewiring stays responsive.
-export function defaultNullDraws(n, edgeCount) {
+// Scale null-model draw count down by graph size and algorithm cost so rewiring stays responsive.
+export function defaultNullDraws(n, edgeCount, algorithm = 'leiden') {
+    if (algorithm === 'girvan_newman') {
+        if (edgeCount > 350) return 2;
+        if (edgeCount > 220) return 3;
+        if (edgeCount > 120) return 5;
+        return 8;
+    }
     if (edgeCount > 1500 || n > 300) return 3;
     if (edgeCount > 600 || n > 180) return 5;
     return 10;
@@ -150,7 +190,7 @@ export function runNullModelComparison(
     const edgeCount = graph.edges.length / 2;
     const draws = numDraws !== null && numDraws !== undefined
         ? Math.max(1, Math.min(20, Math.round(numDraws)))
-        : defaultNullDraws(graph.n, edgeCount);
+        : defaultNullDraws(graph.n, edgeCount, algorithm);
     const startSeed = Math.max(1, Math.round(Number(seed) || 1));
 
     const actualRealQ = realQ !== null

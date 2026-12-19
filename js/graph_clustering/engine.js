@@ -1,5 +1,5 @@
-// Loads the proprietary WASM clustering artifact and exposes the Phase 1 API
-// (Louvain, Leiden, modularity, ARI, degree-preserving rewire, connectivity).
+// Loads the proprietary WASM clustering artifact and exposes Louvain, Leiden,
+// Girvan-Newman, modularity, ARI, degree-preserving rewire, and connectivity.
 
 let wasmModule = null;
 let initPromise = null;
@@ -56,12 +56,19 @@ export const engine = {
         return requireWasm().leiden(n, toUint32(edges), seed >>> 0, Number(resolution));
     },
 
+    girvanNewman(n, edges, resolution) {
+        return requireWasm().girvanNewman(n, toUint32(edges), Number(resolution));
+    },
+
     runAlgorithm(algorithm, n, edges, seed, resolution) {
         if (algorithm === 'louvain') {
             return this.louvain(n, edges, seed, resolution);
         }
         if (algorithm === 'leiden') {
             return this.leiden(n, edges, seed, resolution);
+        }
+        if (algorithm === 'girvan_newman') {
+            return this.girvanNewman(n, edges, resolution);
         }
         throw new Error(`Unsupported algorithm: ${algorithm}`);
     },
@@ -106,12 +113,26 @@ export const engine = {
         return JSON.parse(raw);
     },
 
+    girvanNewmanTrace(n, edges, resolution, granularity = 1, maxFrames = 0) {
+        const raw = requireWasm().girvanNewmanTrace(
+            n,
+            toUint32(edges),
+            Number(resolution),
+            granularity >>> 0,
+            maxFrames >>> 0
+        );
+        return JSON.parse(raw);
+    },
+
     runTrace(algorithm, n, edges, seed, resolution, granularity = 1, maxFrames = 0) {
         if (algorithm === 'louvain') {
             return this.louvainTrace(n, edges, seed, resolution, granularity, maxFrames);
         }
         if (algorithm === 'leiden') {
             return this.leidenTrace(n, edges, seed, resolution, granularity, maxFrames);
+        }
+        if (algorithm === 'girvan_newman') {
+            return this.girvanNewmanTrace(n, edges, resolution, granularity, maxFrames);
         }
         throw new Error(`Unsupported algorithm: ${algorithm}`);
     }
