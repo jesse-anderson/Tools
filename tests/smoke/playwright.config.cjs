@@ -88,6 +88,7 @@ module.exports = defineConfig({
     'milk-fat-calculator.spec.cjs',
     'mineral-water-tuner.spec.cjs',
     'beta-alanine-lab.spec.cjs',
+    'amino-acid-lab.spec.cjs',
     'nicotine-patch-lab.spec.cjs',
     'fishbone-diagram.spec.cjs',
     'fishbone-diagram-page.spec.cjs',
