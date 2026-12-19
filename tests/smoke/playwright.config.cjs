@@ -40,6 +40,7 @@ module.exports = defineConfig({
     'graph-clustering-gn.spec.cjs',
     'graph-clustering-hier.spec.cjs',
     'graph-clustering-spectral-lpa.spec.cjs',
+    'graph-clustering-guide.spec.cjs',
     'pdf-diff.spec.cjs',
     'ai-image-detector.spec.cjs',
     'toxicology-body-burden.spec.cjs',
