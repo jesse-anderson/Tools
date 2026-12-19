@@ -369,6 +369,43 @@ test('multi-draw degree-preserving null model reports draws and range, and custo
   expect(mean).toBeGreaterThanOrEqual(lo - 1e-4);
   expect(mean).toBeLessThanOrEqual(hi + 1e-4);
   expect(verdictText).not.toContain('Degree heterogeneity alone');
+
+  // Drive the live readout into the "above every draw by a small margin" cases on Karate
+  // (res = 1.5 gives delta ~ +0.071, res = 2.2 gives delta ~ +0.019, both above all 10 draws).
+  for (const resolution of [1.5, 2.2]) {
+    const nm = await page.evaluate((res) => {
+      window.GraphClustering.setParams({ algorithm: 'leiden', resolution: res, seed: 1 });
+      return window.GraphClustering.getState().nullModel;
+    }, resolution);
+    expect(nm.realQ).toBeGreaterThan(nm.nullQMax);
+
+    const text = await page.locator('#nullVerdict').textContent();
+    expect(text).not.toMatch(/chance/i);
+    expect(text).not.toMatch(/\bwithin\b/i);
+    expect(text).toMatch(/above all \d+ degree-matched null draws/i);
+    expect(text).toContain('vs null mean');
+  }
+
+  // Drive the live readout into a "within the range" case on Karate (res = 2.5) and
+  // also verify the formatter for the "below all draws" case.
+  const withinNm = await page.evaluate(() => {
+    window.GraphClustering.setParams({ algorithm: 'leiden', resolution: 2.5, seed: 1 });
+    return window.GraphClustering.getState().nullModel;
+  });
+  expect(withinNm.realQ).toBeGreaterThanOrEqual(withinNm.nullQMin);
+  expect(withinNm.realQ).toBeLessThanOrEqual(withinNm.nullQMax);
+  await expect(page.locator('#nullVerdict')).toContainText('falls within the 10 degree-matched null draws');
+
+  const belowText = await page.evaluate(() => window.GraphClustering.formatNullVerdict({
+    numDraws: 10,
+    realQ: 0.1200,
+    nullQMin: 0.1800,
+    nullQMax: 0.2200,
+    nullQMean: 0.2000,
+    deltaQ: -0.0800
+  }));
+  expect(belowText).toContain('below all 10 degree-matched null draws');
+  expect(belowText).toContain('-0.0800 vs null mean');
 });
 
 test('large graph defaults to coarse trace and flags capped fine traces instead of showing them as complete', async ({ page, baseURL }) => {
