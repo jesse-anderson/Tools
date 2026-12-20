@@ -415,8 +415,25 @@ test('a new empty graph shows guidance, not a blank canvas', async ({ page }) =>
 test('a large graph is drawn at once and its layout settles off the main thread', async ({ page }) => {
   await open(page);
   expect(await page.evaluate(() => typeof window.GraphPlayground.view.reposition)).toBe('function');
-  // A graph past the editable limit is held loose and drawn in part. Start it
-  // without awaiting, so we can see the quick placement before the worker settles.
+  // Count the node elements already drawn when the worker's layout arrives.
+  // Reading that from the test instead would race it: the settle lands about
+  // 170 ms after the quick placement, which is inside one poll interval, so a
+  // snapshot taken from here can already be the settled layout and then never
+  // appear to change. Recording it in the page cannot miss the order.
+  await page.evaluate(() => {
+    window.__settles = 0;
+    window.__drawnAtFirstSettle = null;
+    const view = window.GraphPlayground.view;
+    const real = view.reposition;
+    view.reposition = function (...args) {
+      window.__settles += 1;
+      if (window.__drawnAtFirstSettle === null) {
+        window.__drawnAtFirstSettle = document.querySelectorAll('#graph [data-node]').length;
+      }
+      return real.apply(view, args);
+    };
+  });
+  // A graph past the editable limit is held loose and drawn in part.
   const done = page.evaluate(() => {
     const n = 1500;
     const nodes = Array.from({ length: n }, (_, i) => ({ label: 'N', props: { name: 'n' + i } }));
@@ -426,12 +443,10 @@ test('a large graph is drawn at once and its layout settles off the main thread'
   });
   // The drawing appears immediately, not after the whole layout is computed.
   await expect(page.locator('#graph [data-node]')).toHaveCount(200);
-  const seed = await page.$$eval('#graph [data-node]', (els) => els.slice(0, 10).map((e) => e.getAttribute('transform')));
-  // Shortly after, the worker's real layout replaces the quick placement.
-  await expect.poll(async () => {
-    const now = await page.$$eval('#graph [data-node]', (els) => els.slice(0, 10).map((e) => e.getAttribute('transform')));
-    return JSON.stringify(now) !== JSON.stringify(seed);
-  }, { timeout: 8000 }).toBe(true);
   await done;
+  // The worker returns its real layout and repositions what is already drawn.
+  await expect.poll(() => page.evaluate(() => window.__settles), { timeout: 30000 })
+    .toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.__drawnAtFirstSettle)).toBe(200);
   await expect(page.locator('#graph [data-node]')).toHaveCount(200);
 });
