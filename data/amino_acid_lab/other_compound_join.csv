@@ -1,0 +1,53 @@
+source_key,food,detail,state,taxon,muscle_cut,sr_state,joins_to,note
+wu2020,Beef chuck,cut,raw,beef,chuck,raw,sr_muscle,
+wu2020,Beef loin,cut,raw,beef,loin,raw,sr_muscle,
+wu2020,Beef round,cut,raw,beef,round,raw,sr_muscle,
+wu2020,Corn,,raw,plant,,raw,explicit_only,a grain is not a tissue and SR has many corn foods
+wu2020,Potato,,raw,plant,,raw,explicit_only,a tuber is not a tissue and SR has many potato foods
+wu2020,Soybean,,raw,plant,,raw,explicit_only,a seed is not a tissue and SR has many soy foods
+wu2020,Wheat flour,,raw,plant,,raw,explicit_only,a milled flour is not a tissue
+wu2020,White rice,,raw,plant,,raw,explicit_only,a grain is not a tissue and SR has many rice foods
+purchas2004,Lamb,biceps femoris,raw,lamb,leg,raw,sr_muscle,hamstring muscle of the hind leg
+purchas2004,Lamb,gluteus medius,raw,lamb,leg,raw,sr_muscle,rump muscle over the hip
+purchas2004,Lamb,longissimus lumborum,raw,lamb,loin,raw,sr_muscle,the loin eye muscle
+purchas2004,Lamb,psoas major,raw,lamb,loin,raw,sr_muscle,the tenderloin
+purchas2004,Lamb,quadriceps femoris,raw,lamb,leg,raw,sr_muscle,front muscle group of the hind leg
+purchas2004,Lamb,semimembranosus,raw,lamb,leg,raw,sr_muscle,top round of the hind leg
+laidlaw1990,Beef,,raw,beef,any,raw,sr_muscle,no cut named so it stands for beef muscle generally
+laidlaw1990,Beef,,broiled,beef,any,cooked,sr_muscle,no cut named so it stands for beef muscle generally
+laidlaw1990,Veal,,raw,veal,any,raw,sr_muscle,no cut named
+laidlaw1990,Veal,,broiled,veal,any,cooked,sr_muscle,no cut named
+laidlaw1990,Pork,loin,raw,pork,loin,raw,sr_muscle,
+laidlaw1990,Pork,loin,roasted,pork,loin,cooked,sr_muscle,
+laidlaw1990,Chicken,light meat,raw,chicken,breast,raw,sr_muscle,SR files chicken light meat as breast
+laidlaw1990,Chicken,light meat,broiled,chicken,breast,cooked,sr_muscle,SR files chicken light meat as breast
+laidlaw1990,Chicken,dark meat,raw,chicken,thigh,raw,sr_muscle,SR files chicken dark meat as thigh and drumstick
+laidlaw1990,Chicken,dark meat,broiled,chicken,thigh,cooked,sr_muscle,SR files chicken dark meat as thigh and drumstick
+laidlaw1990,Turkey,light meat,raw,turkey,breast,raw,sr_muscle,SR files turkey light meat as breast
+laidlaw1990,Turkey,light meat,roasted,turkey,breast,cooked,sr_muscle,SR files turkey light meat as breast
+laidlaw1990,Turkey,dark meat,raw,turkey,thigh,raw,sr_muscle,SR files turkey dark meat as thigh and drumstick
+laidlaw1990,Turkey,dark meat,roasted,turkey,thigh,cooked,sr_muscle,SR files turkey dark meat as thigh and drumstick
+laidlaw1990,Ham,picnic,baked,pork,shoulder,cooked,explicit_only,cured shoulder; the cure sets its own water and salt
+laidlaw1990,Bologna,pork and beef,cured,mixed,,,explicit_only,formulated meat with no stated proportions
+laidlaw1990,Bologna,turkey,cured,turkey,,,explicit_only,formulated meat with no stated proportions
+laidlaw1990,Salami,cotto beef,cured,beef,,,explicit_only,formulated meat with no stated proportions
+laidlaw1990,White fish,,raw,finfish,,raw,explicit_only,"SR names no food ""white fish""; the species is not stated"
+laidlaw1990,White fish,,cooked,finfish,,cooked,explicit_only,"SR names no food ""white fish""; the species is not stated"
+laidlaw1990,Tuna,albacore,canned,finfish,,cooked,explicit_only,canned so the packing medium sets the basis
+laidlaw1990,Tuna,chunk light,canned,finfish,,cooked,explicit_only,canned and the species is not stated
+laidlaw1990,Clam,,raw,shellfish,,raw,explicit_only,SR has many clam foods and the species is not stated
+laidlaw1990,Mussel,,raw,shellfish,,raw,explicit_only,SR has many mussel foods and the species is not stated
+laidlaw1990,Oyster,,raw,shellfish,,raw,explicit_only,SR has many oyster foods and the species is not stated
+laidlaw1990,Scallop,,raw,shellfish,,raw,explicit_only,SR has many scallop foods and the species is not stated
+laidlaw1990,Squid,,raw,shellfish,,raw,explicit_only,SR has many squid foods and the species is not stated
+laidlaw1990,Shrimp,medium,raw,shellfish,,raw,explicit_only,size is not a key SR carries
+laidlaw1990,Shrimp,small,cooked,shellfish,,cooked,explicit_only,size is not a key SR carries
+laidlaw1990,Milk,whole 3.5% fat,raw,dairy,,,explicit_only,milk is not a tissue; fat percent is the only key and SR states it differently
+laidlaw1990,Milk,2% fat,raw,dairy,,,explicit_only,milk is not a tissue
+laidlaw1990,Milk,non-fat,raw,dairy,,,explicit_only,milk is not a tissue
+laidlaw1990,Milk,non-fat dried,dried,dairy,,,explicit_only,dried so the basis differs from every fluid milk in SR
+laidlaw1990,Cheese,cheddar,,dairy,,,explicit_only,cheese is not a tissue
+laidlaw1990,Cheese,Swiss,,dairy,,,explicit_only,cheese is not a tissue
+laidlaw1990,Yogurt,low-fat plain,,dairy,,,explicit_only,yogurt is not a tissue
+laidlaw1990,Yogurt,low-fat peach,,dairy,,,explicit_only,yogurt is not a tissue
+laidlaw1990,Ice cream,vanilla,,dairy,,,explicit_only,ice cream is not a tissue

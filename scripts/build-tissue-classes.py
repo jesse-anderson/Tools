@@ -42,7 +42,7 @@ FOODS = os.path.join(ROOT, 'data', 'amino_acid_lab', 'foods.csv')
 OUT = os.path.join(ROOT, 'data', 'amino_acid_lab', 'tissue_classes.csv')
 
 COLUMNS = ['fdc_id', 'description', 'taxon', 'tissue_class', 'muscle_cut',
-           'trim', 'muscle_measured', 'note']
+           'trim', 'state', 'muscle_measured', 'note']
 
 # What the tissue is. Only skeletal_muscle can carry a muscle
 # measurement, and not every skeletal_muscle food does.
@@ -67,6 +67,21 @@ TAXA = [
 
 TRIMS = ['lean_only', 'lean_and_fat', 'meat_only', 'meat_and_skin',
          'unstated', '']
+
+STATES = ['raw', 'cooked', 'unstated']
+
+# Raw or cooked, which the compound sources also state, so the join needs
+# it on both sides. Ordered: a description that names a cooking method is
+# cooked even when the word "cooked" is absent, which is how SR writes
+# "Pork, cured, ham, boneless, extra lean, roasted".
+STATE_RULES = [
+    (r'\braw\b|\bunprepared\b|\bunheated\b|\buncooked\b', 'raw'),
+    (r'\bcooked\b|\bheated\b|\broasted\b|\bbraised\b|\bbroiled\b'
+     r'|\bgrilled\b|\bsimmered\b|\bstewed\b|\bfried\b|\bbaked\b'
+     r'|\bmicrowaved\b|\bbrowned\b|\bsteamed\b|\bboiled\b'
+     r'|\brotisserie\b|\bdehydrated\b|\bsmoked\b|\bcooked-roasted\b'
+     r'|\bpan-broil\b|\bprepared\b|\bcanned\b|\bglazed\b', 'cooked'),
+]
 
 MEASURED = ['yes', 'basis_differs', 'no']
 
@@ -407,6 +422,14 @@ def cut_of(tissue, description):
     return 'unspecified'
 
 
+def state_of(description):
+    low = description.lower()
+    for pattern, state in STATE_RULES:
+        if re.search(pattern, low):
+            return state
+    return 'unstated'
+
+
 def trim_of(tissue, description):
     if tissue != 'skeletal_muscle':
         return ''
@@ -436,6 +459,7 @@ def build():
         tissue, note = tissue_of(group, desc)
         cut = cut_of(tissue, desc)
         trim = trim_of(tissue, desc)
+        state = state_of(desc)
 
         measured = 'no'
         if tissue == 'skeletal_muscle' and taxon in MEASURED_TAXA:
@@ -460,6 +484,7 @@ def build():
             'tissue_class': tissue,
             'muscle_cut': cut,
             'trim': trim,
+            'state': state,
             'muscle_measured': measured,
             'note': note,
         }
@@ -475,6 +500,7 @@ def build():
         assert row['taxon'] in TAXA, row
         assert row['tissue_class'] in TISSUE_CLASSES, row
         assert row['trim'] in TRIMS, row
+        assert row['state'] in STATES, row
         assert row['muscle_measured'] in MEASURED, row
         if row['tissue_class'] != 'skeletal_muscle':
             assert row['muscle_cut'] == '' and row['trim'] == '', row

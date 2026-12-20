@@ -78,6 +78,83 @@ GAME = re.compile(
     r'|\bwhale\b|\bgoat\b|game meat', re.I)
 
 
+JOIN_TARGETS = ('sr_muscle', 'explicit_only')
+
+
+def check_join(classes):
+    """other_compound_join.csv against the rows it claims to map."""
+    out = []
+    try:
+        join = read('other_compound_join.csv')
+        compounds = read('other_compounds.csv')
+    except FileNotFoundError as exc:
+        return ['other_compound_join.csv or other_compounds.csv missing: %s'
+                % exc]
+
+    def key(r):
+        return (r['source_key'], r['food'], r['detail'], r['state'])
+
+    # 1. One join row per distinct source row, and no spares. A spare
+    #    would be a mapping for a measurement that is not in the data.
+    source_keys = set(key(r) for r in compounds)
+    join_keys = [key(r) for r in join]
+    for k in sorted(source_keys - set(join_keys)):
+        out.append('other_compounds row with no join row: %s' % (k,))
+    for k in sorted(set(join_keys) - source_keys):
+        out.append('join row for no such other_compounds row: %s' % (k,))
+    seen = set()
+    for k in join_keys:
+        if k in seen:
+            out.append('join row appears twice: %s' % (k,))
+        seen.add(k)
+
+    # 2. Every sr_muscle mapping has to reach at least one SR food, or
+    #    it is a dead mapping that will never be noticed.
+    reachable = {}
+    for row in classes:
+        if row['muscle_measured'] == 'no':
+            continue
+        key3 = (row['taxon'], row['muscle_cut'], row['state'])
+        reachable[key3] = reachable.get(key3, 0) + 1
+    for row in join:
+        target = row['joins_to']
+        if target not in JOIN_TARGETS:
+            out.append('join row has joins_to "%s": %s'
+                       % (target, key(row)))
+            continue
+        if target != 'sr_muscle':
+            continue
+        taxon, cut = row['taxon'], row['muscle_cut']
+        if not taxon:
+            out.append('sr_muscle join row names no taxon: %s' % (key(row),))
+            continue
+        state = row['sr_state']
+        # sr_state has to agree with the state the source itself gives,
+        # or the mapping quietly reports a raw measurement against
+        # cooked food.
+        own = row['state'].strip().lower()
+        if own == 'raw' and state != 'raw':
+            out.append('source says raw but sr_state is "%s": %s'
+                       % (state, key(row)))
+        if own and own != 'raw' and state != 'cooked':
+            out.append('source says "%s" but sr_state is "%s": %s'
+                       % (own, state, key(row)))
+        if state not in ('raw', 'cooked'):
+            out.append('sr_muscle join row has sr_state "%s": %s'
+                       % (state, key(row)))
+            continue
+        if cut == 'any':
+            hits = sum(n for (t, _c, st), n in reachable.items()
+                       if t == taxon and st == state)
+        else:
+            hits = reachable.get((taxon, cut, state), 0)
+        if hits == 0:
+            out.append('sr_muscle join row reaches no SR food '
+                       '(taxon %s, cut %s, state %s): %s'
+                       % (taxon, cut, state, key(row)))
+    return out
+
+
 def main():
     foods = {r['fdc_id']: r for r in read('foods.csv')}
     classes = read('tissue_classes.csv')
@@ -147,6 +224,8 @@ def main():
                 ('not_animal_tissue', 'mixed_animal', 'connective')):
             fail(row, 'group "%s" but tissue %s'
                       % (food['food_group'], row['tissue_class']))
+
+    fails.extend(check_join(classes))
 
     print('rows %d   %s' % (len(classes), counts))
     if fails:
