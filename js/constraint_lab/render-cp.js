@@ -476,13 +476,19 @@ export function renderCpComparison(container, comparison) {
         el('th', { text: 'Solve (ms)' })
     ])));
     const tbody = el('tbody');
-    const minNodes = Math.min(...comparison.rows.map((r) => r.stats?.nodes ?? Infinity));
+    const nodeCounts = comparison.rows.map((r) => r.stats?.nodes ?? Infinity);
+    const minNodes = Math.min(...nodeCounts);
+    const maxNodes = Math.max(...nodeCounts);
+    const hasUniqueMin = comparison.rows.length > 1 && minNodes < maxNodes;
     for (const row of comparison.rows) {
-        const isBest = (row.stats?.nodes ?? Infinity) === minNodes && comparison.rows.length > 1;
-        tbody.appendChild(el('tr', { className: isBest ? 'cl-highlight-row' : '' }, [
+        const isFewestNodes = hasUniqueMin && (row.stats?.nodes ?? Infinity) === minNodes;
+        tbody.appendChild(el('tr', { className: isFewestNodes ? 'cl-highlight-row' : '' }, [
             el('td', { text: row.label }),
             el('td', { text: row.status }),
-            el('td', { text: String(row.stats?.nodes ?? '--') }),
+            el('td', {}, [
+                String(row.stats?.nodes ?? '--'),
+                isFewestNodes ? el('span', { className: 'cl-row-tag', text: 'fewest nodes' }) : null
+            ]),
             el('td', { text: String(row.stats?.backtracks ?? '--') }),
             el('td', { text: String(row.stats?.propagations ?? '--') }),
             el('td', { text: String(row.stats?.domainPrunings ?? '--') }),
@@ -495,4 +501,8 @@ export function renderCpComparison(container, comparison) {
     if (comparison.takeaway) {
         container.appendChild(el('p', { className: 'cl-hint', text: comparison.takeaway }));
     }
+    container.appendChild(el('p', {
+        className: 'cl-hint',
+        text: 'Highlight marks fewest search nodes, not fastest wall time. Stronger propagation or domain-size ordering does more work per node to prune the search tree, so on a small teaching solver wall-clock milliseconds can go either way.'
+    }));
 }

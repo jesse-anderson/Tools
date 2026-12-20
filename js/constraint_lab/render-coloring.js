@@ -156,7 +156,10 @@ export function renderColoringComparison(container, rows, onSelectMethod) {
             : 'Valid coloring only (heuristic upper bound, not proved minimal)';
         tbody.appendChild(el('tr', { className: isExact ? 'cl-highlight-row' : '' }, [
             el('td', { text: r.label }),
-            el('td', { text: r.status }),
+            el('td', {}, [
+                r.status,
+                isExact ? el('span', { className: 'cl-row-tag', text: 'proved optimal' }) : null
+            ]),
             el('td', { text: String(r.numColors ?? '--') }),
             el('td', { text: guarantee }),
             el('td', { text: String(r.stats?.subSolverSteps ?? '--') }),
@@ -175,6 +178,6 @@ export function renderColoringComparison(container, rows, onSelectMethod) {
     container.appendChild(el('div', { className: 'cl-table-wrap' }, [table]));
     container.appendChild(el('p', {
         className: 'cl-hint',
-        text: 'Greedy and DSATUR return FEASIBLE upper bounds and never prove minimality. Only CP and SAT (with minimize=true) prove the chromatic number by showing k-1 colors are infeasible.'
+        text: 'Highlight marks proved chromatic number (OPTIMAL), not fastest solve time. Greedy and DSATUR finish faster because they make one pass and return a FEASIBLE upper bound without proving k-1 colors are infeasible.'
     }));
 }

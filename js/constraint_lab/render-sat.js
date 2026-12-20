@@ -344,13 +344,21 @@ export function renderSatComparison(container, data) {
             el('th', { text: 'Solve (ms)' })
         ])));
         const tbody = el('tbody');
+        const conflicts = data.rows.map((r) => r.stats?.conflicts ?? Infinity);
+        const minConf = Math.min(...conflicts);
+        const maxConf = Math.max(...conflicts);
+        const hasUniqueMin = data.rows.length > 1 && minConf < maxConf;
         for (const r of data.rows) {
-            tbody.appendChild(el('tr', { className: r.label.startsWith('CDCL') ? 'cl-highlight-row' : '' }, [
+            const isFewestConf = hasUniqueMin && (r.stats?.conflicts ?? Infinity) === minConf;
+            tbody.appendChild(el('tr', { className: isFewestConf ? 'cl-highlight-row' : '' }, [
                 el('td', { text: r.label }),
                 el('td', { text: r.status }),
                 el('td', { text: String(r.stats?.decisions ?? '--') }),
                 el('td', { text: String(r.stats?.propagations ?? '--') }),
-                el('td', { text: String(r.stats?.conflicts ?? '--') }),
+                el('td', {}, [
+                    String(r.stats?.conflicts ?? '--'),
+                    isFewestConf ? el('span', { className: 'cl-row-tag', text: 'fewest conflicts' }) : null
+                ]),
                 el('td', { text: String(r.stats?.learnedClauses ?? 0) }),
                 el('td', { text: String(r.stats?.backjumps ?? 0) }),
                 el('td', { text: r.elapsedMs !== undefined ? r.elapsedMs.toFixed(1) : '--' })
@@ -360,7 +368,7 @@ export function renderSatComparison(container, data) {
         container.appendChild(el('div', { className: 'cl-table-wrap' }, [table]));
         container.appendChild(el('p', {
             className: 'cl-hint',
-            text: 'CDCL learns a 1-UIP conflict clause and non-chronologically backjumps; DPLL backtracks chronologically without learning.'
+            text: 'Highlight marks fewest conflicts, not fastest wall time. CDCL learns 1-UIP clauses and backjumps to cut search conflicts, while DPLL does less bookkeeping per step and can finish in fewer milliseconds on tiny instances.'
         }));
         return;
     }
@@ -394,7 +402,7 @@ export function renderSatComparison(container, data) {
         container.appendChild(el('div', { className: 'cl-table-wrap' }, [table]));
         container.appendChild(el('p', {
             className: 'cl-hint',
-            text: 'Pairwise uses n(n-1)/2 clauses with 0 auxiliary variables; Sinz sequential counter uses 3n-4 clauses and n-1 auxiliary variables; Bitwise uses n*ceil(log2 n) clauses and ceil(log2 n) auxiliary variables.'
+            text: 'Pairwise uses n(n-1)/2 clauses with 0 auxiliary variables; Sinz sequential counter uses 3n-4 clauses and n-1 auxiliary variables; Bitwise uses n*ceil(log2 n) clauses and ceil(log2 n) auxiliary variables. Smaller clause counts trade off against auxiliary variables and propagation work, so no single encoding is fastest on every formula.'
         }));
     }
 }

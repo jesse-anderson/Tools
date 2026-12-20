@@ -1106,6 +1106,20 @@ details[open] > .cl-step-guide-summary::before {
     background: var(--cl-ok-bg);
 }
 
+.cl-row-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 600;
+    background: var(--cl-surface-alt);
+    color: var(--cl-ok-text);
+    border: 1px solid var(--cl-ok-text);
+    vertical-align: middle;
+}
+
 .cl-warn-row {
     background: var(--cl-warn-bg);
 }

@@ -509,7 +509,7 @@ async function runCpComparison(kind) {
             { label: 'Pairwise AllDifferent (x_i != x_j)', ...pairwise }
         ];
         title = `AllDifferent Propagation Comparison (${built.model.name})`;
-        takeaway = `Global Regin matching explored ${regin.stats.nodes} nodes (${regin.stats.reginPrunings} Regin prunings) vs ${pairwise.stats.nodes} nodes for pairwise decomposition.`;
+        takeaway = `Global Regin matching explored ${regin.stats.nodes} nodes (${regin.stats.reginPrunings} Regin prunings, ${regin.elapsedMs.toFixed(1)} ms) vs ${pairwise.stats.nodes} nodes (${pairwise.elapsedMs.toFixed(1)} ms) for pairwise decomposition. Fewer nodes does not guarantee lower wall time when per-node matching costs more on a small instance.`;
         state.currentModel = built.model;
         state.currentResult = regin;
         setStatusBadge($('solveStatusBadge'), regin.status, statusTone(regin.status));
@@ -528,7 +528,7 @@ async function runCpComparison(kind) {
             { label: 'Input Order (fixed variable order)', ...inp }
         ];
         title = `Variable Ordering Comparison (${built.model.name})`;
-        takeaway = `First-Fail explored ${ff.stats.nodes} nodes (${ff.stats.backtracks} backtracks) vs ${inp.stats.nodes} nodes (${inp.stats.backtracks} backtracks) for Input Order.`;
+        takeaway = `First-Fail explored ${ff.stats.nodes} nodes (${ff.stats.backtracks} backtracks, ${ff.elapsedMs.toFixed(1)} ms) vs ${inp.stats.nodes} nodes (${inp.stats.backtracks} backtracks, ${inp.elapsedMs.toFixed(1)} ms) for Input Order.`;
         state.currentModel = built.model;
         state.currentResult = ff;
         setStatusBadge($('solveStatusBadge'), ff.status, statusTone(ff.status));
