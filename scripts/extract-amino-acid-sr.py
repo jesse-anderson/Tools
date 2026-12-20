@@ -96,6 +96,10 @@ def main():
     # the two failures this dataset offers.
     conversion_food = {r['id']: r['fdc_id']
                        for r in read(zf, 'food_nutrient_conversion_factor.csv', root)}
+    # Kept as the source's own text, not round-tripped through float: 22 foods
+    # publish a factor of 6, and str(float('6')) writes 6.0, which is the same
+    # number spelled in digits the source never used. float() is only the test
+    # that it parses and is above zero.
     factors = {}
     for r in read(zf, 'food_protein_conversion_factor.csv', root):
         fdc_id = conversion_food.get(r['food_nutrient_conversion_factor_id'])
@@ -106,7 +110,7 @@ def main():
         except ValueError:
             continue
         if v > 0:
-            factors[fdc_id] = v
+            factors[fdc_id] = r['value']
 
     values = defaultdict(dict)
     derived = defaultdict(dict)
@@ -152,16 +156,15 @@ def main():
     portions_path = os.path.join(args.out, 'portions.csv')
     with open(portions_path, 'w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh)
-        w.writerow(['fdc_id', 'amount', 'measure', 'portion_description',
-                    'modifier', 'gram_weight'])
-        units = {r['id']: r['name'] for r in read(zf, 'measure_unit.csv', root)}
+        # All 14,449 SR Legacy portion rows carry measure_unit_id 9999, which
+        # means undetermined, and a blank portion_description; the household
+        # measure is always the modifier. Both other columns are constant
+        # across the whole dataset, so they are not written: shipping
+        # "undetermined" and "" beside every portion says nothing.
+        w.writerow(['fdc_id', 'amount', 'measure', 'gram_weight'])
         for f in keep:
             for p in sorted(portions[f], key=lambda r: r.get('seq_num') or ''):
-                # measure_unit_id 9999 means undetermined, and the household
-                # measure is in portion_description instead. Keep both columns.
                 w.writerow([f, p.get('amount', ''),
-                            units.get(p.get('measure_unit_id'), ''),
-                            p.get('portion_description', ''),
                             p.get('modifier', ''), p['gram_weight']])
 
     legend_path = os.path.join(args.out, 'derivation_codes.csv')
