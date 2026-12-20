@@ -64,9 +64,9 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
 
     const posNorm = getFlowNodePositions(presetKey, model);
     const width = 620;
-    const height = isBipartite || isAssignment ? 340 : 300;
-    const padX = 48;
-    const padY = 36;
+    const height = isBipartite || isAssignment ? 340 : 320;
+    const padX = isAssignment ? 76 : 48;
+    const padY = 46;
     const pos = {};
     for (const [name, pt] of Object.entries(posNorm)) {
         pos[name] = {
@@ -217,22 +217,39 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
             text: shortName
         }));
 
+        // Place external node annotations outside the graph interior so no arc crosses them.
+        const normPt = posNorm[name] || { x: 0.5, y: 0.5 };
+        let labelX = pt.x;
+        let labelY = pt.y + 32;
+        let labelAnchor = 'middle';
+        if (isAssignment) {
+            const onLeft = normPt.x < 0.5;
+            labelX = onLeft ? pt.x - 25 : pt.x + 25;
+            labelY = pt.y + 4;
+            labelAnchor = onLeft ? 'end' : 'start';
+        } else if (normPt.y < 0.45) {
+            labelY = pt.y - 25;
+        }
+
         if (potentials && potentials[name] !== undefined) {
             svg.appendChild(svgEl('text', {
-                x: pt.x, y: pt.y + 31,
+                className: 'cl-flow-node-anno',
+                x: labelX, y: labelY,
                 fill: 'var(--cl-svg-sub)',
-                'font-size': '9',
+                'font-size': '9.5',
                 'font-family': 'JetBrains Mono, monospace',
-                'text-anchor': 'middle',
+                'text-anchor': labelAnchor,
                 text: `pi=${potentials[name]}`
             }));
         } else if (isFinalCut && !isBipartite) {
             svg.appendChild(svgEl('text', {
-                x: pt.x, y: pt.y + 31,
+                className: 'cl-flow-node-anno',
+                x: labelX, y: labelY,
                 fill: inSource ? 'var(--cl-info-text)' : 'var(--cl-purple-text)',
-                'font-size': '9',
+                'font-size': '9.5',
+                'font-weight': '600',
                 'font-family': 'JetBrains Mono, monospace',
-                'text-anchor': 'middle',
+                'text-anchor': labelAnchor,
                 text: inSource ? 'S-side' : 'T-side'
             }));
         }
@@ -251,6 +268,13 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
         el('span', { className: 'cl-meta', text: subtitle })
     ]));
     box.appendChild(svg);
+    if (isFinalCut && !isBipartite) {
+        box.appendChild(el('div', { className: 'cl-row cl-row-tight' }, [
+            el('span', { className: 'cl-status-pill is-info', text: 'Blue node: S-side (reachable from s)' }),
+            el('span', { className: 'cl-status-pill', text: 'Purple node: T-side' }),
+            el('span', { className: 'cl-status-pill is-bad', text: 'Dashed red: Min-cut arc' })
+        ]));
+    }
     container.appendChild(box);
 
     // Extra cost matrix for Linear Sum Assignment
