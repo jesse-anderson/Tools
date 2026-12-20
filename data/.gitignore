@@ -66,3 +66,7 @@
 !nicotine_patch_lab/*.csv
 !amino_acid_lab/
 !amino_acid_lab/*.csv
+!constraint_lab/
+!constraint_lab/README.md
+!constraint_lab/*.json
+!constraint_lab/*.cnf

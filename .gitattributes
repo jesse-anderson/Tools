@@ -8,3 +8,4 @@ data/dataset_diff/*.csv -text
 js/vendor/ocr_text_extractor/** -text
 data/wfh_calculator/*.csv -text
 data/graph_playground/*.csv -text
+data/constraint_lab/*.cnf -text

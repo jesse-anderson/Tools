@@ -1,0 +1,888 @@
+{
+ "provenance": "Computed by the reviewer on the host with brute force, networkx 3.3, SciPy (HiGHS) and MiniSat 2.2 via PySAT. Not engine output.",
+ "nQueensSolutionCounts": {
+  "1": 1,
+  "2": 0,
+  "3": 0,
+  "4": 2,
+  "5": 10,
+  "6": 4,
+  "7": 40,
+  "8": 92,
+  "9": 352,
+  "10": 724
+ },
+ "nQueensNote": "Matches OEIS A000170. 8 queens: 8^8 = 16777216 placements, 92 solutions.",
+ "atMostOneEncodings": {
+  "pairwise": {
+   "clauses": "n(n-1)/2",
+   "aux": "0",
+   "n8": [
+    28,
+    0
+   ],
+   "n100": [
+    4950,
+    0
+   ]
+  },
+  "sequentialCounter": {
+   "source": "Sinz 2005",
+   "clauses": "3n-4",
+   "aux": "n-1",
+   "n8": [
+    20,
+    7
+   ],
+   "n100": [
+    296,
+    99
+   ]
+  },
+  "bitwise": {
+   "clauses": "n*ceil(log2 n)",
+   "aux": "ceil(log2 n)",
+   "n8": [
+    24,
+    3
+   ],
+   "n100": [
+    700,
+    7
+   ]
+  }
+ },
+ "graphs": [
+  {
+   "name": "Petersen",
+   "nodes": 10,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     6,
+     9
+    ],
+    [
+     7,
+     9
+    ]
+   ],
+   "triangles": 0,
+   "chromaticNumber": 3,
+   "note": "networkx petersen_graph node order."
+  },
+  {
+   "name": "Grotzsch (Mycielski 4)",
+   "nodes": 11,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     7
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     4,
+     8
+    ],
+    [
+     5,
+     10
+    ],
+    [
+     6,
+     10
+    ],
+    [
+     7,
+     10
+    ],
+    [
+     8,
+     10
+    ],
+    [
+     9,
+     10
+    ]
+   ],
+   "triangles": 0,
+   "chromaticNumber": 4,
+   "note": "networkx mycielski_graph(4): triangle-free, needs 4 colors."
+  },
+  {
+   "name": "Mycielski 5",
+   "nodes": 23,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     19
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     7
+    ],
+    [
+     1,
+     11
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     1,
+     16
+    ],
+    [
+     1,
+     18
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     2,
+     15
+    ],
+    [
+     2,
+     17
+    ],
+    [
+     2,
+     20
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     3,
+     11
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     3,
+     16
+    ],
+    [
+     3,
+     20
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     4,
+     8
+    ],
+    [
+     4,
+     13
+    ],
+    [
+     4,
+     14
+    ],
+    [
+     4,
+     18
+    ],
+    [
+     4,
+     19
+    ],
+    [
+     5,
+     10
+    ],
+    [
+     5,
+     12
+    ],
+    [
+     5,
+     14
+    ],
+    [
+     5,
+     21
+    ],
+    [
+     6,
+     10
+    ],
+    [
+     6,
+     11
+    ],
+    [
+     6,
+     13
+    ],
+    [
+     6,
+     21
+    ],
+    [
+     7,
+     10
+    ],
+    [
+     7,
+     12
+    ],
+    [
+     7,
+     15
+    ],
+    [
+     7,
+     21
+    ],
+    [
+     8,
+     10
+    ],
+    [
+     8,
+     11
+    ],
+    [
+     8,
+     15
+    ],
+    [
+     8,
+     21
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     9,
+     13
+    ],
+    [
+     9,
+     14
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     16
+    ],
+    [
+     10,
+     17
+    ],
+    [
+     10,
+     18
+    ],
+    [
+     10,
+     19
+    ],
+    [
+     10,
+     20
+    ],
+    [
+     11,
+     22
+    ],
+    [
+     12,
+     22
+    ],
+    [
+     13,
+     22
+    ],
+    [
+     14,
+     22
+    ],
+    [
+     15,
+     22
+    ],
+    [
+     16,
+     22
+    ],
+    [
+     17,
+     22
+    ],
+    [
+     18,
+     22
+    ],
+    [
+     19,
+     22
+    ],
+    [
+     20,
+     22
+    ],
+    [
+     21,
+     22
+    ]
+   ],
+   "triangles": 0,
+   "chromaticNumber": 5,
+   "note": "networkx mycielski_graph(5)."
+  },
+  {
+   "name": "crown 6+6",
+   "nodes": 12,
+   "edges": [
+    [
+     0,
+     7
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     9
+    ],
+    [
+     1,
+     10
+    ],
+    [
+     1,
+     11
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     2,
+     10
+    ],
+    [
+     2,
+     11
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     3,
+     10
+    ],
+    [
+     3,
+     11
+    ],
+    [
+     4,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     4,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     4,
+     11
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ],
+    [
+     5,
+     10
+    ]
+   ],
+   "triangles": 0,
+   "chromaticNumber": 2,
+   "note": "Nodes 0-5 one side, 6-11 the other; i joined to 6+j for i != j.",
+   "greedyInterleavedOrder": [
+    0,
+    6,
+    1,
+    7,
+    2,
+    8,
+    3,
+    9,
+    4,
+    10,
+    5,
+    11
+   ],
+   "greedyInterleavedColors": 6,
+   "dsaturColors": 2
+  }
+ ],
+ "maxFlow": {
+  "name": "Textbook network (CLRS figure 26.1)",
+  "edges": [
+   [
+    "s",
+    "v1",
+    16
+   ],
+   [
+    "s",
+    "v2",
+    13
+   ],
+   [
+    "v2",
+    "v1",
+    4
+   ],
+   [
+    "v1",
+    "v3",
+    12
+   ],
+   [
+    "v3",
+    "v2",
+    9
+   ],
+   [
+    "v2",
+    "v4",
+    14
+   ],
+   [
+    "v4",
+    "v3",
+    7
+   ],
+   [
+    "v3",
+    "t",
+    20
+   ],
+   [
+    "v4",
+    "t",
+    4
+   ]
+  ],
+  "source": "s",
+  "sink": "t",
+  "maxFlow": 23,
+  "minCut": 23,
+  "sourceSide": [
+   "s",
+   "v1",
+   "v2",
+   "v4"
+  ]
+ },
+ "bipartiteMatching": {
+  "left": [
+   "L0",
+   "L1",
+   "L2",
+   "L3",
+   "L4"
+  ],
+  "right": [
+   "R0",
+   "R1",
+   "R2",
+   "R3",
+   "R4"
+  ],
+  "edges": [
+   [
+    "L0",
+    "R0"
+   ],
+   [
+    "L0",
+    "R1"
+   ],
+   [
+    "L1",
+    "R0"
+   ],
+   [
+    "L2",
+    "R1"
+   ],
+   [
+    "L2",
+    "R2"
+   ],
+   [
+    "L2",
+    "R3"
+   ],
+   [
+    "L3",
+    "R2"
+   ],
+   [
+    "L4",
+    "R2"
+   ]
+  ],
+  "maximumMatching": 4,
+  "minimumVertexCover": 4,
+  "note": "Konig: equal in a bipartite graph."
+ },
+ "lp": {
+  "name": "Two-variable LP (Hillier and Lieberman's Wyndor example)",
+  "maximize": [
+   3,
+   5
+  ],
+  "constraintsLe": [
+   [
+    [
+     1,
+     0
+    ],
+    4
+   ],
+   [
+    [
+     0,
+     2
+    ],
+    12
+   ],
+   [
+    [
+     3,
+     2
+    ],
+    18
+   ]
+  ],
+  "optimum": 36.0,
+  "x": [
+   2.0,
+   6.0
+  ],
+  "duals": [
+   0.0,
+   1.5,
+   1.0
+  ]
+ },
+ "knapsack": {
+  "values": [
+   10,
+   13,
+   7,
+   8,
+   9
+  ],
+  "weights": [
+   5,
+   7,
+   4,
+   5,
+   6
+  ],
+  "capacity": 14,
+  "lpRelaxationOptimum": 26.5,
+  "lpRelaxationX": [
+   1.0,
+   1.0,
+   0.5,
+   0.0,
+   0.0
+  ],
+  "integerOptimum": 25,
+  "integerChoice": [
+   0,
+   2,
+   3
+  ],
+  "roundDownLpValue": 23,
+  "note": "Integer optimum by brute force over all 32 subsets and by SciPy milp."
+ },
+ "sudoku": [
+  {
+   "name": "Wikipedia Sudoku article example",
+   "source": "https://en.wikipedia.org/wiki/Sudoku",
+   "givens": "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79",
+   "solution": "534678912672195348198342567859761423426853791713924856961537284287419635345286179",
+   "solutionCount": 1,
+   "note": "Uniqueness: MiniSat enumeration stopped after one solution."
+  }
+ ],
+ "pigeonhole": {
+  "note": "PHP(n+1, n) is unsatisfiable by construction for every n >= 1."
+ },
+ "satlib": {
+  "source": "https://www.cs.ubc.ca/~hoos/SATLIB/Benchmarks/SAT/RND3SAT/",
+  "files": {
+   "uf20-01.cnf": "SAT",
+   "uf20-010.cnf": "SAT",
+   "uf20-0100.cnf": "SAT",
+   "uf20-01000.cnf": "SAT",
+   "uf20-0101.cnf": "SAT",
+   "uf20-0102.cnf": "SAT",
+   "uf20-0103.cnf": "SAT",
+   "uf20-0104.cnf": "SAT",
+   "uf20-0105.cnf": "SAT",
+   "uf20-0106.cnf": "SAT",
+   "uf50-01.cnf": "SAT",
+   "uf50-010.cnf": "SAT",
+   "uf50-0100.cnf": "SAT",
+   "uf50-01000.cnf": "SAT",
+   "uf50-0101.cnf": "SAT",
+   "uf50-0102.cnf": "SAT",
+   "uf50-0103.cnf": "SAT",
+   "uf50-0104.cnf": "SAT",
+   "uf50-0105.cnf": "SAT",
+   "uf50-0106.cnf": "SAT",
+   "uuf50-01.cnf": "UNSAT",
+   "uuf50-010.cnf": "UNSAT",
+   "uuf50-0100.cnf": "UNSAT",
+   "uuf50-01000.cnf": "UNSAT",
+   "uuf50-0101.cnf": "UNSAT",
+   "uuf50-0102.cnf": "UNSAT",
+   "uuf50-0103.cnf": "UNSAT",
+   "uuf50-0104.cnf": "UNSAT",
+   "uuf50-0105.cnf": "UNSAT",
+   "uuf50-0106.cnf": "UNSAT"
+  },
+  "trap": "Each file ends with a line '%' then a line '0'. Stop reading at '%'."
+ }
+}
