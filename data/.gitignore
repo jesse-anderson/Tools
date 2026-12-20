@@ -64,3 +64,5 @@
 !nicotine_patch_lab/README.md
 !nicotine_patch_lab/*.json
 !nicotine_patch_lab/*.csv
+!amino_acid_lab/
+!amino_acid_lab/*.csv
