@@ -250,7 +250,7 @@ const EXTERNAL = {
   'Engineering Calculators': ['https://vibes.jesse-anderson.net/', 'https://pipetool.jesse-anderson.net/'],
   'Biochemical Engineering Utilities': ['https://bioreactor-mpc.jesse-anderson.net/'],
   Educational: ['https://nback.jesse-anderson.net/'],
-  Demos: ['https://opcrime.jesse-anderson.net/', 'https://opcrimeds.jesse-anderson.net/', 'https://water.jesse-anderson.net/', 'https://sensors.jesse-anderson.net/public/'],
+  Demos: ['https://opcrime.jesse-anderson.net/', 'https://opcrimeds.jesse-anderson.net/', 'https://water.jesse-anderson.net/', 'https://sensors.jesse-anderson.net/public/', 'https://sudoku-cp-sat.jesse-anderson.net/'],
 };
 
 test('separate-site apps sit in their categories, and Demos is the last section', () => {
