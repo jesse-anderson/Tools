@@ -477,7 +477,7 @@ Last Updated: December 2026
                         <div class="cl-step-section-body">
                             <ol>
                                 <li>Each variable starts with a finite discrete domain (for example, digits 1 to 9 for an empty Sudoku cell).</li>
-                                <li>Propagate constraints until a fixpoint: remove any value from a domain that cannot participate in any valid tuple for a constraint.</li>
+                                <li>Propagate constraints until a fixpoint: each constraint's propagator removes values it can prove impossible. Some propagators (like Regin's matching-based <code>AllDifferent</code>) achieve full domain consistency and remove every value that cannot participate in any valid tuple, while others (like the linear propagator) only tighten lower and upper bounds.</li>
                                 <li>For <code>AllDifferent</code>, pairwise decomposition only reacts when a single variable becomes fixed. Regin's global propagator models variables and values as a bipartite graph, computes a maximum matching, and removes every edge that cannot belong to any maximum matching (detecting Hall sets such as two cells restricted to {3, 7} or three cells restricted to {1, 4, 8}).</li>
                                 <li>If a domain becomes empty, record a conflict and backtrack. If every variable has domain size 1, record a solution (and when optimizing, add a tighter objective bound).</li>
                                 <li>Otherwise, pick an unassigned variable (First-Fail picks the smallest domain), branch on a value, and repeat.</li>

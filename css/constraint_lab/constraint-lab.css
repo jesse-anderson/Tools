@@ -1121,6 +1121,67 @@ details[open] > .cl-step-guide-summary::before {
     }
 }
 
+@media (max-width: 720px) {
+    .cl-map-table,
+    .cl-map-table tbody {
+        display: block;
+        width: 100%;
+    }
+
+    .cl-map-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    .cl-map-table tr.cl-map-row {
+        display: grid;
+        gap: 6px;
+        width: 100%;
+        padding: 10px 12px;
+        margin-bottom: 10px;
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        background: var(--cl-surface-alt);
+    }
+
+    .cl-map-table tr.cl-map-row.active {
+        background: var(--accent-educational-dim);
+        border-color: var(--accent-educational);
+    }
+
+    .cl-map-table tr.cl-map-row:last-child {
+        margin-bottom: 0;
+    }
+
+    .cl-map-table td {
+        display: block;
+        width: 100%;
+        padding: 0;
+        border: 0;
+        font-size: 0.82rem;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+
+    .cl-map-table td::before {
+        content: attr(data-label) ': ';
+        display: inline;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.72rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--text-secondary);
+    }
+}
+
 @media (max-width: 600px) {
     .cl-grid-2 {
         grid-template-columns: 1fr;

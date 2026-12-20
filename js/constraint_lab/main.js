@@ -89,10 +89,10 @@ function renderProblemMap() {
                 }
             }
         }, [
-            el('td', { text: row.shape }),
-            el('td', { className: 'cl-map-paradigm', text: row.paradigm }),
-            el('td', { text: row.example }),
-            el('td', { text: row.output })
+            el('td', { dataset: { label: 'Problem Shape' }, text: row.shape }),
+            el('td', { className: 'cl-map-paradigm', dataset: { label: 'Paradigm' }, text: row.paradigm }),
+            el('td', { dataset: { label: 'Worked Examples' }, text: row.example }),
+            el('td', { dataset: { label: 'What the Solver Returns' }, text: row.output })
         ]);
         tbody.appendChild(tr);
     }
