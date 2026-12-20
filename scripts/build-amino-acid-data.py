@@ -23,6 +23,7 @@ DATA_DIR = ROOT / "data" / "amino_acid_lab"
 OUT_DIR = ROOT / "js" / "amino_acid_lab"
 FOODS_OUT_DIR = OUT_DIR / "foods"
 INDEX_OUT = OUT_DIR / "amino-acid-foods.js"
+SEARCH_OUT = OUT_DIR / "amino-acid-search.js"
 
 SCORED_COUNT = 11
 AMINO_ACIDS = [
@@ -185,6 +186,51 @@ def build_group_module(title, row_lines):
     return "\n".join(lines)
 
 
+def build_search_module(groups_meta, search_rows):
+    """A name index for the whole set, so the page can search without
+    loading the group modules. Holds only what a result row shows: the
+    id, the description, which group to load the rest from, and protein
+    per 100 g. About 72 KiB gzipped against 1.6 MiB for all 25 groups."""
+    slugs_js = ",\n".join(f"  {js_string(g['slug'])}" for g in groups_meta)
+    lines = [
+        HEADER_COMMENT.rstrip("\n"),
+        "// Name index for every scorable food. Import this to search; import a",
+        "// group module from amino-acid-foods.js for a food's amino acids.",
+        "",
+        "// Group slugs, in the same order as FOOD_GROUPS in amino-acid-foods.js.",
+        "// A row's groupIndex is an index into this list.",
+        "export const GROUP_SLUGS = Object.freeze([",
+        slugs_js,
+        "]);",
+        "",
+        "export const SEARCH_COLUMNS = Object.freeze([",
+        '  "fdcId",',
+        '  "description",',
+        '  "groupIndex",',
+        '  "proteinG",',
+        "]);",
+        "",
+        f"export const SEARCH_ROWS = Object.freeze([",
+    ]
+    for row_js in search_rows:
+        lines.append(f"  {row_js},")
+    lines.append("]);")
+    lines.append("")
+    lines.append("const AminoAcidSearch = Object.freeze({")
+    lines.append("  GROUP_SLUGS,")
+    lines.append("  SEARCH_COLUMNS,")
+    lines.append("  SEARCH_ROWS,")
+    lines.append("});")
+    lines.append("")
+    lines.append("if (typeof window !== 'undefined') {")
+    lines.append("  window.AminoAcidSearch = AminoAcidSearch;")
+    lines.append("}")
+    lines.append("")
+    lines.append("export default AminoAcidSearch;")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def build_index_module(groups_meta, total_foods, derivation_codes):
     columns_js = ",\n".join(f"  {js_string(col)}" for col in COLUMNS)
     portion_columns_js = ",\n".join(f"  {js_string(col)}" for col in PORTION_COLUMNS)
@@ -290,6 +336,7 @@ def generate_outputs():
         portions_by_fdc[fdc_id].append(format_portion(row, idx))
 
     rows_by_slug = defaultdict(list)
+    search_by_slug = defaultdict(list)
     slug_to_title = {}
     for idx, row in enumerate(food_rows, start=2):
         title = row["food_group"]
@@ -302,6 +349,7 @@ def generate_outputs():
         slug_to_title[slug] = title
         row_js = format_food_row(row, portions_by_fdc.get(row["fdc_id"], []), derivation_codes, idx)
         rows_by_slug[slug].append(row_js)
+        search_by_slug[slug].append((row["fdc_id"], row["description"], row["protein_g"], idx))
 
     groups_meta = sorted(
         (
@@ -315,8 +363,24 @@ def generate_outputs():
     if total_foods != len(food_rows):
         raise SystemExit(f"Internal count mismatch: {total_foods} != {len(food_rows)}")
 
+    slug_order = {g["slug"]: i for i, g in enumerate(groups_meta)}
+    search_rows = []
+    for group in groups_meta:
+        gi = slug_order[group["slug"]]
+        for fdc_id, description, protein, idx in search_by_slug[group["slug"]]:
+            search_rows.append(
+                "[%s,%s,%d,%s]"
+                % (fdc_id, js_string(description), gi,
+                   js_number_or_null(protein, f"foods.csv row {idx}: protein_g"))
+            )
+    if len(search_rows) != len(food_rows):
+        raise SystemExit(
+            f"Search index count mismatch: {len(search_rows)} != {len(food_rows)}"
+        )
+
     outputs = {
         INDEX_OUT: build_index_module(groups_meta, total_foods, derivation_codes),
+        SEARCH_OUT: build_search_module(groups_meta, search_rows),
     }
     for group in groups_meta:
         slug = group["slug"]
