@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<!--
+============================================
+CONSTRAINT LAB (CP, SAT, COLORING, LP/MIP & FLOWS) v0.1.0
+============================================
+Description: Interactive browser teaching lab for Constraint Programming (CP),
+Boolean Satisfiability (SAT with CDCL/DPLL), Graph Coloring (Greedy, DSATUR,
+CP, SAT), Linear and Mixed-Integer Programming (LP/MIP), and Network Flows
+(Max Flow/Min Cut, Bipartite Matching, Min-Cost Flow, Linear Sum Assignment),
+with step-by-step traces, verifiable certificates, and Google OR-Tools exports.
+
+Dependencies:
+- constraint_engine_bg.wasm (the constraint engine, vendored in js/constraint_lab/WASM/)
+    Copyright Jesse Anderson, all rights reserved. Licensed for use on
+    tools.jesse-anderson.net only. Not covered by this repository's
+    GPL-3.0 license. Terms: js/constraint_lab/WASM/LICENSE.txt
+- wasm-bindgen loader (js/constraint_lab/WASM/constraint_engine.js)
+    MIT / Apache-2.0
+- SATLIB uniform random 3-SAT sample files (data/constraint_lab/uf20-01.cnf,
+  data/constraint_lab/uuf50-01.cnf) from Hoos & Stutzle (2000).
+- Google Fonts (JetBrains Mono, Space Grotesk) loaded from CDN.
+
+Project: Tools Hub by Jesse Anderson
+Repository: https://github.com/jesse-anderson/Tools
+License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
+(this page and its JavaScript; the WASM engine above is licensed separately)
+
+Last Updated: December 2026
+============================================
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Watch CP, SAT, graph coloring, LP/MIP, and network flow solvers step by step in WebAssembly with certificates, traces, and OR-Tools Python exports.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Constraint Lab (CP, SAT, Coloring, LP/MIP &amp; Flows) | Tools Hub</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/shared.css">
+    <link rel="stylesheet" href="../css/constraint_lab/constraint-lab.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-content">
+                <div class="header-left">
+                    <a href="../tools.html" class="back-link">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <line x1="19" y1="12" x2="5" y2="12"/>
+                            <polyline points="12 19 5 12 12 5"/>
+                        </svg>
+                        Back to Tools
+                    </a>
+                </div>
+                <div class="header-right">
+                    <div class="theme-toggle">
+                        <button type="button" data-theme-toggle="light" aria-pressed="false" title="Light mode" aria-label="Light mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <circle cx="12" cy="12" r="5"/>
+                                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+                            </svg>
+                        </button>
+                        <button type="button" data-theme-toggle="dark" aria-pressed="false" title="Dark mode" aria-label="Dark mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="cl-title-row">
+                <div class="tool-icon-header educational" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+                        <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+                        <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+                        <circle cx="17.5" cy="17.5" r="3.5"/>
+                        <path d="M10 6.5h4M6.5 10v4M10 17.5h4"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Constraint Lab</h1>
+                    <p class="tagline">// CP &bull; SAT &bull; GRAPH COLORING &bull; LP &amp; MIP &bull; FLOWS &amp; CUTS</p>
+                </div>
+            </div>
+        </header>
+
+        <main class="cl-main">
+            <p class="cl-banner" id="engineBanner" role="status" aria-live="polite" hidden></p>
+
+            <!-- Orientation: Problem-Type Map -->
+            <section class="cl-panel cl-orientation" aria-labelledby="mapHeading">
+                <div class="cl-panel-head">
+                    <div>
+                        <h2 class="cl-h2" id="mapHeading">Which Solver Fits Your Problem?</h2>
+                        <p class="cl-lead">Every optimization model starts with <strong>variables</strong>, <strong>constraints</strong>, and optionally an <strong>objective</strong>. Click any row to open that paradigm, watch the solver step through its trace, inspect its certificate, and export OR-Tools Python.</p>
+                    </div>
+                    <span class="cl-status-pill" id="engineReadyBadge">Loading WASM...</span>
+                </div>
+                <div class="cl-table-wrap">
+                    <table class="cl-map-table" aria-label="Problem type to solver paradigm map">
+                        <thead>
+                            <tr>
+                                <th scope="col">Problem Shape</th>
+                                <th scope="col">Paradigm</th>
+                                <th scope="col">Worked Examples</th>
+                                <th scope="col">What the Solver Returns</th>
+                            </tr>
+                        </thead>
+                        <tbody id="problemMapBody"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Mode Navigation Tabs -->
+            <nav class="cl-tabs" role="tablist" aria-label="Solver paradigm modes" id="modeTabs">
+                <button type="button" class="cl-tab active" role="tab" id="tab-cp" data-mode="cp" aria-selected="true" aria-controls="workspaceRegion">1. CP (Domains &amp; Search)</button>
+                <button type="button" class="cl-tab" role="tab" id="tab-sat" data-mode="sat" aria-selected="false" aria-controls="workspaceRegion">2. SAT (CDCL &amp; DPLL)</button>
+                <button type="button" class="cl-tab" role="tab" id="tab-coloring" data-mode="coloring" aria-selected="false" aria-controls="workspaceRegion">3. Coloring Three Ways</button>
+                <button type="button" class="cl-tab" role="tab" id="tab-lpmip" data-mode="lpmip" aria-selected="false" aria-controls="workspaceRegion">4. LP &amp; MIP</button>
+                <button type="button" class="cl-tab" role="tab" id="tab-flows" data-mode="flows" aria-selected="false" aria-controls="workspaceRegion">5. Flows &amp; Cuts</button>
+            </nav>
+
+            <!-- Main Workspace -->
+            <div class="cl-workspace" id="workspaceRegion" role="tabpanel" aria-labelledby="tab-cp">
+                <!-- Left Sidebar: Controls, Model Before Solve, Exercises -->
+                <aside class="cl-sidebar" aria-label="Model setup and controls">
+                    <!-- Mode-Specific Controls Panel -->
+                    <section class="cl-panel" aria-labelledby="controlsHeading">
+                        <div class="cl-panel-head">
+                            <h2 class="cl-h2" id="controlsHeading">1. Problem &amp; Solver Setup</h2>
+                            <a class="cl-howto-link" id="modeHowToLink" href="#guide-cp">How does this work?</a>
+                        </div>
+
+                        <!-- CP Controls -->
+                        <div class="cl-mode-controls" data-controls="cp">
+                            <div class="cl-callout cl-callout-info" id="cpBruteForceNote">
+                                <strong>Why brute force fails:</strong> Placing 8 queens on an 8x8 board one per row gives 8<sup>8</sup> = 16,777,216 placements, of which only 92 are valid solutions (OEIS A000170). Constraint propagation prunes doomed subtrees before search visits them.
+                            </div>
+
+                            <label class="cl-label" for="cpPresetSelect">Instance</label>
+                            <select class="cl-select" id="cpPresetSelect">
+                                <option value="sudoku_inkala">Sudoku: Inkala 2012 (Hard 9x9)</option>
+                                <option value="sudoku_wiki">Sudoku: Wikipedia Example (9x9)</option>
+                                <option value="nqueens">N-Queens (Board + AllDifferent)</option>
+                                <option value="worker_assignment">Worker Task Assignment (Optimization)</option>
+                            </select>
+
+                            <div id="cpNQueensRow" hidden>
+                                <div class="cl-row cl-row-between cl-row-tight">
+                                    <label class="cl-label" for="cpNQueensN">Board size N</label>
+                                    <span class="cl-meta" id="cpNQueensNVal">N = 8</span>
+                                </div>
+                                <input class="cl-range" type="range" id="cpNQueensN" min="1" max="10" step="1" value="8">
+                                <label class="cl-check-row">
+                                    <input type="checkbox" id="cpFindAll">
+                                    <span>Count all solutions (N &le; 8 recommended)</span>
+                                </label>
+                            </div>
+
+                            <label class="cl-label" for="cpAllDiffMode">AllDifferent propagator</label>
+                            <select class="cl-select" id="cpAllDiffMode">
+                                <option value="globalRegin">Global (Regin bipartite matching)</option>
+                                <option value="pairwise">Pairwise (x_i != x_j decomposition)</option>
+                            </select>
+
+                            <div class="cl-grid-2">
+                                <div>
+                                    <label class="cl-label" for="cpVarOrder">Variable ordering</label>
+                                    <select class="cl-select" id="cpVarOrder">
+                                        <option value="firstFail">First-Fail (min domain)</option>
+                                        <option value="inputOrder">Input order</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="cl-label" for="cpValOrder">Value ordering</label>
+                                    <select class="cl-select" id="cpValOrder">
+                                        <option value="minValue">Min value</option>
+                                        <option value="maxValue">Max value</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="cl-btn-row">
+                                <button type="button" class="cl-btn cl-btn-primary" id="cpSolveBtn">Solve</button>
+                                <button type="button" class="cl-btn" id="cpCompareAllDiffBtn">Compare Pairwise vs Regin</button>
+                                <button type="button" class="cl-btn" id="cpCompareOrderBtn">Compare Var Ordering</button>
+                            </div>
+                        </div>
+
+                        <!-- SAT Controls -->
+                        <div class="cl-mode-controls" data-controls="sat" hidden>
+                            <label class="cl-label" for="satPresetSelect">CNF Instance</label>
+                            <select class="cl-select" id="satPresetSelect">
+                                <option value="php43">Pigeonhole PHP(4, 3) (UNSAT)</option>
+                                <option value="php54">Pigeonhole PHP(5, 4) (UNSAT)</option>
+                                <option value="nqueens4">4-Queens CNF (SAT)</option>
+                                <option value="nqueens8">8-Queens CNF (SAT)</option>
+                                <option value="sudoku_wiki">Wikipedia Sudoku CNF (SAT)</option>
+                                <option value="satlib_uf20">SATLIB uf20-01.cnf (20 vars, SAT)</option>
+                                <option value="satlib_uuf50">SATLIB uuf50-01.cnf (50 vars, UNSAT)</option>
+                                <option value="custom_dimacs">Paste / Upload Custom DIMACS</option>
+                            </select>
+
+                            <div class="cl-grid-2">
+                                <div>
+                                    <label class="cl-label" for="satAlgoSelect">Solver algorithm</label>
+                                    <select class="cl-select" id="satAlgoSelect">
+                                        <option value="cdcl">CDCL (1-UIP clause learning)</option>
+                                        <option value="dpll">DPLL (chronological backtrack)</option>
+                                    </select>
+                                </div>
+                                <div id="satAmoWrap">
+                                    <label class="cl-label" for="satAmoSelect">At-Most-One encoding</label>
+                                    <select class="cl-select" id="satAmoSelect">
+                                        <option value="pairwise">Pairwise</option>
+                                        <option value="sequentialCounter">Sequential Counter (Sinz)</option>
+                                        <option value="bitwise">Bitwise</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div id="satDimacsControls" hidden>
+                                <label class="cl-label" for="satDimacsInput">DIMACS CNF text (stops at <code>%</code> trailer)</label>
+                                <textarea class="cl-textarea" id="satDimacsInput" rows="6" spellcheck="false" placeholder="c Sample 3-SAT&#10;p cnf 3 2&#10;1 -2 3 0&#10;-1 2 0"></textarea>
+                                <div class="cl-row cl-row-tight">
+                                    <label class="cl-btn cl-btn-small cl-file-label">
+                                        Load .cnf file
+                                        <input type="file" id="satDimacsFile" accept=".cnf,.dimacs,.txt" class="cl-sr-only">
+                                    </label>
+                                    <button type="button" class="cl-btn cl-btn-small" id="satLoadUf20Btn">Load uf20-01</button>
+                                    <button type="button" class="cl-btn cl-btn-small" id="satLoadUuf50Btn">Load uuf50-01</button>
+                                </div>
+                            </div>
+
+                            <div class="cl-btn-row">
+                                <button type="button" class="cl-btn cl-btn-primary" id="satSolveBtn">Solve</button>
+                                <button type="button" class="cl-btn" id="satCompareAlgoBtn">Compare CDCL vs DPLL</button>
+                                <button type="button" class="cl-btn" id="satCompareAmoBtn">Benchmark AMO Encodings</button>
+                            </div>
+                        </div>
+
+                        <!-- Coloring Controls -->
+                        <div class="cl-mode-controls" data-controls="coloring" hidden>
+                            <label class="cl-label" for="colPresetSelect">Graph</label>
+                            <select class="cl-select" id="colPresetSelect">
+                                <option value="crown">Crown 6+6 (12 nodes, bipartite, chromatic = 2)</option>
+                                <option value="grotzsch">Grotzsch / Mycielski 4 (11 nodes, 0 triangles, chromatic = 4)</option>
+                                <option value="petersen">Petersen Graph (10 nodes, 0 triangles, chromatic = 3)</option>
+                                <option value="mycielski5">Mycielski 5 (23 nodes, 0 triangles, chromatic = 5)</option>
+                            </select>
+
+                            <div class="cl-grid-2">
+                                <div>
+                                    <label class="cl-label" for="colMethodSelect">Active method (trace)</label>
+                                    <select class="cl-select" id="colMethodSelect">
+                                        <option value="greedy">Greedy (fixed order)</option>
+                                        <option value="dsatur">DSATUR (saturation order)</option>
+                                        <option value="cp">CP (exact chromatic)</option>
+                                        <option value="sat">SAT (exact chromatic)</option>
+                                    </select>
+                                </div>
+                                <div id="colOrderWrap">
+                                    <label class="cl-label" for="colGreedyOrderSelect">Greedy vertex order</label>
+                                    <select class="cl-select" id="colGreedyOrderSelect">
+                                        <option value="interleaved">Interleaved [0,6,1,7,...]</option>
+                                        <option value="natural">Natural [0,1,2,...]</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="cl-btn-row">
+                                <button type="button" class="cl-btn cl-btn-primary" id="colSolveBtn">Solve Active</button>
+                                <button type="button" class="cl-btn" id="colRunAllBtn">Compare All 4 Methods</button>
+                            </div>
+                        </div>
+
+                        <!-- LP & MIP Controls -->
+                        <div class="cl-mode-controls" data-controls="lpmip" hidden>
+                            <label class="cl-label" for="lpPresetSelect">Model</label>
+                            <select class="cl-select" id="lpPresetSelect">
+                                <option value="wyndor">Two-Variable LP: Wyndor Glass (Optimum 36)</option>
+                                <option value="knapsack_mip">0-1 Knapsack: LP Relaxation vs Integer MIP</option>
+                                <option value="lp_infeasible">Infeasible LP (Farkas Certificate)</option>
+                                <option value="lp_unbounded">Unbounded LP (Recession Ray)</option>
+                                <option value="mip_iou">MIP: INFEASIBLE_OR_UNBOUNDED Example</option>
+                            </select>
+
+                            <div id="lpWyndorControls">
+                                <p class="cl-hint">Adjust Wyndor objective or plant hours to watch the optimal corner and dual prices move:</p>
+                                <div class="cl-grid-2">
+                                    <div>
+                                        <label class="cl-label" for="wyndorObjX">Profit x (doors)</label>
+                                        <input class="cl-input" type="number" id="wyndorObjX" value="3" step="1" min="0" max="20">
+                                    </div>
+                                    <div>
+                                        <label class="cl-label" for="wyndorObjY">Profit y (windows)</label>
+                                        <input class="cl-input" type="number" id="wyndorObjY" value="5" step="1" min="0" max="20">
+                                    </div>
+                                    <div>
+                                        <label class="cl-label" for="wyndorRhs1">Plant 1 cap (x &le;)</label>
+                                        <input class="cl-input" type="number" id="wyndorRhs1" value="4" step="1" min="1" max="20">
+                                    </div>
+                                    <div>
+                                        <label class="cl-label" for="wyndorRhs2">Plant 2 cap (2y &le;)</label>
+                                        <input class="cl-input" type="number" id="wyndorRhs2" value="12" step="1" min="2" max="24">
+                                    </div>
+                                </div>
+                                <div class="cl-row cl-row-tight">
+                                    <label class="cl-label" for="wyndorRhs3">Plant 3 cap (3x + 2y &le;)</label>
+                                    <input class="cl-input" type="number" id="wyndorRhs3" value="18" step="1" min="2" max="40">
+                                </div>
+                            </div>
+
+                            <div id="lpKnapsackControls" hidden>
+                                <div class="cl-row cl-row-between cl-row-tight">
+                                    <label class="cl-label" for="knapCapacity">Knapsack capacity</label>
+                                    <span class="cl-meta" id="knapCapVal">14</span>
+                                </div>
+                                <input class="cl-range" type="range" id="knapCapacity" min="5" max="25" step="1" value="14">
+                                <p class="cl-hint">Items: values [10, 13, 7, 8, 9], weights [5, 7, 4, 5, 6].</p>
+                            </div>
+
+                            <div class="cl-btn-row">
+                                <button type="button" class="cl-btn cl-btn-primary" id="lpSolveBtn">Solve</button>
+                                <button type="button" class="cl-btn" id="lpResetBtn">Reset Preset</button>
+                            </div>
+                        </div>
+
+                        <!-- Flows & Cuts Controls -->
+                        <div class="cl-mode-controls" data-controls="flows" hidden>
+                            <label class="cl-label" for="flowPresetSelect">Network Problem</label>
+                            <select class="cl-select" id="flowPresetSelect">
+                                <option value="maxflow_clrs">Max Flow &amp; Min Cut (CLRS Fig. 26.1, flow = 23)</option>
+                                <option value="bipartite">Bipartite Matching (5x5, Konig = 4)</option>
+                                <option value="min_cost_flow">Min-Cost Flow (OR-Tools 5-node, cost = 150)</option>
+                                <option value="linear_assignment">Linear Sum Assignment (4x4 workers, cost = 265)</option>
+                            </select>
+
+                            <div class="cl-row cl-row-tight" id="flowViewToggleWrap">
+                                <span class="cl-label">Graph view</span>
+                                <div class="cl-seg" role="group" aria-label="Flow graph display mode">
+                                    <button type="button" class="cl-seg-btn active" id="flowViewOriginalBtn" data-flow-view="flow">Flow / Capacity</button>
+                                    <button type="button" class="cl-seg-btn" id="flowViewResidualBtn" data-flow-view="residual">Residual Graph</button>
+                                </div>
+                            </div>
+
+                            <div class="cl-btn-row">
+                                <button type="button" class="cl-btn cl-btn-primary" id="flowSolveBtn">Solve</button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Model Before Solve Panel -->
+                    <section class="cl-panel" aria-labelledby="modelHeading">
+                        <div class="cl-panel-head">
+                            <h2 class="cl-h2" id="modelHeading">2. Model Before Solve</h2>
+                            <span class="cl-status-pill" id="solveStatusBadge">READY</span>
+                        </div>
+                        <p class="cl-model-english" id="modelPlainEnglish"></p>
+                        <dl class="cl-model-spec" id="modelSpecList"></dl>
+                    </section>
+
+                    <!-- Guided Exercises Panel -->
+                    <section class="cl-panel" aria-labelledby="exercisesHeading">
+                        <h2 class="cl-h2" id="exercisesHeading">3. Guided Exercises</h2>
+                        <div class="cl-exercise-list" id="exerciseList"></div>
+                    </section>
+                </aside>
+
+                <!-- Right Main Stage -->
+                <section class="cl-stage" aria-label="Solver visualization and results">
+                    <!-- Step Player Bar -->
+                    <section class="cl-panel cl-player-panel" aria-labelledby="playerHeading">
+                        <div class="cl-panel-head">
+                            <h2 class="cl-h2" id="playerHeading">Watch It Solve</h2>
+                            <span class="cl-meta" id="traceStepMeta">No trace loaded</span>
+                        </div>
+
+                        <div class="cl-player-controls">
+                            <button type="button" class="cl-btn cl-btn-small" id="btnStepStart" title="First step" aria-label="First step">|&lt;</button>
+                            <button type="button" class="cl-btn cl-btn-small" id="btnStepBack" title="Previous step" aria-label="Previous step">&lt;</button>
+                            <button type="button" class="cl-btn cl-btn-small cl-btn-primary" id="btnPlayPause" aria-label="Play or pause trace">Play</button>
+                            <button type="button" class="cl-btn cl-btn-small" id="btnStepFwd" title="Next step" aria-label="Next step">&gt;</button>
+                            <button type="button" class="cl-btn cl-btn-small" id="btnStepEnd" title="Final step" aria-label="Final step">&gt;|</button>
+
+                            <input class="cl-range cl-scrubber" type="range" id="traceScrubber" min="0" max="0" value="0" aria-label="Trace step scrubber">
+
+                            <label class="cl-speed-wrap" for="traceSpeed">
+                                <span class="cl-meta">Speed</span>
+                                <select class="cl-select cl-select-compact" id="traceSpeed" aria-label="Playback speed">
+                                    <option value="0.5">0.5x</option>
+                                    <option value="1" selected>1x</option>
+                                    <option value="2">2x</option>
+                                    <option value="4">4x</option>
+                                </select>
+                            </label>
+                        </div>
+
+                        <div class="cl-caption-box" id="traceCaptionBox">
+                            <span class="cl-step-kind" id="traceStepKind">ready</span>
+                            <p class="cl-caption-text" id="traceCaptionText">Choose an instance and click Solve to step through the solver's trace.</p>
+                        </div>
+
+                        <!-- Live Counters Strip -->
+                        <div class="cl-counters" id="liveCounters" aria-label="Live solver counters"></div>
+                    </section>
+
+                    <!-- Primary Visualization Area -->
+                    <section class="cl-panel cl-visual-panel" aria-labelledby="visualHeading">
+                        <div class="cl-panel-head">
+                            <h2 class="cl-h2" id="visualHeading">Solver State</h2>
+                            <span class="cl-meta" id="visualSubMeta">--</span>
+                        </div>
+                        <div id="visualStage" class="cl-visual-stage"></div>
+                    </section>
+
+                    <!-- Mode-Specific Secondary Panel (Comparison / AMO / CP-SAT bridge / Knapsack) -->
+                    <section class="cl-panel" id="secondaryPanel" aria-labelledby="secondaryHeading" hidden>
+                        <div class="cl-panel-head">
+                            <h2 class="cl-h2" id="secondaryHeading">Comparison</h2>
+                            <span class="cl-meta" id="secondaryMeta"></span>
+                        </div>
+                        <div id="secondaryContent"></div>
+                    </section>
+
+                    <!-- CP-SAT Bridge Callout (shown in SAT mode) -->
+                    <section class="cl-panel cl-bridge-panel" id="cpSatBridgePanel" aria-labelledby="cpSatBridgeHeading" hidden>
+                        <h2 class="cl-h2" id="cpSatBridgeHeading">Where CP and SAT Meet: CP-SAT</h2>
+                        <p class="cl-bridge-text">Modern solvers such as Google OR-Tools CP-SAT combine both worlds you just saw: you write a high-level CP model with integer variables, linear constraints, and global constraints like <code>AllDifferent</code>, and the solver runs it on top of a clause-learning SAT engine that learns conflict clauses as it searches. That is why the OR-Tools Python exports from CP, SAT, and Coloring modes all target <code>cp_model.CpModel()</code>.</p>
+                    </section>
+
+                    <!-- Certificate Panel -->
+                    <section class="cl-panel cl-cert-panel" aria-labelledby="certHeading">
+                        <div class="cl-panel-head">
+                            <h2 class="cl-h2" id="certHeading">Certificate &amp; Verification</h2>
+                            <span class="cl-status-pill" id="certBadge">--</span>
+                        </div>
+                        <p class="cl-cert-summary" id="certSummary">Run a solve to inspect the solver's verification certificate.</p>
+                        <ul class="cl-cert-checks" id="certChecksList"></ul>
+                        <div class="cl-cert-details" id="certDetails"></div>
+                    </section>
+
+                    <!-- Export Panel -->
+                    <section class="cl-panel cl-export-panel" aria-labelledby="exportHeading">
+                        <div class="cl-panel-head">
+                            <h2 class="cl-h2" id="exportHeading">Export Model (OR-Tools / DIMACS)</h2>
+                            <div class="cl-row cl-row-tight">
+                                <div class="cl-seg" id="exportFormatTabs" role="group" aria-label="Export format"></div>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnCopyExport">Copy</button>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnDownloadExport">Download</button>
+                            </div>
+                        </div>
+                        <p class="cl-hint" id="exportMeta">Generated locally from the current model for Google OR-Tools 9.x. Scripts are not executed in the browser.</p>
+                        <pre class="cl-code-pre"><code id="exportCode"></code></pre>
+                    </section>
+                </section>
+            </div>
+
+            <!-- Step-by-Step Algorithm Guide (Graph Clustering Style) -->
+            <details class="cl-panel cl-step-guide" id="algoStepGuide">
+                <summary class="cl-step-guide-summary">How each solver works, step by step</summary>
+                <div class="cl-step-guide-body">
+                    <p class="cl-step-intro">Every solver in this lab alternates between cheap logical deduction (propagation, pricing, or shortest-path updates) and structured search when deduction alone reaches a fixpoint.</p>
+
+                    <details class="cl-step-section" id="guide-cp">
+                        <summary class="cl-step-section-summary">Constraint Programming (CP) &amp; Regin's AllDifferent</summary>
+                        <div class="cl-step-section-body">
+                            <ol>
+                                <li>Each variable starts with a finite discrete domain (for example, digits 1 to 9 for an empty Sudoku cell).</li>
+                                <li>Propagate constraints until a fixpoint: remove any value from a domain that cannot participate in any valid tuple for a constraint.</li>
+                                <li>For <code>AllDifferent</code>, pairwise decomposition only reacts when a single variable becomes fixed. Regin's global propagator models variables and values as a bipartite graph, computes a maximum matching, and removes every edge that cannot belong to any maximum matching (detecting Hall sets such as two cells restricted to {3, 7} or three cells restricted to {1, 4, 8}).</li>
+                                <li>If a domain becomes empty, record a conflict and backtrack. If every variable has domain size 1, record a solution (and when optimizing, add a tighter objective bound).</li>
+                                <li>Otherwise, pick an unassigned variable (First-Fail picks the smallest domain), branch on a value, and repeat.</li>
+                            </ol>
+                        </div>
+                    </details>
+
+                    <details class="cl-step-section" id="guide-sat">
+                        <summary class="cl-step-section-summary">SAT: DPLL vs CDCL (1-UIP Conflict Learning)</summary>
+                        <div class="cl-step-section-body">
+                            <ol>
+                                <li>Write constraints in Conjunctive Normal Form (CNF): a conjunction of clauses, each a disjunction of positive or negative Boolean literals.</li>
+                                <li>Run unit propagation: whenever a clause has all literals false except one unassigned literal, force that literal true and record the clause as its reason on the trail.</li>
+                                <li>When no unit clause remains, pick an unassigned variable and make a decision at the next decision level.</li>
+                                <li>When a clause becomes all-false (a conflict): DPLL simply flips the most recent decision (chronological backtracking). CDCL traces the implication graph back to the first Unique Implication Point (1-UIP), learns a new conflict clause that forbids that dead-end combination, and backjumps directly to the asserting level.</li>
+                                <li>If a conflict occurs at decision level 0, the formula is unsatisfiable, and the sequence of learned clauses forms a Reverse Unit Propagation (RUP) proof certificate.</li>
+                            </ol>
+                        </div>
+                    </details>
+
+                    <details class="cl-step-section" id="guide-coloring">
+                        <summary class="cl-step-section-summary">Graph Coloring: Greedy, DSATUR, CP, and SAT</summary>
+                        <div class="cl-step-section-body">
+                            <ol>
+                                <li><strong>Greedy:</strong> visits vertices in a fixed order and assigns each vertex the smallest color not used by its already-colored neighbors. Fast, but sensitive to vertex order (on Crown 6+6, interleaved order uses 6 colors on a 2-colorable graph).</li>
+                                <li><strong>DSATUR:</strong> always colors the uncolored vertex with the highest saturation degree (most distinct colors among its neighbors), breaking ties by vertex degree. Still a heuristic upper bound, not a proof of optimality.</li>
+                                <li><strong>CP &amp; SAT exact coloring:</strong> test candidate color counts k = 1, 2, ... until a valid k-coloring exists. Because every smaller k was proved infeasible, the first feasible k is certified as the chromatic number.</li>
+                            </ol>
+                        </div>
+                    </details>
+
+                    <details class="cl-step-section" id="guide-lpmip">
+                        <summary class="cl-step-section-summary">Linear Programming (Simplex &amp; Duals) and MIP (Branch-and-Bound)</summary>
+                        <div class="cl-step-section-body">
+                            <ol>
+                                <li><strong>Simplex (LP):</strong> converts linear inequalities into standard form with slack variables. Phase I finds a basic feasible corner (or a Farkas infeasibility certificate); Phase II pivots along edges of the feasible polygon, choosing an entering variable with favorable reduced cost and a leaving variable by the minimum ratio test.</li>
+                                <li>At optimality, the reduced costs on slack variables yield the dual prices (shadow prices). Strong duality certifies optimality when primal objective equals dual objective and both primal and dual constraints hold.</li>
+                                <li><strong>Branch-and-Bound (MIP):</strong> solves the LP relaxation at the root node. If all integer variables take integer values, that node is an integer incumbent.</li>
+                                <li>Otherwise, pick a fractional integer variable (such as x_2 = 0.5 in 0-1 Knapsack) and create two child subproblems: x_2 &le; 0 and x_2 &ge; 1. Prune any child that is infeasible or whose LP bound cannot beat the best integer incumbent.</li>
+                            </ol>
+                        </div>
+                    </details>
+
+                    <details class="cl-step-section" id="guide-flows">
+                        <summary class="cl-step-section-summary">Network Flows: Augmenting Paths, Min Cut, Matching &amp; Potentials</summary>
+                        <div class="cl-step-section-body">
+                            <ol>
+                                <li><strong>Max Flow (Edmonds-Karp):</strong> builds the residual graph with forward capacity (capacity - flow) and backward capacity (flow). Repeatedly finds a shortest s-to-t augmenting path in the residual graph and pushes flow equal to its bottleneck capacity.</li>
+                                <li>When no s-to-t path exists in the residual graph, the set of vertices still reachable from s forms the source side of a minimum s-t cut whose capacity equals the total flow (Max-Flow Min-Cut Theorem).</li>
+                                <li><strong>Bipartite Matching:</strong> adds unit-capacity arcs from a super-source to left nodes and from right nodes to a super-sink. By Konig's theorem, the maximum matching size equals the minimum vertex cover size.</li>
+                                <li><strong>Min-Cost Flow &amp; Assignment:</strong> maintains node potentials pi(v) so reduced costs c_pi(u, v) = c(u, v) + pi(u) - pi(v) stay non-negative on residual arcs, pushing flow along shortest residual paths until all supply meets demand.</li>
+                            </ol>
+                        </div>
+                    </details>
+                </div>
+            </details>
+
+            <!-- Glossary Fold -->
+            <details class="cl-panel cl-glossary" id="glossaryPanel">
+                <summary class="cl-step-guide-summary">Glossary of Optimization &amp; Constraint Terms</summary>
+                <div class="cl-glossary-body">
+                    <label class="cl-label" for="glossaryFilter">Filter terms</label>
+                    <input class="cl-input cl-glossary-filter" type="search" id="glossaryFilter" placeholder="Filter glossary (e.g. dual, fixpoint, clause, certificate)...">
+                    <dl class="cl-glossary-list" id="glossaryList"></dl>
+                </div>
+            </details>
+
+            <!-- Short Scope Notice (Low-consequence teaching tool, no .disclaimer-card) -->
+            <p class="disclaimer">
+                <strong>Constraint Lab is a teaching solver for small instances and says nothing about the speed of production solvers.</strong>
+                The bundled WebAssembly engine trades throughput for readable step traces and verification certificates; timings and node counts here do not benchmark OR-Tools, Gurobi, HiGHS, or MiniSat. Heuristic graph colorings (Greedy, DSATUR) report valid upper bounds rather than proved chromatic numbers, LP relaxations do not guarantee integer optimality by rounding, and exported Python or DIMACS scripts are generated locally for your own environment and are not executed in this page. Everything runs locally in your browser with no network calls after page load. Provided as-is, without warranty, and used at your own risk. The <a href="../tools.html#siteDisclaimer">site-wide notice</a> carries the full terms.
+            </p>
+
+            <div class="cl-row">
+                <button type="button" class="cl-btn" id="viewLicensesBtn">View Licenses</button>
+            </div>
+
+            <dialog class="cl-dialog" id="licensesDialog" aria-labelledby="licensesTitle">
+                <div class="cl-row cl-row-between">
+                    <h2 class="cl-h2" id="licensesTitle">Attributions &amp; Licenses</h2>
+                    <button type="button" class="cl-btn cl-btn-small" id="closeLicensesBtn">Close</button>
+                </div>
+
+                <h3 class="cl-h3">Constraint Lab Engine (WASM)</h3>
+                <p>Copyright Jesse Anderson, all rights reserved. Licensed for use on tools.jesse-anderson.net only. Not covered by this repository's GPL-3.0 license. <a href="../js/constraint_lab/WASM/LICENSE.txt">Read the terms</a>.</p>
+                <p id="engineBuildMeta"></p>
+
+                <h3 class="cl-h3">wasm-bindgen</h3>
+                <p>JavaScript loader glue generated by wasm-bindgen. Dual-licensed under MIT and Apache-2.0.</p>
+
+                <h3 class="cl-h3">SATLIB Uniform Random 3-SAT Samples</h3>
+                <p>Bundled DIMACS benchmarks (<code>uf20-01.cnf</code>, <code>uuf50-01.cnf</code>) from SATLIB (Holger H. Hoos and Thomas Stutzle, 2000), University of British Columbia.</p>
+
+                <h3 class="cl-h3">Reference Models</h3>
+                <p>Wyndor Glass LP (Hillier &amp; Lieberman), CLRS Fig. 26.1 max-flow network (Cormen et al.), Inkala 2012 Sudoku puzzle, Wikipedia Sudoku example, and standard OR-Tools textbook flow/assignment models.</p>
+
+                <h3 class="cl-h3">Tools Hub</h3>
+                <p>This page, its stylesheet, and its JavaScript modules are licensed under GPL-3.0. <a href="https://github.com/jesse-anderson/Tools/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">View License</a>.</p>
+            </dialog>
+        </main>
+
+        <footer data-footer></footer>
+    </div>
+
+    <script src="../js/shared.js"></script>
+    <script type="module" src="../js/footer.js"></script>
+    <script type="module" src="../js/constraint_lab/main.js"></script>
+</body>
+</html>
