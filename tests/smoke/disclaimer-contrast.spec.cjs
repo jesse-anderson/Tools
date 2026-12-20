@@ -95,6 +95,7 @@ const TOOLS_WITH_DISCLAIMER_HEADINGS = [
   'lamport-timestamps',
   'graph-playground',
   'graph-clustering',
+  'constraint-lab',
   'markdown-preview',
   'productivity-timer',
   'token-throughput-visualizer',
