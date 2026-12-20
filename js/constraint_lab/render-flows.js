@@ -258,7 +258,7 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
         const chosenSet = new Set(
             arcFlows.filter((a) => a.flow > 0).map((a) => `${a.from}->${a.to}`)
         );
-        const costMap = new Map((model.costs || []).map((c) => [`${c.worker}->${c.task}`, c.cost]));
+        const costMap = new Map((model.arcs || []).map((c) => [`${c.worker}->${c.task}`, c.cost]));
         const table = el('table', { className: 'cl-matrix-table', 'aria-label': 'Linear sum assignment cost matrix' });
         table.appendChild(el('thead', {}, el('tr', {}, [
             el('th', { text: 'Worker \\ Task' }),

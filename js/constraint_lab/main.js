@@ -1006,7 +1006,7 @@ async function solveFlowsMode() {
         const built = await engine.buildMinCostFlowPreset();
         model = built.model;
         english = 'Ship 20 units of supply from n0 to demand sinks n3 (-5) and n4 (-15) across capacitated arcs at minimum total shipping cost.';
-        varsDesc = `${model.arcs.length} arc flows across ${model.nodes.length} nodes`;
+        varsDesc = `${model.arcs.length} arc flows across ${Object.keys(model.supplies || {}).length} nodes`;
         consDesc = 'Node supply/demand balance and arc capacity limits';
         objDesc = 'Minimize sum of unitCost * flow (certified by node potentials and reduced costs)';
         [res, pyCode] = await Promise.all([
@@ -1017,7 +1017,7 @@ async function solveFlowsMode() {
         const built = await engine.buildLinearSumAssignmentPreset();
         model = built.model;
         english = 'Assign four workers (alice, bob, carol, dave) to four distinct tasks (design, backend, testing, docs) minimizing total assignment cost.';
-        varsDesc = `${model.costs.length} worker-task pairs`;
+        varsDesc = `${(model.arcs || []).length} worker-task pairs`;
         consDesc = 'Exact one-to-one bijection between 4 workers and 4 tasks';
         objDesc = 'Minimize total assignment cost (certified by worker/task dual potentials)';
         [res, pyCode] = await Promise.all([
