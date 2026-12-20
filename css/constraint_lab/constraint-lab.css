@@ -410,6 +410,29 @@
     color: var(--text-primary);
 }
 
+.cl-status-refresher {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    font-size: 0.79rem;
+    color: var(--text-secondary);
+}
+
+.cl-refresher-label {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.cl-refresher-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
 /* Mode Tabs */
 .cl-tabs {
     display: flex;

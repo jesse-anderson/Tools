@@ -119,6 +119,13 @@ Last Updated: December 2026
                         <tbody id="problemMapBody"></tbody>
                     </table>
                 </div>
+                <div class="cl-status-refresher" aria-label="Solver status meanings">
+                    <span class="cl-refresher-label">Solver statuses (OR-Tools convention):</span>
+                    <span class="cl-refresher-item"><span class="cl-status-pill is-ok">OPTIMAL</span> best found and proved</span>
+                    <span class="cl-refresher-item"><span class="cl-status-pill is-info">FEASIBLE</span> valid solution, optimality not proved</span>
+                    <span class="cl-refresher-item"><span class="cl-status-pill is-bad">INFEASIBLE</span> proved no solution exists</span>
+                    <span class="cl-refresher-item"><span class="cl-status-pill is-warn">UNKNOWN</span> budget reached before proof</span>
+                </div>
             </section>
 
             <!-- Mode Navigation Tabs -->
@@ -461,6 +468,7 @@ Last Updated: December 2026
                             </div>
                         </div>
                         <p class="cl-hint" id="exportMeta">Generated locally from the current model for Google OR-Tools 9.x. Scripts are not executed in the browser.</p>
+                        <p class="cl-hint" id="exportApiNote">CP-SAT exports use the CamelCase Python API (<code>NewIntVar</code>, <code>AddAllDifferent</code>), which runs on OR-Tools 9.x (including 9.15). Recent OR-Tools docs also show snake_case aliases (<code>new_int_var</code>, <code>add_all_different</code>); both names work.</p>
                         <pre class="cl-code-pre"><code id="exportCode"></code></pre>
                     </section>
                 </section>
