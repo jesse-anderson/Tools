@@ -40,17 +40,26 @@ jobs:
       # picker cannot place, runs everything. So does the schedule and a manual
       # run. Only a whole-suite run is worth spreading over several runners: a
       # handful of specs finishes sooner on one runner than four cold ones.
+      #
+      # A push diffs against where the branch left main, not against the branch's
+      # own previous tip. github.event.before is that previous tip, so on a
+      # branch pushed more than once it covers only the last push: push one
+      # changes tool A, push two changes tool B, and the check on the tip, which
+      # is the one main's protection accepts, would have run only B's specs.
+      # Diffing from the merge base covers the whole branch, every time.
       - name: Pick the specs to run
         id: pick
         working-directory: tests/smoke
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           SPECS=ALL
           BASE=""
-          if [ "$EVENT" = "push" ]; then BASE="$BEFORE"; fi
+          if [ "$EVENT" = "push" ]; then
+            git fetch --no-tags -q origin main 2>/dev/null || true
+            BASE=$(git merge-base FETCH_HEAD "$GITHUB_SHA" 2>/dev/null || true)
+          fi
           if [ "$EVENT" = "pull_request" ]; then BASE="$PR_BASE"; fi
           if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             SPECS=$(git diff --name-only "$BASE" "$GITHUB_SHA" | node select-specs.cjs)
