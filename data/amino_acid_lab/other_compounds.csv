@@ -1,0 +1,133 @@
+source_key,food,detail,state,compound,value,unit,basis,n,spread_type,spread,measured_absence,note
+wu2020,Beef chuck,cut,raw,crude_protein,680,mg/g,dry,,,,false,
+wu2020,Beef chuck,cut,raw,taurine,2.34,mg/g,dry,,,,false,
+wu2020,Beef chuck,cut,raw,carnosine,15.2,mg/g,dry,,,,false,
+wu2020,Beef chuck,cut,raw,anserine,2.79,mg/g,dry,,,,false,
+wu2020,Beef chuck,cut,raw,creatine,9.60,mg/g,dry,,,,false,
+wu2020,Beef chuck,cut,raw,hydroxyproline,1.73,mg/g,dry,,,,false,
+wu2020,Beef chuck,cut,raw,beta_alanine,0.453,mg/g,dry,,,,false,free beta-alanine and not carnosine-derived
+wu2020,Beef chuck,cut,raw,glycine,31.0,mg/g,dry,,,,false,
+wu2020,Beef round,cut,raw,crude_protein,721,mg/g,dry,,,,false,
+wu2020,Beef round,cut,raw,taurine,2.78,mg/g,dry,,,,false,
+wu2020,Beef round,cut,raw,carnosine,21.4,mg/g,dry,,,,false,
+wu2020,Beef round,cut,raw,anserine,3.25,mg/g,dry,,,,false,
+wu2020,Beef round,cut,raw,creatine,10.2,mg/g,dry,,,,false,
+wu2020,Beef round,cut,raw,hydroxyproline,1.74,mg/g,dry,,,,false,
+wu2020,Beef round,cut,raw,beta_alanine,0.615,mg/g,dry,,,,false,free beta-alanine and not carnosine-derived
+wu2020,Beef round,cut,raw,glycine,33.3,mg/g,dry,,,,false,
+wu2020,Beef loin,cut,raw,crude_protein,734,mg/g,dry,,,,false,
+wu2020,Beef loin,cut,raw,taurine,2.92,mg/g,dry,,,,false,
+wu2020,Beef loin,cut,raw,carnosine,24.2,mg/g,dry,,,,false,
+wu2020,Beef loin,cut,raw,anserine,3.66,mg/g,dry,,,,false,
+wu2020,Beef loin,cut,raw,creatine,10.5,mg/g,dry,,,,false,
+wu2020,Beef loin,cut,raw,hydroxyproline,1.77,mg/g,dry,,,,false,
+wu2020,Beef loin,cut,raw,beta_alanine,0.712,mg/g,dry,,,,false,free beta-alanine and not carnosine-derived
+wu2020,Beef loin,cut,raw,glycine,33.7,mg/g,dry,,,,false,
+wu2020,Corn,,raw,crude_protein,101,mg/g,dry,,,,false,
+wu2020,Corn,,raw,taurine,0.00,mg/g,dry,,,,true,
+wu2020,Corn,,raw,carnosine,0.00,mg/g,dry,,,,true,
+wu2020,Corn,,raw,anserine,0.00,mg/g,dry,,,,true,
+wu2020,Corn,,raw,creatine,0.00,mg/g,dry,,,,true,
+wu2020,Corn,,raw,hydroxyproline,0.04,mg/g,dry,,,,false,
+wu2020,Corn,,raw,beta_alanine,0.010,mg/g,dry,,,,false,
+wu2020,Corn,,raw,glycine,4.43,mg/g,dry,,,,false,
+wu2020,Potato,,raw,crude_protein,98.4,mg/g,dry,,,,false,
+wu2020,Potato,,raw,taurine,0.00,mg/g,dry,,,,true,
+wu2020,Potato,,raw,carnosine,0.00,mg/g,dry,,,,true,
+wu2020,Potato,,raw,anserine,0.00,mg/g,dry,,,,true,
+wu2020,Potato,,raw,creatine,0.00,mg/g,dry,,,,true,
+wu2020,Potato,,raw,hydroxyproline,0.08,mg/g,dry,,,,false,
+wu2020,Potato,,raw,beta_alanine,0.046,mg/g,dry,,,,false,
+wu2020,Potato,,raw,glycine,2.74,mg/g,dry,,,,false,
+wu2020,Soybean,,raw,crude_protein,446,mg/g,dry,,,,false,
+wu2020,Soybean,,raw,taurine,0.00,mg/g,dry,,,,true,
+wu2020,Soybean,,raw,carnosine,0.00,mg/g,dry,,,,true,
+wu2020,Soybean,,raw,anserine,0.00,mg/g,dry,,,,true,
+wu2020,Soybean,,raw,creatine,0.00,mg/g,dry,,,,true,
+wu2020,Soybean,,raw,hydroxyproline,0.78,mg/g,dry,,,,false,
+wu2020,Soybean,,raw,beta_alanine,0.069,mg/g,dry,,,,false,
+wu2020,Soybean,,raw,glycine,24.0,mg/g,dry,,,,false,
+wu2020,Wheat flour,,raw,crude_protein,134,mg/g,dry,,,,false,
+wu2020,Wheat flour,,raw,taurine,0.00,mg/g,dry,,,,true,
+wu2020,Wheat flour,,raw,carnosine,0.00,mg/g,dry,,,,true,
+wu2020,Wheat flour,,raw,anserine,0.00,mg/g,dry,,,,true,
+wu2020,Wheat flour,,raw,creatine,0.00,mg/g,dry,,,,true,
+wu2020,Wheat flour,,raw,hydroxyproline,0.43,mg/g,dry,,,,false,
+wu2020,Wheat flour,,raw,beta_alanine,0.0040,mg/g,dry,,,,false,
+wu2020,Wheat flour,,raw,glycine,6.31,mg/g,dry,,,,false,
+wu2020,White rice,,raw,crude_protein,82.5,mg/g,dry,,,,false,
+wu2020,White rice,,raw,taurine,0.00,mg/g,dry,,,,true,
+wu2020,White rice,,raw,carnosine,0.00,mg/g,dry,,,,true,
+wu2020,White rice,,raw,anserine,0.00,mg/g,dry,,,,true,
+wu2020,White rice,,raw,creatine,0.00,mg/g,dry,,,,true,
+wu2020,White rice,,raw,hydroxyproline,0.04,mg/g,dry,,,,false,
+wu2020,White rice,,raw,beta_alanine,0.0024,mg/g,dry,,,,false,
+wu2020,White rice,,raw,glycine,3.95,mg/g,dry,,,,false,
+laidlaw1990,Chicken,light meat,raw,taurine,18,mg/100g,fresh,6,sem,3,false,free taurine only
+laidlaw1990,Chicken,light meat,broiled,taurine,15,mg/100g,fresh,6,sem,4,false,free taurine only
+laidlaw1990,Chicken,dark meat,raw,taurine,169,mg/100g,fresh,6,sem,37,false,free taurine only
+laidlaw1990,Chicken,dark meat,broiled,taurine,199,mg/100g,fresh,6,sem,27,false,free taurine only
+laidlaw1990,Turkey,light meat,raw,taurine,30,mg/100g,fresh,6,sem,7,false,free taurine only
+laidlaw1990,Turkey,light meat,roasted,taurine,11,mg/100g,fresh,7,sem,1,false,free taurine only
+laidlaw1990,Turkey,dark meat,raw,taurine,306,mg/100g,fresh,8,sem,69,false,free taurine only
+laidlaw1990,Turkey,dark meat,roasted,taurine,299,mg/100g,fresh,7,sem,52,false,free taurine only
+laidlaw1990,Beef,,raw,taurine,43,mg/100g,fresh,5,sem,8,false,free taurine only
+laidlaw1990,Beef,,broiled,taurine,38,mg/100g,fresh,9,sem,10,false,free taurine only
+laidlaw1990,Veal,,raw,taurine,40,mg/100g,fresh,5,sem,13,false,free taurine only
+laidlaw1990,Veal,,broiled,taurine,47,mg/100g,fresh,6,sem,10,false,free taurine only
+laidlaw1990,Pork,loin,raw,taurine,61,mg/100g,fresh,6,sem,11,false,free taurine only
+laidlaw1990,Pork,loin,roasted,taurine,57,mg/100g,fresh,5,sem,12,false,free taurine only
+laidlaw1990,Ham,picnic,baked,taurine,50,mg/100g,fresh,7,sem,6,false,free taurine only
+laidlaw1990,Salami,cotto beef,cured,taurine,59,mg/100g,fresh,6,sem,8,false,free taurine only
+laidlaw1990,Bologna,pork and beef,cured,taurine,31,mg/100g,fresh,6,sem,4,false,free taurine only
+laidlaw1990,Bologna,turkey,cured,taurine,123,mg/100g,fresh,6,sem,5,false,free taurine only
+laidlaw1990,Tuna,albacore,canned,taurine,42,mg/100g,fresh,6,sem,13,false,free taurine only
+laidlaw1990,Tuna,chunk light,canned,taurine,39,mg/100g,fresh,3,sem,13,false,free taurine only
+laidlaw1990,White fish,,raw,taurine,151,mg/100g,fresh,4,sem,23,false,free taurine only
+laidlaw1990,White fish,,cooked,taurine,172,mg/100g,fresh,9,sem,54,false,free taurine only
+laidlaw1990,Shrimp,small,cooked,taurine,11,mg/100g,fresh,8,sem,1,false,free taurine only
+laidlaw1990,Shrimp,medium,raw,taurine,39,mg/100g,fresh,3,sem,13,false,free taurine only
+laidlaw1990,Oyster,,raw,taurine,396,mg/100g,fresh,3,sem,29,false,free taurine only
+laidlaw1990,Clam,,raw,taurine,520,mg/100g,fresh,3,sem,97,false,free taurine only
+laidlaw1990,Mussel,,raw,taurine,655,mg/100g,fresh,3,sem,72,false,free taurine only
+laidlaw1990,Scallop,,raw,taurine,827,mg/100g,fresh,3,sem,15,false,free taurine only
+laidlaw1990,Squid,,raw,taurine,356,mg/100g,fresh,3,sem,95,false,free taurine only
+laidlaw1990,Milk,whole 3.5% fat,raw,taurine,2.4,mg/100ml,fresh,11,sem,0.3,false,free taurine only; per 100 ml
+laidlaw1990,Milk,2% fat,raw,taurine,2.3,mg/100ml,fresh,12,sem,0.2,false,free taurine only; per 100 ml
+laidlaw1990,Milk,non-fat,raw,taurine,2.5,mg/100ml,fresh,9,sem,0.3,false,free taurine only; per 100 ml
+laidlaw1990,Milk,non-fat dried,dried,taurine,7.0,mg/100ml,fresh,1,,,false,free taurine only; single sample; per 100 ml
+laidlaw1990,Yogurt,low-fat plain,,taurine,3.3,mg/100ml,fresh,2,sem,0.5,false,free taurine only; per 100 ml
+laidlaw1990,Yogurt,low-fat peach,,taurine,7.8,mg/100ml,fresh,2,sem,0.9,false,free taurine only; per 100 ml
+laidlaw1990,Ice cream,vanilla,,taurine,1.9,mg/100ml,fresh,1,,,false,free taurine only; single sample; per 100 ml
+laidlaw1990,Cheese,cheddar,,taurine,,mg/100g,fresh,,,,true,not detected
+laidlaw1990,Cheese,Swiss,,taurine,,mg/100g,fresh,,,,true,not detected
+purchas2004,Lamb,longissimus lumborum,raw,taurine,57.3,mg/100g,fresh,8,rsd,17.6,false,
+purchas2004,Lamb,longissimus lumborum,raw,carnosine,458,mg/100g,fresh,8,rsd,65,false,
+purchas2004,Lamb,longissimus lumborum,raw,coenzyme_q10,1.87,mg/100g,fresh,8,rsd,0.48,false,
+purchas2004,Lamb,longissimus lumborum,raw,creatine,489,mg/100g,fresh,8,rsd,18,false,
+purchas2004,Lamb,longissimus lumborum,raw,creatinine,3.86,mg/100g,fresh,8,rsd,0.35,false,
+purchas2004,Lamb,biceps femoris,raw,taurine,138.5,mg/100g,fresh,8,rsd,17.6,false,
+purchas2004,Lamb,biceps femoris,raw,carnosine,380,mg/100g,fresh,8,rsd,65,false,
+purchas2004,Lamb,biceps femoris,raw,coenzyme_q10,3.05,mg/100g,fresh,8,rsd,0.48,false,
+purchas2004,Lamb,biceps femoris,raw,creatine,468,mg/100g,fresh,8,rsd,18,false,
+purchas2004,Lamb,biceps femoris,raw,creatinine,3.67,mg/100g,fresh,8,rsd,0.35,false,
+purchas2004,Lamb,gluteus medius,raw,taurine,116.2,mg/100g,fresh,8,rsd,17.6,false,
+purchas2004,Lamb,gluteus medius,raw,carnosine,430,mg/100g,fresh,8,rsd,65,false,
+purchas2004,Lamb,gluteus medius,raw,coenzyme_q10,2.48,mg/100g,fresh,8,rsd,0.48,false,
+purchas2004,Lamb,gluteus medius,raw,creatine,472,mg/100g,fresh,8,rsd,18,false,
+purchas2004,Lamb,gluteus medius,raw,creatinine,4.18,mg/100g,fresh,8,rsd,0.35,false,
+purchas2004,Lamb,psoas major,raw,taurine,151.5,mg/100g,fresh,8,rsd,17.6,false,
+purchas2004,Lamb,psoas major,raw,carnosine,346,mg/100g,fresh,8,rsd,65,false,
+purchas2004,Lamb,psoas major,raw,coenzyme_q10,2.45,mg/100g,fresh,8,rsd,0.48,false,
+purchas2004,Lamb,psoas major,raw,creatine,511,mg/100g,fresh,8,rsd,18,false,
+purchas2004,Lamb,psoas major,raw,creatinine,4.00,mg/100g,fresh,8,rsd,0.35,false,
+purchas2004,Lamb,quadriceps femoris,raw,taurine,160.6,mg/100g,fresh,8,rsd,17.6,false,
+purchas2004,Lamb,quadriceps femoris,raw,carnosine,317,mg/100g,fresh,8,rsd,65,false,
+purchas2004,Lamb,quadriceps femoris,raw,coenzyme_q10,2.40,mg/100g,fresh,8,rsd,0.48,false,
+purchas2004,Lamb,quadriceps femoris,raw,creatine,456,mg/100g,fresh,8,rsd,18,false,
+purchas2004,Lamb,quadriceps femoris,raw,creatinine,3.02,mg/100g,fresh,8,rsd,0.35,false,
+purchas2004,Lamb,semimembranosus,raw,taurine,99.8,mg/100g,fresh,8,rsd,17.6,false,
+purchas2004,Lamb,semimembranosus,raw,carnosine,470,mg/100g,fresh,8,rsd,65,false,
+purchas2004,Lamb,semimembranosus,raw,coenzyme_q10,2.63,mg/100g,fresh,8,rsd,0.48,false,
+purchas2004,Lamb,semimembranosus,raw,creatine,464,mg/100g,fresh,8,rsd,18,false,
+purchas2004,Lamb,semimembranosus,raw,creatinine,4.08,mg/100g,fresh,8,rsd,0.35,false,

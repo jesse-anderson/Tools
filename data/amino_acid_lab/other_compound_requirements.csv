@@ -1,0 +1,7 @@
+source_key,compound,value_per_day_mg,value_per_kg_mg,body_weight_kg,status,note
+wu2020,taurine,75,1.07,70,authors_estimate,not a WHO or FAO requirement
+wu2020,glycine,10100,144,70,authors_estimate,not a WHO or FAO requirement
+wu2020,creatine,1700,24.3,70,authors_estimate,not a WHO or FAO requirement
+wu2020,carnosine,606,8.66,70,authors_estimate,not a WHO or FAO requirement
+wu2020,anserine,,,70,not_established,no requirement proposed
+wu2020,hydroxyproline,,,70,unknown,no requirement proposed

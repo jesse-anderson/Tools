@@ -1,0 +1,14 @@
+source_key,food,detail,compound,factor_type,value,unit,method,scope_limit
+purchas2004,Lamb,longissimus lumborum,taurine,retention,54.7,percent,cooked 90 min at 70 C,slow moist cooking of lamb only
+purchas2004,Lamb,semimembranosus,taurine,retention,48.6,percent,cooked 90 min at 70 C,slow moist cooking of lamb only
+purchas2004,Lamb,longissimus lumborum,carnosine,retention,75.5,percent,cooked 90 min at 70 C,slow moist cooking of lamb only
+purchas2004,Lamb,semimembranosus,carnosine,retention,60.8,percent,cooked 90 min at 70 C,slow moist cooking of lamb only
+purchas2004,Lamb,longissimus lumborum,creatine,retention,57.2,percent,cooked 90 min at 70 C,slow moist cooking of lamb only
+purchas2004,Lamb,semimembranosus,creatine,retention,54.1,percent,cooked 90 min at 70 C,slow moist cooking of lamb only
+purchas2004,Lamb,longissimus lumborum,creatinine,retention,478,percent,cooked 90 min at 70 C,rises as creatine falls; mechanism check not a nutrient gain
+purchas2004,Lamb,semimembranosus,creatinine,retention,413,percent,cooked 90 min at 70 C,rises as creatine falls; mechanism check not a nutrient gain
+purchas2004,Lamb,longissimus lumborum,coenzyme_q10,retention,126.5,percent,cooked 90 min at 70 C,above 100 percent is an extraction artifact named by the authors
+purchas2004,Lamb,semimembranosus,coenzyme_q10,retention,122.4,percent,cooked 90 min at 70 C,above 100 percent is an extraction artifact named by the authors
+purchas2004,Lamb,longissimus lumborum,,cooking_loss,31.5,percent,cooked 90 min at 70 C,SD 1.3; yield fraction 0.685
+purchas2004,Lamb,semimembranosus,,cooking_loss,37.4,percent,cooked 90 min at 70 C,SD 1.2; yield fraction 0.626
+purchas2004,Lamb,cooking juices,,dry_matter,5.55,percent,four samples tested,SD 0.05; about 2 percent of initial weight
