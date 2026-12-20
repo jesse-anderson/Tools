@@ -1,0 +1,331 @@
+// Loads Constraint Lab reference data and holds presets, model descriptions,
+// deterministic graph layouts, guided exercises, and glossary definitions.
+
+let anchorsCache = null;
+const satlibCache = new Map();
+
+export async function loadAnchors() {
+    if (anchorsCache) return anchorsCache;
+    const url = new URL('../../data/constraint_lab/anchors.json', import.meta.url);
+    const resp = await fetch(url.href);
+    if (!resp.ok) throw new Error(`Failed to load anchors.json (${resp.status})`);
+    anchorsCache = await resp.json();
+    return anchorsCache;
+}
+
+export async function loadSatlibFile(filename) {
+    if (satlibCache.has(filename)) return satlibCache.get(filename);
+    const url = new URL(`../../data/constraint_lab/${filename}`, import.meta.url);
+    const resp = await fetch(url.href);
+    if (!resp.ok) throw new Error(`Failed to load ${filename} (${resp.status})`);
+    const text = await resp.text();
+    satlibCache.set(filename, text);
+    return text;
+}
+
+// Parse basic DIMACS header and clause count, stopping at '%' trailer per SATLIB convention.
+export function summarizeDimacs(text) {
+    const lines = String(text || '').split(/\r?\n/);
+    let numVars = 0;
+    let headerClauses = 0;
+    const clauses = [];
+    let current = [];
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('c')) continue;
+        if (line.startsWith('%')) break;
+        if (line.startsWith('p')) {
+            const parts = line.split(/\s+/);
+            numVars = Number(parts[2]) || 0;
+            headerClauses = Number(parts[3]) || 0;
+            continue;
+        }
+        for (const tok of line.split(/\s+/)) {
+            const val = Number(tok);
+            if (!Number.isInteger(val)) continue;
+            if (val === 0) {
+                if (current.length > 0) {
+                    clauses.push(current);
+                    current = [];
+                }
+            } else {
+                current.push(val);
+            }
+        }
+    }
+    if (current.length > 0) clauses.push(current);
+    return { numVars, headerClauses, clauses, clauseCount: clauses.length };
+}
+
+export const PROBLEM_MAP = [
+    {
+        mode: 'cp',
+        shape: 'Discrete choices under rich rules',
+        paradigm: 'Constraint Programming (CP)',
+        example: 'Sudoku, N-Queens, Worker Assignment',
+        output: 'Assignment + domain/constraint checks (and optimal bound if optimizing)'
+    },
+    {
+        mode: 'sat',
+        shape: 'Yes/No Boolean logic in clauses',
+        paradigm: 'SAT (CDCL & DPLL)',
+        example: 'Pigeonhole PHP(4,3), 8-Queens CNF, SATLIB 3-SAT',
+        output: 'Truth assignment (SAT) or RUP refutation proof (UNSAT)'
+    },
+    {
+        mode: 'coloring',
+        shape: 'Same graph, four solver paradigms',
+        paradigm: 'Heuristics vs Exact (Greedy, DSATUR, CP, SAT)',
+        example: 'Crown 6+6, Grotzsch (triangle-free), Petersen',
+        output: 'Upper bound (heuristics) vs proved chromatic number (CP/SAT)'
+    },
+    {
+        mode: 'lpmip',
+        shape: 'Linear costs over continuous or integer quantities',
+        paradigm: 'Linear & Mixed-Integer Programming (LP / MIP)',
+        example: 'Wyndor 2-var LP, 0-1 Knapsack (LP vs round-down vs MIP)',
+        output: 'Primal values, dual prices, strong-duality check, or branch-and-bound proof'
+    },
+    {
+        mode: 'flows',
+        shape: 'Capacitated networks, matchings, and assignment',
+        paradigm: 'Network Flows & Cuts',
+        example: 'CLRS Max Flow/Min Cut, Bipartite Matching, Min-Cost Flow',
+        output: 'Arc flows + equal-capacity min cut, Konig cover, or node potentials'
+    }
+];
+
+export const MODE_EXERCISES = {
+    cp: [
+        {
+            id: 'cp-inkala-regin',
+            title: 'Global AllDifferent vs pairwise on Inkala 2012',
+            change: 'Switch AllDifferent from Pairwise to Global (Regin) on Inkala 2012 Sudoku, or click Compare.',
+            watch: 'Watch search nodes drop from 1,851 (pairwise) to 59 (Regin matching) and Regin prunings climb.',
+            action: { mode: 'cp', preset: 'sudoku_inkala', compare: 'alldiff' }
+        },
+        {
+            id: 'cp-nqueens-ordering',
+            title: 'Variable ordering on 8-Queens',
+            change: 'Switch Variable Ordering between Input Order and First-Fail (smallest domain first) on 8-Queens.',
+            watch: 'Watch search nodes and backtracks change as First-Fail detects tight rows earlier.',
+            action: { mode: 'cp', preset: 'nqueens', n: 8, compare: 'ordering' }
+        },
+        {
+            id: 'cp-worker-bound',
+            title: 'Bound tightening on Worker Assignment',
+            change: 'Load Worker Task Assignment and step through incumbent updates.',
+            watch: 'Watch the incumbent cost tighten from the first feasible assignment down to the optimal cost of 13.',
+            action: { mode: 'cp', preset: 'worker_assignment' }
+        }
+    ],
+    sat: [
+        {
+            id: 'sat-cdcl-dpll',
+            title: 'Clause learning: CDCL vs DPLL on uuf50-01.cnf',
+            change: 'Load SATLIB uuf50-01.cnf (UNSAT) and compare CDCL against DPLL.',
+            watch: 'Watch conflicts and decisions: CDCL learns 1-UIP clauses to prune repeated dead ends while DPLL backtracks chronologically.',
+            action: { mode: 'sat', preset: 'satlib_uuf50', compare: 'cdcl_dpll' }
+        },
+        {
+            id: 'sat-php-graph',
+            title: 'Implication graph & RUP proof on PHP(4,3)',
+            change: 'Load Pigeonhole PHP(4,3) with CDCL and step to a conflict step.',
+            watch: 'Inspect the implication graph from decision literals to CONFLICT, then see the learned 1-UIP clause and final verified RUP proof.',
+            action: { mode: 'sat', preset: 'php43', algorithm: 'cdcl' }
+        },
+        {
+            id: 'sat-amo-8queens',
+            title: 'At-Most-One encoding tradeoffs on 8-Queens',
+            change: 'Compare Pairwise, Sequential Counter (Sinz 2005), and Bitwise encodings in the AMO panel.',
+            watch: 'Watch auxiliary variable count vs clause count and how each encoding affects propagations and conflicts.',
+            action: { mode: 'sat', preset: 'nqueens8', compare: 'amo' }
+        }
+    ],
+    coloring: [
+        {
+            id: 'col-crown-order',
+            title: 'Why greedy order can fail badly (Crown 6+6)',
+            change: 'Select Crown 6+6 and run Greedy in interleaved order [0,6,1,7,...] vs DSATUR, CP, and SAT.',
+            watch: 'Watch Greedy use 6 colors on a 2-colorable bipartite graph, while DSATUR, CP, and SAT all find 2.',
+            action: { mode: 'coloring', preset: 'crown', runAll: true, greedyOrder: 'interleaved' }
+        },
+        {
+            id: 'col-grotzsch',
+            title: 'Triangle-free does not mean 3-colorable (Grotzsch)',
+            change: 'Select Grotzsch (Mycielski 4) and run all four methods.',
+            watch: 'Watch CP and SAT prove chromatic number = 4 even though the graph has 0 triangles.',
+            action: { mode: 'coloring', preset: 'grotzsch', runAll: true }
+        }
+    ],
+    lpmip: [
+        {
+            id: 'lp-wyndor-duals',
+            title: 'Simplex corners and shadow prices on Wyndor',
+            change: 'Step through the Wyndor 2-variable LP from corner (0,0) to (2,6).',
+            watch: 'Watch the objective line slide to 36 and check the dual prices [0, 1.5, 1]: Plant 1 has slack so its dual is 0.',
+            action: { mode: 'lpmip', preset: 'wyndor' }
+        },
+        {
+            id: 'mip-knapsack-gap',
+            title: 'Why rounding an LP answer can miss the integer optimum',
+            change: 'Load 0-1 Knapsack (MIP) and compare LP Relaxation (26.5), Round-Down (23), and Integer MIP (25).',
+            watch: 'Watch Branch-and-Bound split on fractional x_2 = 0.5 and prune nodes whose LP bound cannot beat incumbent 25.',
+            action: { mode: 'lpmip', preset: 'knapsack_mip' }
+        },
+        {
+            id: 'mip-iou',
+            title: 'Unbounded relaxation with no integer solution',
+            change: 'Load the INFEASIBLE_OR_UNBOUNDED MIP example (0.5 <= 2x - 2y <= 1.5).',
+            watch: 'Watch the engine report INFEASIBLE_OR_UNBOUNDED honestly with its unbounded-relaxation certificate.',
+            action: { mode: 'lpmip', preset: 'mip_iou' }
+        }
+    ],
+    flows: [
+        {
+            id: 'flow-clrs-cut',
+            title: 'Augmenting paths to Min Cut on CLRS Fig. 26.1',
+            change: 'Step through Max Flow and toggle the Residual Graph view at each augmentation.',
+            watch: 'Watch total flow climb to 23 until no s-to-t residual path exists, exposing the min cut {s, v1, v2, v4} of capacity 23.',
+            action: { mode: 'flows', preset: 'maxflow_clrs' }
+        },
+        {
+            id: 'flow-bipartite-konig',
+            title: 'Maximum matching equals minimum vertex cover',
+            change: 'Load Bipartite Matching and step through the 4 unit augmentations.',
+            watch: 'Watch the final certificate verify matching size 4 equals minimum vertex cover size 4 (Konig theorem).',
+            action: { mode: 'flows', preset: 'bipartite' }
+        },
+        {
+            id: 'flow-mcf-potentials',
+            title: 'Reduced costs and potentials in Min-Cost Flow',
+            change: 'Load Min-Cost Flow (OR-Tools 5-node preset) and step through the 5 shortest-path augmentations.',
+            watch: 'Watch total cost reach 150 while node potentials satisfy reduced-cost complementary slackness on every arc.',
+            action: { mode: 'flows', preset: 'min_cost_flow' }
+        }
+    ]
+};
+
+export const GLOSSARY = [
+    { term: 'Variable', def: 'An unknown choice the solver must assign a value to, such as a cell digit in Sudoku, a Boolean switch in SAT, or a production quantity in an LP.' },
+    { term: 'Domain', def: 'The set of values a variable is currently allowed to take, such as {1..9} for an empty Sudoku cell or [0, infinity) for a continuous LP variable.' },
+    { term: 'Constraint', def: 'A rule that restricts which combinations of variable values are legal, such as AllDifferent(row), a linear inequality 3x + 2y <= 18, or a SAT clause.' },
+    { term: 'Propagation', def: 'Deducing and removing impossible values from variable domains (or forcing Boolean literals via unit clauses) without branching.' },
+    { term: 'Fixpoint', def: 'The state where running all constraint propagators again removes no more values, so the solver must either stop or make a search decision.' },
+    { term: 'Literal', def: 'A Boolean variable x (positive) or its negation -x (negative). Assigning x = true makes literal x true and -x false.' },
+    { term: 'Clause', def: 'A logical OR (disjunction) of literals, such as (x_1 OR -x_2 OR x_3). A clause is satisfied when at least one of its literals is true.' },
+    { term: 'CNF', def: 'Conjunctive Normal Form: a logical AND of clauses. Standard input format (DIMACS) for SAT solvers.' },
+    { term: 'Relaxation', def: 'A simpler problem formed by dropping difficult constraints, such as dropping integrality in a MIP to solve an LP that provides a valid bound.' },
+    { term: 'Feasible', def: 'An assignment that satisfies every constraint and domain bound. A feasible solution is valid, though not yet proved to have the best objective.' },
+    { term: 'Optimal', def: 'A feasible solution accompanied by a proof that no other feasible solution can achieve a better objective value.' },
+    { term: 'Bound', def: 'A proved limit on the best possible objective value (an upper bound when maximizing, or a lower bound when minimizing), used to prune search branches.' },
+    { term: 'Dual', def: 'In linear programming, a multiplier (shadow price) on each constraint. Any dual-feasible assignment bounds the primal objective, and at optimum primal equals dual.' },
+    { term: 'Certificate', def: 'Machine-checkable evidence that a solver result is right: an assignment checked against constraints, primal-dual equality, an equal-capacity min cut, or a RUP refutation for UNSAT.' }
+];
+
+// Deterministic 2D layouts in a [0..1] x [0..1] normalized box for coloring presets.
+export function getColoringGraphLayout(graphKey, numNodes) {
+    const pts = [];
+    if (graphKey === 'crown') {
+        const half = Math.floor(numNodes / 2);
+        for (let i = 0; i < half; i++) {
+            const y = 0.12 + (0.76 * i) / Math.max(1, half - 1);
+            pts.push({ x: 0.22, y });
+        }
+        for (let i = 0; i < numNodes - half; i++) {
+            const y = 0.12 + (0.76 * i) / Math.max(1, numNodes - half - 1);
+            pts.push({ x: 0.78, y });
+        }
+        return pts;
+    }
+    if (graphKey === 'petersen' && numNodes === 10) {
+        for (let i = 0; i < 5; i++) {
+            const a = -Math.PI / 2 + (2 * Math.PI * i) / 5;
+            pts.push({ x: 0.5 + 0.4 * Math.cos(a), y: 0.5 + 0.4 * Math.sin(a) });
+        }
+        for (let i = 0; i < 5; i++) {
+            const a = -Math.PI / 2 + (2 * Math.PI * i) / 5;
+            pts.push({ x: 0.5 + 0.19 * Math.cos(a), y: 0.5 + 0.19 * Math.sin(a) });
+        }
+        return pts;
+    }
+    if (graphKey === 'grotzsch' && numNodes === 11) {
+        // Nodes 0..4 inner 5-cycle, 5..9 shadow ring, 10 apex center.
+        for (let i = 0; i < 5; i++) {
+            const a = -Math.PI / 2 + (2 * Math.PI * i) / 5;
+            pts.push({ x: 0.5 + 0.42 * Math.cos(a), y: 0.5 + 0.42 * Math.sin(a) });
+        }
+        for (let i = 0; i < 5; i++) {
+            const a = -Math.PI / 2 + (2 * Math.PI * i) / 5 + Math.PI / 5;
+            pts.push({ x: 0.5 + 0.24 * Math.cos(a), y: 0.5 + 0.24 * Math.sin(a) });
+        }
+        pts.push({ x: 0.5, y: 0.5 });
+        return pts;
+    }
+    if (graphKey === 'mycielski5' && numNodes === 23) {
+        // Nodes 0..10 inner Grotzsch, 11..21 outer shadow ring, 22 apex at center.
+        for (let i = 0; i < 11; i++) {
+            const a = -Math.PI / 2 + (2 * Math.PI * i) / 11;
+            pts.push({ x: 0.5 + 0.26 * Math.cos(a), y: 0.5 + 0.26 * Math.sin(a) });
+        }
+        for (let i = 0; i < 11; i++) {
+            const a = -Math.PI / 2 + (2 * Math.PI * i) / 11 + Math.PI / 11;
+            pts.push({ x: 0.5 + 0.44 * Math.cos(a), y: 0.5 + 0.44 * Math.sin(a) });
+        }
+        pts.push({ x: 0.5, y: 0.5 });
+        return pts;
+    }
+    for (let i = 0; i < numNodes; i++) {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, numNodes);
+        pts.push({ x: 0.5 + 0.4 * Math.cos(a), y: 0.5 + 0.4 * Math.sin(a) });
+    }
+    return pts;
+}
+
+// Deterministic node positions for the four flow presets in [0..1] x [0..1].
+export function getFlowNodePositions(presetKey, model) {
+    if (presetKey === 'maxflow_clrs') {
+        return {
+            s: { x: 0.1, y: 0.5 },
+            v1: { x: 0.36, y: 0.22 },
+            v2: { x: 0.36, y: 0.78 },
+            v3: { x: 0.66, y: 0.22 },
+            v4: { x: 0.66, y: 0.78 },
+            t: { x: 0.9, y: 0.5 }
+        };
+    }
+    if (presetKey === 'min_cost_flow') {
+        return {
+            n0: { x: 0.12, y: 0.5 },
+            n1: { x: 0.42, y: 0.2 },
+            n2: { x: 0.42, y: 0.8 },
+            n3: { x: 0.82, y: 0.22 },
+            n4: { x: 0.82, y: 0.78 }
+        };
+    }
+    if (presetKey === 'bipartite') {
+        const pos = { __source: { x: 0.08, y: 0.5 }, __sink: { x: 0.92, y: 0.5 } };
+        const left = model.left || [];
+        const right = model.right || [];
+        left.forEach((n, i) => {
+            pos[n] = { x: 0.33, y: 0.14 + (0.72 * i) / Math.max(1, left.length - 1) };
+        });
+        right.forEach((n, i) => {
+            pos[n] = { x: 0.67, y: 0.14 + (0.72 * i) / Math.max(1, right.length - 1) };
+        });
+        return pos;
+    }
+    if (presetKey === 'linear_assignment') {
+        const pos = {};
+        const workers = model.workers || [];
+        const tasks = model.tasks || [];
+        workers.forEach((w, i) => {
+            pos[w] = { x: 0.24, y: 0.16 + (0.68 * i) / Math.max(1, workers.length - 1) };
+        });
+        tasks.forEach((t, i) => {
+            pos[t] = { x: 0.76, y: 0.16 + (0.68 * i) / Math.max(1, tasks.length - 1) };
+        });
+        return pos;
+    }
+    return {};
+}
