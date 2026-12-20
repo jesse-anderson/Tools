@@ -78,12 +78,62 @@ test('orientation map, keyboard tab switching, glossary, guide, licenses, and sc
   await expect(note.locator('a[href="../tools.html#siteDisclaimer"]')).toHaveText(/site-wide notice/i);
   await expect(page.locator('.disclaimer-card')).toHaveCount(0);
 
+  // OR-Tools status refresher and CamelCase/snake_case API note are visible.
+  await expect(page.locator('.cl-status-refresher')).toContainText('OPTIMAL');
+  await expect(page.locator('.cl-status-refresher')).toContainText('UNKNOWN');
+  await expect(page.locator('#exportApiNote')).toContainText('NewIntVar');
+  await expect(page.locator('#exportApiNote')).toContainText('new_int_var');
+
+  // CP fold accurately distinguishes Regin domain consistency from linear bounds tightening.
+  await page.locator('#guide-cp summary').click();
+  await expect(page.locator('#guide-cp')).toContainText('tighten lower and upper bounds');
+
   // Licenses dialog opens and displays engine build metadata.
   await page.locator('#viewLicensesBtn').click();
   await expect(page.locator('#licensesDialog')).toBeVisible();
   await expect(page.locator('#engineBuildMeta')).toContainText('0.1.0');
   await page.locator('#closeLicensesBtn').click();
   await expect(page.locator('#licensesDialog')).not.toBeVisible();
+});
+
+test('phone viewport (390x844) shows every problem-type map column inside the viewport in both themes', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openReady(page, baseURL);
+
+  for (const theme of ['light', 'dark']) {
+    await page.locator(`button[data-theme-toggle="${theme}"]`).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(2);
+  }
+
+  // No visible element inside the problem-type map extends past the 390px viewport.
+  const mapBounds = await page.evaluate(() => {
+    const table = document.querySelector('table.cl-map-table');
+    const nodes = [table, ...table.querySelectorAll('tbody, tbody tr, tbody td')];
+    return nodes.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { tag: el.tagName, left: r.left, right: r.right, width: r.width };
+    });
+  });
+  for (const b of mapBounds) {
+    expect(b.left, `${b.tag} left clipped`).toBeGreaterThanOrEqual(-1);
+    expect(b.right, `${b.tag} extends past 390px viewport`).toBeLessThanOrEqual(391);
+    expect(b.width).toBeGreaterThan(0);
+  }
+
+  // Every row's fourth column ("What the Solver Returns") is visible and within the viewport.
+  const fourthCells = page.locator('#problemMapBody tr.cl-map-row td:nth-child(4)');
+  await expect(fourthCells).toHaveCount(5);
+  for (let i = 0; i < 5; i++) {
+    const cell = fourthCells.nth(i);
+    await expect(cell).toBeVisible();
+    const box = await cell.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(391);
+    expect((await cell.textContent()).trim().length).toBeGreaterThan(15);
+  }
 });
 
 test('step player controls scrub, step, play, and update caption and counters', async ({ page, baseURL }) => {
@@ -129,16 +179,4 @@ test('step player controls scrub, step, play, and update caption and counters', 
     () => page.evaluate(() => window.ConstraintLab.getState().secondaryData?.rows?.length ?? 0),
     { timeout: 20_000 }
   ).toBe(2);
-});
-
-test('works cleanly in both themes and on a phone viewport without horizontal overflow', async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await openReady(page, baseURL);
-
-  for (const theme of ['light', 'dark']) {
-    await page.locator(`button[data-theme-toggle="${theme}"]`).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(overflow).toBeLessThanOrEqual(4);
-  }
 });

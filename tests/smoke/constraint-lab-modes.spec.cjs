@@ -86,6 +86,8 @@ test('CP mode: N-Queens counts, Wikipedia Sudoku DOM solution, Inkala Regin vs P
   expect(comp[0].reginPrunings).toBeGreaterThan(0);
   await expect(page.locator('#secondaryContent')).toContainText(String(comp[0].nodes));
   await expect(page.locator('#secondaryContent')).toContainText(String(comp[1].nodes));
+  await expect(page.locator('#secondaryContent')).toContainText('fewest nodes');
+  await expect(page.locator('#secondaryContent')).toContainText('not fastest wall time');
 
   // Worker Assignment optimization reaches OPTIMAL objective 13.
   await page.locator('#cpPresetSelect').selectOption('worker_assignment');
@@ -145,6 +147,8 @@ test('SAT mode: verbatim SATLIB uf20/uuf50 with % trailer, PHP implication graph
   expect(cdclVsDpll[1].status).toBe('INFEASIBLE');
   expect(cdclVsDpll[0].conflicts).toBeLessThan(cdclVsDpll[1].conflicts);
   expect(cdclVsDpll[0].learned).toBeGreaterThan(0);
+  await expect(page.locator('#secondaryContent')).toContainText('fewest conflicts');
+  await expect(page.locator('#secondaryContent')).toContainText('not fastest wall time');
 
   // AMO encodings benchmark matches anchors.json for n=8 and n=100.
   await page.locator('#satCompareAmoBtn').click();
@@ -192,6 +196,8 @@ test('Coloring mode: Crown greedy=6 vs DSATUR/CP/SAT=2, Grotzsch=4, Petersen=3',
   expect(crownRows.find((r) => r.key === 'cp').status).toBe('OPTIMAL');
   expect(crownRows.find((r) => r.key === 'sat').colors).toBe(crownAnchor.chromaticNumber);
   await expect(page.locator('#secondaryContent')).toContainText('upper bound');
+  await expect(page.locator('#secondaryContent')).toContainText('proved optimal');
+  await expect(page.locator('#secondaryContent')).toContainText('not fastest solve time');
 
   // Grotzsch (0 triangles, chromatic number 4).
   const grotzschAnchor = ANCHORS.graphs.find((g) => g.name.includes('Grotzsch'));
@@ -290,6 +296,30 @@ test('Flows & Cuts mode: CLRS max flow 23 and min cut, Bipartite Matching 4, Min
   expect([...flowSol.sourceSide].sort()).toEqual([...ANCHORS.maxFlow.sourceSide].sort());
   await expect(page.locator('#liveCounters')).toContainText('23');
   await expect(page.locator('#certBadge')).toHaveText('VERIFIED');
+
+  // Verify S-side/T-side labels do not collide with any flow arc path.
+  const labelCollisions = await page.evaluate(() => {
+    const svg = document.querySelector('#visualStage svg');
+    const labels = [...svg.querySelectorAll('text.cl-flow-node-anno')];
+    const paths = [...svg.querySelectorAll('path[fill="none"]')];
+    const hits = [];
+    for (const lbl of labels) {
+      const box = lbl.getBBox();
+      for (const p of paths) {
+        const len = p.getTotalLength();
+        for (let s = 0; s <= 40; s++) {
+          const pt = p.getPointAtLength((len * s) / 40);
+          if (pt.x >= box.x - 1 && pt.x <= box.x + box.width + 1 && pt.y >= box.y - 1 && pt.y <= box.y + box.height + 1) {
+            hits.push({ text: lbl.textContent, x: pt.x, y: pt.y });
+            break;
+          }
+        }
+      }
+    }
+    return { labelCount: labels.length, hits };
+  });
+  expect(labelCollisions.labelCount).toBe(6);
+  expect(labelCollisions.hits).toEqual([]);
 
   // Toggle Residual Graph view
   await page.locator('#flowViewResidualBtn').click();
