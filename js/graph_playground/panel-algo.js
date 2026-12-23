@@ -83,10 +83,10 @@ export function algoPanel(ctx) {
         };
     }
 
-    function updateOrientationUi(spec) {
+    function updateOrientationUi(spec, resetOrientation = false) {
         const prev = $('algoOrient').value;
         const options = spec.orientations.map((o) => [o, formatOrientation(o)]);
-        const chosen = spec.orientations.includes(prev) ? prev : spec.defaultOrientation;
+        const chosen = !resetOrientation && spec.orientations.includes(prev) ? prev : spec.defaultOrientation;
         fillSelect($('algoOrient'), options, chosen);
         $('algoOrient').disabled = spec.orientations.length <= 1;
         const list = spec.orientations.map(formatOrientation).join(', ');
@@ -161,13 +161,13 @@ export function algoPanel(ctx) {
         }
     }
 
-    function syncUi({ highlightMissing = false } = {}) {
+    function syncUi({ highlightMissing = false, resetOrientation = false } = {}) {
         const spec = currentSpec();
         $('algoUnavailable').hidden = catalog.length > 0;
         $('algoBody').hidden = catalog.length === 0;
         if (!spec) return;
 
-        updateOrientationUi(spec);
+        updateOrientationUi(spec, resetOrientation);
         $('algoEndsBox').hidden = !(spec.needsSource || spec.needsTarget);
         $('algoSourceBox').hidden = !spec.needsSource;
         $('algoTargetBox').hidden = !spec.needsTarget;
@@ -216,7 +216,7 @@ export function algoPanel(ctx) {
 
     $('algoPick').addEventListener('change', () => {
         setTarget = false;
-        syncUi({ highlightMissing: true });
+        syncUi({ highlightMissing: true, resetOrientation: true });
     });
     $('algoOrient').addEventListener('change', () => syncUi());
     $('algoSource').addEventListener('change', () => { source = Number($('algoSource').value); syncUi(); });
