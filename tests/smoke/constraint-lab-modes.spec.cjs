@@ -27,6 +27,9 @@ async function openReady(page, baseURL) {
 test('CP mode: N-Queens counts, Wikipedia Sudoku DOM solution, Inkala Regin vs Pairwise, and Worker Assignment', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
 
+  // Setup controls, brute-force note, and counters now live inside the "Under the hood" fold.
+  await page.locator('#foldUnderHood > summary').click();
+
   // Brute force note shows exact 8-Queens figures.
   await expect(page.locator('#cpBruteForceNote')).toContainText('16,777,216');
   await expect(page.locator('#cpBruteForceNote')).toContainText('92');
@@ -49,12 +52,17 @@ test('CP mode: N-Queens counts, Wikipedia Sudoku DOM solution, Inkala Regin vs P
     expect(counts[String(n)]).toBe(ANCHORS.nQueensSolutionCounts[String(n)]);
   }
 
-  // Wikipedia Sudoku: rendered 81 cells match the external anchor solution exactly.
+  // Wikipedia Sudoku: jump to final lesson step and verify all 81 cells match the external anchor solution.
   await page.locator('#cpPresetSelect').selectOption('sudoku_wiki');
   await expect.poll(
     () => page.evaluate(() => window.ConstraintLab.getState().model?.name),
     { timeout: 15_000 }
   ).toContain('Sudoku');
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().result?.solution?.assignment?.r0c0),
+    { timeout: 15_000 }
+  ).toBe(5);
+  await page.locator('#btnStepEnd').click();
   await expect.poll(
     () => page.locator('#visualStage .cl-sudoku-cell .cl-sudoku-val').count(),
     { timeout: 15_000 }
@@ -165,7 +173,8 @@ test('SAT mode: verbatim SATLIB uf20/uuf50 with % trailer, PHP implication graph
   await expect(sec).toContainText(`${amo.bitwise.n8[0]} / ${amo.bitwise.n8[1]}`);
   await expect(sec).toContainText(`${amo.bitwise.n100[0]} / ${amo.bitwise.n100[1]}`);
 
-  // DIMACS export is available alongside OR-Tools Python.
+  // DIMACS export is available alongside OR-Tools Python inside the OR-Tools fold.
+  await page.locator('#foldOrTools > summary').click();
   await page.locator('#exportFormatTabs button', { hasText: 'DIMACS CNF' }).click();
   await expect(page.locator('#exportCode')).toContainText('p cnf');
 });
@@ -244,7 +253,8 @@ test('LP & MIP mode: Wyndor 36 with duals [0, 1.5, 1], Knapsack 26.5 vs 23 vs 25
   await expect(page.locator('#certBadge')).toHaveText('VERIFIED');
   await expect(page.locator('#certChecksList')).toContainText('strong_duality');
 
-  // MathOpt export tab works
+  // MathOpt export tab works inside the OR-Tools fold.
+  await page.locator('#foldOrTools > summary').click();
   await page.locator('#exportFormatTabs button', { hasText: 'OR-Tools MathOpt' }).click();
   await expect(page.locator('#exportCode')).toContainText('from ortools.math_opt.python import mathopt');
 

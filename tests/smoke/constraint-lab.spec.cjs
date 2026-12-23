@@ -139,6 +139,8 @@ test('phone viewport (390x844) shows every problem-type map column inside the vi
 test('step player controls scrub, step, play, and update caption and counters', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
 
+  // Setup controls and guided exercises now live inside the "Under the hood" fold.
+  await page.locator('#foldUnderHood > summary').click();
   await page.locator('#cpPresetSelect').selectOption('nqueens');
   await page.locator('#cpNQueensN').fill('4');
   await page.locator('#cpNQueensN').dispatchEvent('change');

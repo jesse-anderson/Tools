@@ -1,0 +1,365 @@
+// Constraint Lab CP Sudoku teaching lesson specs: trace exactness, pencil marks,
+// plain-English sentences, backtrack restoration, folds, external demo notice,
+// WCAG AA contrast in both themes, and 390 px mobile layout.
+const fs = require('fs');
+const path = require('path');
+const { test, expect } = require('@playwright/test');
+const { expectPageToLoadCleanly, measureContrast } = require('./helpers.cjs');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const ANCHORS = JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'data', 'constraint_lab', 'anchors.json'), 'utf8')
+);
+const PAGE = '/tools/constraint-lab.html';
+
+async function openLessonReady(page, baseURL) {
+  await expectPageToLoadCleanly(page, baseURL, PAGE);
+  await expect.poll(
+    () => page.evaluate(() => Boolean(window.ConstraintLab && window.ConstraintLab.ready)),
+    { timeout: 20_000 }
+  ).toBe(true);
+  await expect.poll(
+    () => page.evaluate(() => Boolean(window.ConstraintLab.getState().lesson)),
+    { timeout: 20_000 }
+  ).toBe(true);
+}
+
+test('opens lesson-first on Starter 9x9 with folds closed, pairwise default, and exact pencil marks', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  // All reference and setup folds start closed.
+  for (const id of ['foldUnderHood', 'foldOrTools', 'algoStepGuide', 'glossaryPanel']) {
+    await expect(page.locator(`#${id}`)).not.toHaveAttribute('open', '');
+  }
+
+  // Default preset is Starter 9x9 using pairwise AllDifferent, positioned at Step 1 (Start).
+  const initial = await page.evaluate(() => ({
+    preset: document.getElementById('cpPresetSelect').value,
+    allDiff: document.getElementById('cpAllDiffMode').value,
+    index: window.ConstraintLab.player.index,
+    stepCount: window.ConstraintLab.getState().lesson.steps.length,
+    rawCount: window.ConstraintLab.getState().result.trace.steps.length
+  }));
+  expect(initial.preset).toBe('sudoku_guided');
+  expect(initial.allDiff).toBe('pairwise');
+  expect(initial.index).toBe(0);
+  expect(initial.stepCount).toBeLessThan(initial.rawCount);
+  expect(initial.stepCount).toBeGreaterThanOrEqual(15);
+  expect(initial.stepCount).toBeLessThanOrEqual(60);
+
+  // Start step renders 28 clue values and 53 empty cells with full 1..9 pencil marks.
+  await expect(page.locator('#visualStage .cl-sudoku-cell.is-given')).toHaveCount(28);
+  await expect(page.locator('#visualStage .cl-sudoku-cell .cl-pm-grid')).toHaveCount(53);
+  await expect(page.locator('#visualStage .cl-sudoku-cell[data-cell="r0c0"]')).toHaveAttribute('data-candidates', '1,2,3,4,5,6,7,8,9');
+  await expect(page.locator('#traceStepKind')).toHaveText('Start');
+
+  // Step forward to Row 1 deduction: sentence names Row 1 with no raw coordinates,
+  // cause cells are highlighted, and every cell's DOM candidates match the trace.
+  await page.locator('#btnStepFwd').click();
+  await expect(page.locator('#traceStepMeta')).toContainText('Step 2 /');
+  const row1Caption = await page.locator('#traceCaptionText').textContent();
+  expect(row1Caption).toMatch(/Row 1/i);
+  expect(row1Caption).not.toMatch(/\br\d+c\d+\b|constraint #/i);
+  expect(await page.locator('#visualStage .cl-sudoku-cell.is-cause').count()).toBeGreaterThan(0);
+
+  const row1DomMatches = await page.evaluate(() => {
+    const step = window.ConstraintLab.getState().lesson.steps[1];
+    const cells = document.querySelectorAll('#visualStage .cl-sudoku-cell');
+    const diffs = [];
+    for (const cell of cells) {
+      const name = cell.getAttribute('data-cell');
+      const expected = [...step.domains.get(name)].sort((a, b) => a - b).join(',');
+      const actual = cell.getAttribute('data-candidates');
+      if (actual !== expected) diffs.push({ name, actual, expected });
+    }
+    return { count: cells.length, diffs };
+  });
+  expect(row1DomMatches.count).toBe(81);
+  expect(row1DomMatches.diffs).toEqual([]);
+
+  // Jump to guess: caption explains stuck state and names row 1, column 7.
+  await page.locator('#btnJumpGuess').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Guess');
+  const guessCaption = await page.locator('#traceCaptionText').textContent();
+  expect(guessCaption).toMatch(/Stuck/i);
+  expect(guessCaption).toMatch(/row 1, column 7/i);
+  await expect(page.locator('#visualStage .cl-sudoku-cell[data-cell="r0c6"]')).toHaveClass(/is-guess/);
+  await expect(page.locator('#visualStage .cl-sudoku-cell[data-cell="r0c6"]')).toHaveAttribute('data-candidates', '5');
+
+  // Jump to conflict: board shows exact state just before failing propagation,
+  // highlights emptied cell in box 1, and shows no partial '?' placeholders.
+  await page.locator('#btnJumpConflict').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Dead end');
+  const conflictCaption = await page.locator('#traceCaptionText').textContent();
+  expect(conflictCaption).toContain('box 1');
+  expect(conflictCaption).not.toMatch(/\br\d+c\d+\b|constraint #/i);
+  await expect(page.locator('#visualStage .cl-sudoku-cell.is-conflict')).toHaveCount(1);
+  await expect(page.locator('#visualStage .cl-sudoku-cell[data-cell="r2c1"]')).toHaveAttribute('data-conflict-empty', 'true');
+  await expect(page.locator('#visualStage .cl-sudoku-untraced')).toHaveCount(0);
+
+  // Jump to undo (backtrack): restores candidates in previously pruned cells.
+  await page.locator('#btnJumpBacktrack').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Undo');
+  const undoCaption = await page.locator('#traceCaptionText').textContent();
+  expect(undoCaption).toContain('Undo back to row 1, column 7');
+  expect(await page.locator('#visualStage .cl-sudoku-cell.is-restored').count()).toBeGreaterThan(0);
+
+  const undoDomMatches = await page.evaluate(() => {
+    const idx = window.ConstraintLab.player.index;
+    const step = window.ConstraintLab.getState().lesson.steps[idx];
+    const r0c6 = document.querySelector('#visualStage .cl-sudoku-cell[data-cell="r0c6"]').getAttribute('data-candidates');
+    const r2c1 = document.querySelector('#visualStage .cl-sudoku-cell[data-cell="r2c1"]').getAttribute('data-candidates');
+    return {
+      r0c6,
+      r2c1,
+      expectedR0c6: [...step.domains.get('r0c6')].sort((a, b) => a - b).join(','),
+      expectedR2c1: [...step.domains.get('r2c1')].sort((a, b) => a - b).join(',')
+    };
+  });
+  expect(undoDomMatches.r0c6).toBe('5,9');
+  expect(undoDomMatches.r0c6).toBe(undoDomMatches.expectedR0c6);
+  expect(undoDomMatches.r2c1).toBe(undoDomMatches.expectedR2c1);
+
+  // Step back from undo returns cleanly to the dead end step and its exact DOM candidates.
+  await page.locator('#btnStepBack').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Dead end');
+  await expect(page.locator('#traceCaptionText')).toHaveText(conflictCaption);
+  await expect(page.locator('#visualStage .cl-sudoku-cell[data-cell="r0c6"]')).toHaveAttribute('data-candidates', '5');
+
+  // Jump to end solves to the exact Wikipedia anchor solution (unique solution of Starter 9x9).
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Solved');
+  const finalDigits = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#visualStage .cl-sudoku-cell .cl-sudoku-val'))
+      .map((el) => el.textContent.trim())
+      .join('')
+  );
+  expect(finalDigits).toBe(ANCHORS.sudoku[0].solution);
+});
+
+test('pairwise traces with conflicts keep every step exact against engine domainSizes and align backtrack ranges', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  // Replay three pairwise traces that hit conflicts (including inputOrder and Inkala where
+  // the engine narrows extra cells before a wipeout) and verify every single cell count.
+  const report = await page.evaluate(async () => {
+    const cases = [
+      { name: 'guided-firstFail', kind: 'guided', order: 'firstFail' },
+      { name: 'guided-inputOrder', kind: 'guided', order: 'inputOrder' },
+      { name: 'inkala-firstFail', kind: 'inkala', order: 'firstFail' }
+    ];
+
+    const guidedModel = window.ConstraintLab.getState().model;
+    const inkalaBuilt = await window.ConstraintLab.engine.buildInkala2012SudokuCp();
+    const out = [];
+
+    for (const tc of cases) {
+      const model = tc.kind === 'guided' ? guidedModel : inkalaBuilt.model;
+      const res = await window.ConstraintLab.engine.solveCp(model, {
+        allDifferentMode: 'pairwise',
+        varOrdering: tc.order,
+        valOrdering: 'minValue',
+        traceBudget: 400
+      });
+      const lesson = window.ConstraintLab.buildSudokuLesson(model, res);
+      const rawSteps = res.trace.steps;
+      const initSizes = Object.fromEntries(model.variables.map((v) => [v.name, v.max - v.min + 1]));
+
+      let conflictsChecked = 0;
+      let backtracksChecked = 0;
+      let cellChecks = 0;
+      const mismatches = [];
+      const badBacktracks = [];
+      const badSentences = [];
+
+      for (let i = 0; i < lesson.steps.length; i++) {
+        const st = lesson.steps[i];
+        if (/\br\d+c\d+\b|constraint #|marked with \?/i.test(st.sentence)) {
+          badSentences.push({ i, sentence: st.sentence });
+        }
+
+        if (st.kind === 'backtrack') {
+          backtracksChecked += 1;
+          const next = lesson.steps[i + 1];
+          if (next && next.kind === 'guess' && !(st.rawRange[1] < next.rawRange[0])) {
+            badBacktracks.push({ i, rawRange: st.rawRange, nextRawRange: next.rawRange });
+          }
+        }
+
+        let expectedSizes;
+        if (st.kind === 'conflict') {
+          conflictsChecked += 1;
+          const prevRawIdx = st.rawRange[0] - 1;
+          expectedSizes = prevRawIdx >= 0 ? rawSteps[prevRawIdx].payload.domainSizes : initSizes;
+          const prevLesson = lesson.steps[i - 1];
+          for (const [vn, dom] of st.domains.entries()) {
+            if (dom.size !== prevLesson.domains.get(vn).size) {
+              mismatches.push({ i, kind: 'conflict_vs_prev_lesson', vn, got: dom.size, exp: prevLesson.domains.get(vn).size });
+            }
+          }
+        } else if (st.rawRange[1] === -1) {
+          expectedSizes = initSizes;
+        } else {
+          expectedSizes = rawSteps[st.rawRange[1]].payload.domainSizes;
+        }
+
+        for (const [vn, dom] of st.domains.entries()) {
+          cellChecks += 1;
+          if (dom.size !== expectedSizes[vn]) {
+            mismatches.push({ i, kind: st.kind, rawRange: st.rawRange, vn, got: dom.size, exp: expectedSizes[vn] });
+          }
+        }
+      }
+
+      out.push({
+        name: tc.name,
+        conflictsChecked,
+        backtracksChecked,
+        cellChecks,
+        exactnessIssues: lesson.exactnessIssues.length,
+        mismatches,
+        badBacktracks,
+        badSentences
+      });
+    }
+    return out;
+  });
+
+  for (const r of report) {
+    expect(r.conflictsChecked, `${r.name} should hit at least one conflict`).toBeGreaterThan(0);
+    expect(r.backtracksChecked, `${r.name} should backtrack at least once`).toBeGreaterThan(0);
+    expect(r.cellChecks).toBeGreaterThan(2000);
+    expect(r.exactnessIssues, `${r.name} exactnessIssues`).toBe(0);
+    expect(r.mismatches, `${r.name} candidate count mismatches`).toEqual([]);
+    expect(r.badBacktracks, `${r.name} backtrack rawRange must precede next branch`).toEqual([]);
+    expect(r.badSentences, `${r.name} sentences must stay plain English`).toEqual([]);
+  }
+});
+
+test('Mini 4x4 warm-up, folded raw trace log, Regin callout, and external demo link notice work', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  // External link to Explainable CP-SAT Sudoku demo intercepts clicks with the site notice dialog.
+  const demoLink = page.locator('#cpDemoNote a[data-external]');
+  await expect(demoLink).toHaveAttribute('href', 'https://sudoku-cp-sat.jesse-anderson.net/');
+  await demoLink.click();
+  const notice = page.locator('#externalNotice');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('Leaving Tools Hub for Explainable CP-SAT: Sudoku');
+  await expect(notice).toContainText('Back button');
+  await notice.locator('button', { hasText: 'Stay here' }).click();
+  await expect(notice).not.toBeVisible();
+
+  // Open Under the hood: raw trace log lists engine events and clicking one jumps the player.
+  await page.locator('#foldUnderHood > summary').click();
+  await expect(page.locator('#rawTraceList .cl-raw-item')).toHaveCount(85);
+  await page.locator('#rawTraceList .cl-raw-item[data-raw-index="70"]').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Dead end');
+
+  // Regin comparison button inside Under the hood runs pairwise vs Regin on Starter 9x9.
+  await page.locator('#cpReginCompareQuickBtn').click();
+  await expect(page.locator('#secondaryPanel')).toBeVisible();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().secondaryData?.rows?.length ?? 0),
+    { timeout: 15_000 }
+  ).toBe(2);
+  const starterComp = await page.evaluate(() => window.ConstraintLab.getState().secondaryData.rows.map((r) => r.stats.nodes));
+  expect(starterComp[0]).toBe(1);
+  expect(starterComp[1]).toBe(3);
+
+  // Switch via top puzzle picker to Mini 4x4 warm-up.
+  await page.locator('#cpLessonPicker button[data-cp-preset="sudoku_4x4"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().model?.name),
+    { timeout: 15_000 }
+  ).toBe('Mini 4x4 Sudoku');
+  await expect(page.locator('#visualStage .cl-sudoku-cell')).toHaveCount(16);
+  await expect(page.locator('#visualStage .cl-sudoku-cell.is-given')).toHaveCount(4);
+  await expect(page.locator('#visualStage .cl-sudoku-cell[data-cell="r0c0"]')).toHaveAttribute('data-candidates', '1,2,3,4');
+
+  // Jump to end and verify independently that every row, column, and 2x2 box has {1, 2, 3, 4}.
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Solved');
+  const grid4 = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#visualStage .cl-sudoku-cell .cl-sudoku-val'))
+      .map((el) => Number(el.textContent.trim()))
+  );
+  expect(grid4).toHaveLength(16);
+  for (let i = 0; i < 4; i++) {
+    const row = grid4.slice(i * 4, i * 4 + 4).sort((a, b) => a - b);
+    const col = [0, 1, 2, 3].map((r) => grid4[r * 4 + i]).sort((a, b) => a - b);
+    expect(row).toEqual([1, 2, 3, 4]);
+    expect(col).toEqual([1, 2, 3, 4]);
+  }
+  for (let br = 0; br < 2; br++) {
+    for (let bc = 0; bc < 2; bc++) {
+      const box = [
+        grid4[(br * 2) * 4 + (bc * 2)],
+        grid4[(br * 2) * 4 + (bc * 2 + 1)],
+        grid4[(br * 2 + 1) * 4 + (bc * 2)],
+        grid4[(br * 2 + 1) * 4 + (bc * 2 + 1)]
+      ].sort((a, b) => a - b);
+      expect(box).toEqual([1, 2, 3, 4]);
+    }
+  }
+});
+
+test('CP lesson clears WCAG AA contrast in both themes and fits 390 px with no overflow', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  const contrastSelectors = [
+    '.cl-h2', '.cl-lead', '.cl-meta', '.cl-pick-btn', '.cl-tab',
+    '.cl-btn', '.cl-btn-primary', '.cl-step-kind', '.cl-caption-text',
+    '.cl-axis-lbl', '.cl-sudoku-val', '.cl-pm-digit.is-possible',
+    '.cl-pm-digit.is-removed', '.cl-pm-digit.is-restored',
+    '.cl-guess-tag', '.cl-conflict-tag', '.cl-legend-item',
+    '.cl-demo-link-note', '.cl-ext-link', '.cl-step-guide-summary',
+    '.cl-regin-copy', '.cl-raw-num', '.cl-raw-kind', '.cl-raw-note',
+    '.cl-status-pill'
+  ].join(', ');
+
+  // Measure contrast on a propagation step, conflict step, and backtrack step in both themes.
+  const probeSteps = await page.evaluate(() => {
+    const steps = window.ConstraintLab.getState().lesson.steps;
+    return [
+      steps.findIndex((s) => s.kind === 'narrow'),
+      steps.findIndex((s) => s.kind === 'conflict'),
+      steps.findIndex((s) => s.kind === 'backtrack')
+    ].filter((i) => i >= 0);
+  });
+  expect(probeSteps.length).toBe(3);
+
+  for (const idx of probeSteps) {
+    await page.evaluate((i) => window.ConstraintLab.player.seek(i), idx);
+    for (const theme of ['dark', 'light']) {
+      const measured = await measureContrast(page, contrastSelectors, theme);
+      expect(measured.length).toBeGreaterThan(20);
+      for (const m of measured) {
+        expect(
+          m.pass,
+          `step ${idx} ${theme} theme: "${m.text}" (${m.cls}) measures ${m.ratio}:1, needs ${m.need}:1`
+        ).toBe(true);
+      }
+    }
+  }
+
+  // Mobile 390 px check: no horizontal overflow in either theme (folds closed and open),
+  // and the 9x9 Sudoku grid fits inside 390 px.
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const openFolds of [false, true]) {
+    await page.evaluate((open) => {
+      for (const d of document.querySelectorAll('details')) d.open = open;
+    }, openFolds);
+    for (const theme of ['light', 'dark']) {
+      await page.locator(`button[data-theme-toggle="${theme}"]`).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `390px overflow (theme=${theme}, foldsOpen=${openFolds})`).toBeLessThanOrEqual(2);
+    }
+  }
+
+  const gridBox = await page.locator('#visualStage .cl-sudoku-grid').boundingBox();
+  expect(gridBox).not.toBeNull();
+  expect(gridBox.x).toBeGreaterThanOrEqual(0);
+  expect(gridBox.x + gridBox.width).toBeLessThanOrEqual(391);
+});
