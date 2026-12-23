@@ -1,4 +1,5 @@
 // Engine tests for Amino Acid Lab via window.AminoAcidLab.
+// Page: tools/amino-acid-lab.html
 //
 // Independent anchor: Mathai JK, Liu Y, Stein HH (2017), Br J Nutr 117:490-499,
 // Tables 1, 4, and 5 (8 foods x 3 FAO FNP 92 (2013) Table 5 patterns). MPC is

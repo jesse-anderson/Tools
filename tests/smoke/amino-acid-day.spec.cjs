@@ -1,4 +1,5 @@
 // Day-aggregation verification for Amino Acid Lab via window.AminoAcidDay.
+// Page: tools/amino-acid-lab.html
 //
 // Reads USDA SR Legacy foods, portions, and other-compound tables directly
 // from data/amino_acid_lab/*.csv in Node, loads amino-acid-day.js and

@@ -1,4 +1,5 @@
 // Data-layer verification for Amino Acid Lab via window.AminoAcidFoods.
+// Page: tools/amino-acid-lab.html
 //
 // Independently parses the vendored USDA SR Legacy CSVs in Node and checks
 // every generated food group module, every food row, every amino acid value,
