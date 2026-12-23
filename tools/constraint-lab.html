@@ -87,394 +87,431 @@ Last Updated: December 2026
                         <path d="M10 6.5h4M6.5 10v4M10 17.5h4"/>
                     </svg>
                 </div>
-                <div>
+                <div class="cl-title-text">
                     <h1>Constraint Lab</h1>
-                    <p class="tagline">// CP &bull; SAT &bull; GRAPH COLORING &bull; LP &amp; MIP &bull; FLOWS &amp; CUTS</p>
+                    <p class="tagline">// NARROW POSSIBILITIES &bull; GUESS WHEN STUCK &bull; BACK UP ON DEAD ENDS</p>
                 </div>
+                <span class="cl-status-pill cl-ready-pill" id="engineReadyBadge">Loading WASM...</span>
             </div>
         </header>
 
         <main class="cl-main">
             <p class="cl-banner" id="engineBanner" role="status" aria-live="polite" hidden></p>
 
-            <!-- Orientation: Problem-Type Map -->
-            <section class="cl-panel cl-orientation" aria-labelledby="mapHeading">
-                <div class="cl-panel-head">
-                    <div>
-                        <h2 class="cl-h2" id="mapHeading">Which Solver Fits Your Problem?</h2>
-                        <p class="cl-lead">Every optimization model starts with <strong>variables</strong>, <strong>constraints</strong>, and optionally an <strong>objective</strong>. Click any row to open that paradigm, watch the solver step through its trace, inspect its certificate, and export OR-Tools Python.</p>
-                    </div>
-                    <span class="cl-status-pill" id="engineReadyBadge">Loading WASM...</span>
-                </div>
-                <div class="cl-table-wrap">
-                    <table class="cl-map-table" aria-label="Problem type to solver paradigm map">
-                        <thead>
-                            <tr>
-                                <th scope="col">Problem Shape</th>
-                                <th scope="col">Paradigm</th>
-                                <th scope="col">Worked Examples</th>
-                                <th scope="col">What the Solver Returns</th>
-                            </tr>
-                        </thead>
-                        <tbody id="problemMapBody"></tbody>
-                    </table>
-                </div>
-                <div class="cl-status-refresher" aria-label="Solver status meanings">
-                    <span class="cl-refresher-label">Solver statuses (OR-Tools convention):</span>
-                    <span class="cl-refresher-item"><span class="cl-status-pill is-ok">OPTIMAL</span> best found and proved</span>
-                    <span class="cl-refresher-item"><span class="cl-status-pill is-info">FEASIBLE</span> valid solution, optimality not proved</span>
-                    <span class="cl-refresher-item"><span class="cl-status-pill is-bad">INFEASIBLE</span> proved no solution exists</span>
-                    <span class="cl-refresher-item"><span class="cl-status-pill is-warn">UNKNOWN</span> budget reached before proof</span>
-                </div>
-            </section>
-
             <!-- Mode Navigation Tabs -->
             <nav class="cl-tabs" role="tablist" aria-label="Solver paradigm modes" id="modeTabs">
-                <button type="button" class="cl-tab active" role="tab" id="tab-cp" data-mode="cp" aria-selected="true" aria-controls="workspaceRegion">1. CP (Domains &amp; Search)</button>
+                <button type="button" class="cl-tab active" role="tab" id="tab-cp" data-mode="cp" aria-selected="true" aria-controls="workspaceRegion">1. CP (Sudoku &amp; Search)</button>
                 <button type="button" class="cl-tab" role="tab" id="tab-sat" data-mode="sat" aria-selected="false" aria-controls="workspaceRegion">2. SAT (CDCL &amp; DPLL)</button>
                 <button type="button" class="cl-tab" role="tab" id="tab-coloring" data-mode="coloring" aria-selected="false" aria-controls="workspaceRegion">3. Coloring Three Ways</button>
                 <button type="button" class="cl-tab" role="tab" id="tab-lpmip" data-mode="lpmip" aria-selected="false" aria-controls="workspaceRegion">4. LP &amp; MIP</button>
                 <button type="button" class="cl-tab" role="tab" id="tab-flows" data-mode="flows" aria-selected="false" aria-controls="workspaceRegion">5. Flows &amp; Cuts</button>
             </nav>
 
-            <!-- Main Workspace -->
-            <div class="cl-workspace" id="workspaceRegion" role="tabpanel" aria-labelledby="tab-cp">
-                <!-- Left Sidebar: Controls, Model Before Solve, Exercises -->
-                <aside class="cl-sidebar" aria-label="Model setup and controls">
-                    <!-- Mode-Specific Controls Panel -->
-                    <section class="cl-panel" aria-labelledby="controlsHeading">
-                        <div class="cl-panel-head">
-                            <h2 class="cl-h2" id="controlsHeading">1. Problem &amp; Solver Setup</h2>
-                            <a class="cl-howto-link" id="modeHowToLink" href="#guide-cp">How does this work?</a>
+            <!-- Main Workspace: Lesson First -->
+            <div class="cl-workspace-main" id="workspaceRegion" role="tabpanel" aria-labelledby="tab-cp">
+                <!-- CP Lesson Header & Puzzle Picker -->
+                <section class="cl-panel cl-lesson-intro" id="cpLessonHeader" aria-labelledby="lessonHeading">
+                    <div class="cl-panel-head cl-lesson-head">
+                        <div>
+                            <h2 class="cl-h2" id="lessonHeading">How a Constraint Solver Solves Sudoku</h2>
+                            <p class="cl-lead">Every empty cell starts with pencil marks for the digits still possible. Step forward to watch simple row, column, and box rules cross off impossible digits, make a guess when stuck, hit a dead end, and undo back to try the other choice.</p>
                         </div>
+                    </div>
 
-                        <!-- CP Controls -->
-                        <div class="cl-mode-controls" data-controls="cp">
-                            <div class="cl-callout cl-callout-info" id="cpBruteForceNote">
-                                <strong>Why brute force fails:</strong> Placing 8 queens on an 8x8 board one per row gives 8<sup>8</sup> = 16,777,216 placements, of which only 92 are valid solutions (OEIS A000170). Constraint propagation prunes doomed subtrees before search visits them.
-                            </div>
-
-                            <label class="cl-label" for="cpPresetSelect">Instance</label>
-                            <select class="cl-select" id="cpPresetSelect">
-                                <option value="sudoku_inkala">Sudoku: Inkala 2012 (Hard 9x9)</option>
-                                <option value="sudoku_wiki">Sudoku: Wikipedia Example (9x9)</option>
-                                <option value="nqueens">N-Queens (Board + AllDifferent)</option>
-                                <option value="worker_assignment">Worker Task Assignment (Optimization)</option>
-                            </select>
-
-                            <div id="cpNQueensRow" hidden>
-                                <div class="cl-row cl-row-between cl-row-tight">
-                                    <label class="cl-label" for="cpNQueensN">Board size N</label>
-                                    <span class="cl-meta" id="cpNQueensNVal">N = 8</span>
-                                </div>
-                                <input class="cl-range" type="range" id="cpNQueensN" min="1" max="10" step="1" value="8">
-                                <label class="cl-check-row">
-                                    <input type="checkbox" id="cpFindAll">
-                                    <span>Count all solutions (N &le; 8 recommended)</span>
-                                </label>
-                            </div>
-
-                            <label class="cl-label" for="cpAllDiffMode">AllDifferent propagator</label>
-                            <select class="cl-select" id="cpAllDiffMode">
-                                <option value="globalRegin">Global (Regin bipartite matching)</option>
-                                <option value="pairwise">Pairwise (x_i != x_j decomposition)</option>
-                            </select>
-
-                            <div class="cl-grid-2">
-                                <div>
-                                    <label class="cl-label" for="cpVarOrder">Variable ordering</label>
-                                    <select class="cl-select" id="cpVarOrder">
-                                        <option value="firstFail">First-Fail (min domain)</option>
-                                        <option value="inputOrder">Input order</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="cl-label" for="cpValOrder">Value ordering</label>
-                                    <select class="cl-select" id="cpValOrder">
-                                        <option value="minValue">Min value</option>
-                                        <option value="maxValue">Max value</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div class="cl-btn-row">
-                                <button type="button" class="cl-btn cl-btn-primary" id="cpSolveBtn">Solve</button>
-                                <button type="button" class="cl-btn" id="cpCompareAllDiffBtn">Compare Pairwise vs Regin</button>
-                                <button type="button" class="cl-btn" id="cpCompareOrderBtn">Compare Var Ordering</button>
-                            </div>
-                        </div>
-
-                        <!-- SAT Controls -->
-                        <div class="cl-mode-controls" data-controls="sat" hidden>
-                            <label class="cl-label" for="satPresetSelect">CNF Instance</label>
-                            <select class="cl-select" id="satPresetSelect">
-                                <option value="php43">Pigeonhole PHP(4, 3) (UNSAT)</option>
-                                <option value="php54">Pigeonhole PHP(5, 4) (UNSAT)</option>
-                                <option value="nqueens4">4-Queens CNF (SAT)</option>
-                                <option value="nqueens8">8-Queens CNF (SAT)</option>
-                                <option value="sudoku_wiki">Wikipedia Sudoku CNF (SAT)</option>
-                                <option value="satlib_uf20">SATLIB uf20-01.cnf (20 vars, SAT)</option>
-                                <option value="satlib_uuf50">SATLIB uuf50-01.cnf (50 vars, UNSAT)</option>
-                                <option value="custom_dimacs">Paste / Upload Custom DIMACS</option>
-                            </select>
-
-                            <div class="cl-grid-2">
-                                <div>
-                                    <label class="cl-label" for="satAlgoSelect">Solver algorithm</label>
-                                    <select class="cl-select" id="satAlgoSelect">
-                                        <option value="cdcl">CDCL (1-UIP clause learning)</option>
-                                        <option value="dpll">DPLL (chronological backtrack)</option>
-                                    </select>
-                                </div>
-                                <div id="satAmoWrap">
-                                    <label class="cl-label" for="satAmoSelect">At-Most-One encoding</label>
-                                    <select class="cl-select" id="satAmoSelect">
-                                        <option value="pairwise">Pairwise</option>
-                                        <option value="sequentialCounter">Sequential Counter (Sinz)</option>
-                                        <option value="bitwise">Bitwise</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div id="satDimacsControls" hidden>
-                                <label class="cl-label" for="satDimacsInput">DIMACS CNF text (stops at <code>%</code> trailer)</label>
-                                <textarea class="cl-textarea" id="satDimacsInput" rows="6" spellcheck="false" placeholder="c Sample 3-SAT&#10;p cnf 3 2&#10;1 -2 3 0&#10;-1 2 0"></textarea>
-                                <div class="cl-row cl-row-tight">
-                                    <label class="cl-btn cl-btn-small cl-file-label">
-                                        Load .cnf file
-                                        <input type="file" id="satDimacsFile" accept=".cnf,.dimacs,.txt" class="cl-sr-only">
-                                    </label>
-                                    <button type="button" class="cl-btn cl-btn-small" id="satLoadUf20Btn">Load uf20-01</button>
-                                    <button type="button" class="cl-btn cl-btn-small" id="satLoadUuf50Btn">Load uuf50-01</button>
-                                </div>
-                            </div>
-
-                            <div class="cl-btn-row">
-                                <button type="button" class="cl-btn cl-btn-primary" id="satSolveBtn">Solve</button>
-                                <button type="button" class="cl-btn" id="satCompareAlgoBtn">Compare CDCL vs DPLL</button>
-                                <button type="button" class="cl-btn" id="satCompareAmoBtn">Benchmark AMO Encodings</button>
-                            </div>
-                        </div>
-
-                        <!-- Coloring Controls -->
-                        <div class="cl-mode-controls" data-controls="coloring" hidden>
-                            <label class="cl-label" for="colPresetSelect">Graph</label>
-                            <select class="cl-select" id="colPresetSelect">
-                                <option value="crown">Crown 6+6 (12 nodes, bipartite, chromatic = 2)</option>
-                                <option value="grotzsch">Grotzsch / Mycielski 4 (11 nodes, 0 triangles, chromatic = 4)</option>
-                                <option value="petersen">Petersen Graph (10 nodes, 0 triangles, chromatic = 3)</option>
-                                <option value="mycielski5">Mycielski 5 (23 nodes, 0 triangles, chromatic = 5)</option>
-                            </select>
-
-                            <div class="cl-grid-2">
-                                <div>
-                                    <label class="cl-label" for="colMethodSelect">Active method (trace)</label>
-                                    <select class="cl-select" id="colMethodSelect">
-                                        <option value="greedy">Greedy (fixed order)</option>
-                                        <option value="dsatur">DSATUR (saturation order)</option>
-                                        <option value="cp">CP (exact chromatic)</option>
-                                        <option value="sat">SAT (exact chromatic)</option>
-                                    </select>
-                                </div>
-                                <div id="colOrderWrap">
-                                    <label class="cl-label" for="colGreedyOrderSelect">Greedy vertex order</label>
-                                    <select class="cl-select" id="colGreedyOrderSelect">
-                                        <option value="interleaved">Interleaved [0,6,1,7,...]</option>
-                                        <option value="natural">Natural [0,1,2,...]</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div class="cl-btn-row">
-                                <button type="button" class="cl-btn cl-btn-primary" id="colSolveBtn">Solve Active</button>
-                                <button type="button" class="cl-btn" id="colRunAllBtn">Compare All 4 Methods</button>
-                            </div>
-                        </div>
-
-                        <!-- LP & MIP Controls -->
-                        <div class="cl-mode-controls" data-controls="lpmip" hidden>
-                            <label class="cl-label" for="lpPresetSelect">Model</label>
-                            <select class="cl-select" id="lpPresetSelect">
-                                <option value="wyndor">Two-Variable LP: Wyndor Glass (Optimum 36)</option>
-                                <option value="knapsack_mip">0-1 Knapsack: LP Relaxation vs Integer MIP</option>
-                                <option value="lp_infeasible">Infeasible LP (Farkas Certificate)</option>
-                                <option value="lp_unbounded">Unbounded LP (Recession Ray)</option>
-                                <option value="mip_iou">MIP: INFEASIBLE_OR_UNBOUNDED Example</option>
-                            </select>
-
-                            <div id="lpWyndorControls">
-                                <p class="cl-hint">Adjust Wyndor objective or plant hours to watch the optimal corner and dual prices move:</p>
-                                <div class="cl-grid-2">
-                                    <div>
-                                        <label class="cl-label" for="wyndorObjX">Profit x (doors)</label>
-                                        <input class="cl-input" type="number" id="wyndorObjX" value="3" step="1" min="0" max="20">
-                                    </div>
-                                    <div>
-                                        <label class="cl-label" for="wyndorObjY">Profit y (windows)</label>
-                                        <input class="cl-input" type="number" id="wyndorObjY" value="5" step="1" min="0" max="20">
-                                    </div>
-                                    <div>
-                                        <label class="cl-label" for="wyndorRhs1">Plant 1 cap (x &le;)</label>
-                                        <input class="cl-input" type="number" id="wyndorRhs1" value="4" step="1" min="1" max="20">
-                                    </div>
-                                    <div>
-                                        <label class="cl-label" for="wyndorRhs2">Plant 2 cap (2y &le;)</label>
-                                        <input class="cl-input" type="number" id="wyndorRhs2" value="12" step="1" min="2" max="24">
-                                    </div>
-                                </div>
-                                <div class="cl-row cl-row-tight">
-                                    <label class="cl-label" for="wyndorRhs3">Plant 3 cap (3x + 2y &le;)</label>
-                                    <input class="cl-input" type="number" id="wyndorRhs3" value="18" step="1" min="2" max="40">
-                                </div>
-                            </div>
-
-                            <div id="lpKnapsackControls" hidden>
-                                <div class="cl-row cl-row-between cl-row-tight">
-                                    <label class="cl-label" for="knapCapacity">Knapsack capacity</label>
-                                    <span class="cl-meta" id="knapCapVal">14</span>
-                                </div>
-                                <input class="cl-range" type="range" id="knapCapacity" min="5" max="25" step="1" value="14">
-                                <p class="cl-hint">Items: values [10, 13, 7, 8, 9], weights [5, 7, 4, 5, 6].</p>
-                            </div>
-
-                            <div class="cl-btn-row">
-                                <button type="button" class="cl-btn cl-btn-primary" id="lpSolveBtn">Solve</button>
-                                <button type="button" class="cl-btn" id="lpResetBtn">Reset Preset</button>
-                            </div>
-                        </div>
-
-                        <!-- Flows & Cuts Controls -->
-                        <div class="cl-mode-controls" data-controls="flows" hidden>
-                            <label class="cl-label" for="flowPresetSelect">Network Problem</label>
-                            <select class="cl-select" id="flowPresetSelect">
-                                <option value="maxflow_clrs">Max Flow &amp; Min Cut (CLRS Fig. 26.1, flow = 23)</option>
-                                <option value="bipartite">Bipartite Matching (5x5, Konig = 4)</option>
-                                <option value="min_cost_flow">Min-Cost Flow (OR-Tools 5-node, cost = 150)</option>
-                                <option value="linear_assignment">Linear Sum Assignment (4x4 workers, cost = 265)</option>
-                            </select>
-
-                            <div class="cl-row cl-row-tight" id="flowViewToggleWrap">
-                                <span class="cl-label">Graph view</span>
-                                <div class="cl-seg" role="group" aria-label="Flow graph display mode">
-                                    <button type="button" class="cl-seg-btn active" id="flowViewOriginalBtn" data-flow-view="flow">Flow / Capacity</button>
-                                    <button type="button" class="cl-seg-btn" id="flowViewResidualBtn" data-flow-view="residual">Residual Graph</button>
-                                </div>
-                            </div>
-
-                            <div class="cl-btn-row">
-                                <button type="button" class="cl-btn cl-btn-primary" id="flowSolveBtn">Solve</button>
-                            </div>
-                        </div>
-                    </section>
-
-                    <!-- Model Before Solve Panel -->
-                    <section class="cl-panel" aria-labelledby="modelHeading">
-                        <div class="cl-panel-head">
-                            <h2 class="cl-h2" id="modelHeading">2. Model Before Solve</h2>
-                            <span class="cl-status-pill" id="solveStatusBadge">READY</span>
-                        </div>
-                        <p class="cl-model-english" id="modelPlainEnglish"></p>
-                        <dl class="cl-model-spec" id="modelSpecList"></dl>
-                    </section>
-
-                    <!-- Guided Exercises Panel -->
-                    <section class="cl-panel" aria-labelledby="exercisesHeading">
-                        <h2 class="cl-h2" id="exercisesHeading">3. Guided Exercises</h2>
-                        <div class="cl-exercise-list" id="exerciseList"></div>
-                    </section>
-                </aside>
-
-                <!-- Right Main Stage -->
-                <section class="cl-stage" aria-label="Solver visualization and results">
-                    <!-- Step Player Bar -->
-                    <section class="cl-panel cl-player-panel" aria-labelledby="playerHeading">
-                        <div class="cl-panel-head">
-                            <h2 class="cl-h2" id="playerHeading">Watch It Solve</h2>
-                            <span class="cl-meta" id="traceStepMeta">No trace loaded</span>
-                        </div>
-
-                        <div class="cl-player-controls">
-                            <button type="button" class="cl-btn cl-btn-small" id="btnStepStart" title="First step" aria-label="First step">|&lt;</button>
-                            <button type="button" class="cl-btn cl-btn-small" id="btnStepBack" title="Previous step" aria-label="Previous step">&lt;</button>
-                            <button type="button" class="cl-btn cl-btn-small cl-btn-primary" id="btnPlayPause" aria-label="Play or pause trace">Play</button>
-                            <button type="button" class="cl-btn cl-btn-small" id="btnStepFwd" title="Next step" aria-label="Next step">&gt;</button>
-                            <button type="button" class="cl-btn cl-btn-small" id="btnStepEnd" title="Final step" aria-label="Final step">&gt;|</button>
-
-                            <input class="cl-range cl-scrubber" type="range" id="traceScrubber" min="0" max="0" value="0" aria-label="Trace step scrubber">
-
-                            <label class="cl-speed-wrap" for="traceSpeed">
-                                <span class="cl-meta">Speed</span>
-                                <select class="cl-select cl-select-compact" id="traceSpeed" aria-label="Playback speed">
-                                    <option value="0.5">0.5x</option>
-                                    <option value="1" selected>1x</option>
-                                    <option value="2">2x</option>
-                                    <option value="4">4x</option>
-                                </select>
-                            </label>
-                        </div>
-
-                        <div class="cl-caption-box" id="traceCaptionBox">
-                            <span class="cl-step-kind" id="traceStepKind">ready</span>
-                            <p class="cl-caption-text" id="traceCaptionText">Choose an instance and click Solve to step through the solver's trace.</p>
-                        </div>
-
-                        <!-- Live Counters Strip -->
-                        <div class="cl-counters" id="liveCounters" aria-label="Live solver counters"></div>
-                    </section>
-
-                    <!-- Primary Visualization Area -->
-                    <section class="cl-panel cl-visual-panel" aria-labelledby="visualHeading">
-                        <div class="cl-panel-head">
-                            <h2 class="cl-h2" id="visualHeading">Solver State</h2>
-                            <span class="cl-meta" id="visualSubMeta">--</span>
-                        </div>
-                        <div id="visualStage" class="cl-visual-stage"></div>
-                    </section>
-
-                    <!-- Mode-Specific Secondary Panel (Comparison / AMO / CP-SAT bridge / Knapsack) -->
-                    <section class="cl-panel" id="secondaryPanel" aria-labelledby="secondaryHeading" hidden>
-                        <div class="cl-panel-head">
-                            <h2 class="cl-h2" id="secondaryHeading">Comparison</h2>
-                            <span class="cl-meta" id="secondaryMeta"></span>
-                        </div>
-                        <div id="secondaryContent"></div>
-                    </section>
-
-                    <!-- CP-SAT Bridge Callout (shown in SAT mode) -->
-                    <section class="cl-panel cl-bridge-panel" id="cpSatBridgePanel" aria-labelledby="cpSatBridgeHeading" hidden>
-                        <h2 class="cl-h2" id="cpSatBridgeHeading">Where CP and SAT Meet: CP-SAT</h2>
-                        <p class="cl-bridge-text">Modern solvers such as Google OR-Tools CP-SAT combine both worlds you just saw: you write a high-level CP model with integer variables, linear constraints, and global constraints like <code>AllDifferent</code>, and the solver runs it on top of a clause-learning SAT engine that learns conflict clauses as it searches. That is why the OR-Tools Python exports from CP, SAT, and Coloring modes all target <code>cp_model.CpModel()</code>.</p>
-                    </section>
-
-                    <!-- Certificate Panel -->
-                    <section class="cl-panel cl-cert-panel" aria-labelledby="certHeading">
-                        <div class="cl-panel-head">
-                            <h2 class="cl-h2" id="certHeading">Certificate &amp; Verification</h2>
-                            <span class="cl-status-pill" id="certBadge">--</span>
-                        </div>
-                        <p class="cl-cert-summary" id="certSummary">Run a solve to inspect the solver's verification certificate.</p>
-                        <ul class="cl-cert-checks" id="certChecksList"></ul>
-                        <div class="cl-cert-details" id="certDetails"></div>
-                    </section>
-
-                    <!-- Export Panel -->
-                    <section class="cl-panel cl-export-panel" aria-labelledby="exportHeading">
-                        <div class="cl-panel-head">
-                            <h2 class="cl-h2" id="exportHeading">Export Model (OR-Tools / DIMACS)</h2>
-                            <div class="cl-row cl-row-tight">
-                                <div class="cl-seg" id="exportFormatTabs" role="group" aria-label="Export format"></div>
-                                <button type="button" class="cl-btn cl-btn-small" id="btnCopyExport">Copy</button>
-                                <button type="button" class="cl-btn cl-btn-small" id="btnDownloadExport">Download</button>
-                            </div>
-                        </div>
-                        <p class="cl-hint" id="exportMeta">Generated locally from the current model for Google OR-Tools 9.x. Scripts are not executed in the browser.</p>
-                        <p class="cl-hint" id="exportApiNote">CP-SAT exports use the CamelCase Python API (<code>NewIntVar</code>, <code>AddAllDifferent</code>), which runs on OR-Tools 9.x (including 9.15). Recent OR-Tools docs also show snake_case aliases (<code>new_int_var</code>, <code>add_all_different</code>); both names work.</p>
-                        <pre class="cl-code-pre"><code id="exportCode"></code></pre>
-                    </section>
+                    <div class="cl-puzzle-picker" id="cpLessonPicker" role="group" aria-label="Choose a CP puzzle">
+                        <button type="button" class="cl-pick-btn active" data-cp-preset="sudoku_guided" aria-pressed="true">Starter 9x9 (1 guess &amp; dead end)</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_4x4" aria-pressed="false">Mini 4x4 (warm-up)</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_wiki" aria-pressed="false">Wikipedia 9x9 (no guesses)</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_inkala" aria-pressed="false">Inkala 2012 (hard)</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="nqueens" aria-pressed="false">N-Queens</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="worker_assignment" aria-pressed="false">Worker Assignment</button>
+                    </div>
                 </section>
+
+                <!-- Step Player & Plain-English Deduction Bar -->
+                <section class="cl-panel cl-player-panel" aria-labelledby="playerHeading">
+                    <div class="cl-panel-head">
+                        <h2 class="cl-h2" id="playerHeading">Watch It Solve</h2>
+                        <div class="cl-row cl-row-tight">
+                            <span class="cl-meta" id="traceStepMeta">No trace loaded</span>
+                            <div class="cl-jump-row" id="cpLessonJumps" hidden>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnJumpGuess">Jump to guess</button>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnJumpConflict">Jump to dead end</button>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnJumpBacktrack">Jump to undo</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="cl-player-controls">
+                        <button type="button" class="cl-btn cl-btn-small" id="btnStepStart" title="First step" aria-label="First step">|&lt;</button>
+                        <button type="button" class="cl-btn cl-btn-small" id="btnStepBack" title="Previous step" aria-label="Previous step">&lt;</button>
+                        <button type="button" class="cl-btn cl-btn-small cl-btn-primary" id="btnPlayPause" aria-label="Play or pause trace">Play</button>
+                        <button type="button" class="cl-btn cl-btn-small" id="btnStepFwd" title="Next step" aria-label="Next step">&gt;</button>
+                        <button type="button" class="cl-btn cl-btn-small" id="btnStepEnd" title="Final step" aria-label="Final step">&gt;|</button>
+
+                        <input class="cl-range cl-scrubber" type="range" id="traceScrubber" min="0" max="0" value="0" aria-label="Trace step scrubber">
+
+                        <label class="cl-speed-wrap" for="traceSpeed">
+                            <span class="cl-meta">Speed</span>
+                            <select class="cl-select cl-select-compact" id="traceSpeed" aria-label="Playback speed">
+                                <option value="0.5">0.5x</option>
+                                <option value="1" selected>1x</option>
+                                <option value="2">2x</option>
+                                <option value="4">4x</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="cl-caption-box" id="traceCaptionBox" aria-live="polite">
+                        <span class="cl-step-kind" id="traceStepKind">ready</span>
+                        <p class="cl-caption-text" id="traceCaptionText">Choose a puzzle and step through how the solver narrows candidates.</p>
+                    </div>
+                </section>
+
+                <!-- Primary Visualization Area -->
+                <section class="cl-panel cl-visual-panel" aria-labelledby="visualHeading">
+                    <div class="cl-panel-head">
+                        <h2 class="cl-h2" id="visualHeading">Solver State</h2>
+                        <span class="cl-meta" id="visualSubMeta">--</span>
+                    </div>
+                    <div id="visualStage" class="cl-visual-stage"></div>
+
+                    <p class="cl-demo-link-note" id="cpDemoNote">
+                        Want human-style Sudoku explanations instead? Try
+                        <a href="https://sudoku-cp-sat.jesse-anderson.net/" class="cl-ext-link" data-external data-external-name="Explainable CP-SAT: Sudoku">Explainable CP-SAT: Sudoku <span class="cl-external-mark" aria-hidden="true">&#8599;</span><span class="cl-sr-only"> (separate site)</span></a>.
+                        This lab teaches how a solver narrows, guesses, and backtracks; that demo explains a puzzle the way a person reasons.
+                    </p>
+                </section>
+
+                <!-- Mode-Specific Secondary Panel (Comparison / AMO / Knapsack) -->
+                <section class="cl-panel" id="secondaryPanel" aria-labelledby="secondaryHeading" hidden>
+                    <div class="cl-panel-head">
+                        <h2 class="cl-h2" id="secondaryHeading">Comparison</h2>
+                        <span class="cl-meta" id="secondaryMeta"></span>
+                    </div>
+                    <div id="secondaryContent"></div>
+                </section>
+
+                <!-- CP-SAT Bridge Callout (shown in SAT mode) -->
+                <section class="cl-panel cl-bridge-panel" id="cpSatBridgePanel" aria-labelledby="cpSatBridgeHeading" hidden>
+                    <h2 class="cl-h2" id="cpSatBridgeHeading">Where CP and SAT Meet: CP-SAT</h2>
+                    <p class="cl-bridge-text">Modern solvers such as Google OR-Tools CP-SAT combine both worlds you just saw: you write a high-level CP model with integer variables, linear constraints, and global constraints like <code>AllDifferent</code>, and the solver runs it on top of a clause-learning SAT engine that learns conflict clauses as it searches. That is why the OR-Tools Python exports from CP, SAT, and Coloring modes all target <code>cp_model.CpModel()</code>.</p>
+                </section>
+
+                <!-- Fold 1: Under the Hood (Setup Controls, Counters, Model Spec, Raw Trace, Exercises) -->
+                <details class="cl-panel cl-fold" id="foldUnderHood">
+                    <summary class="cl-step-guide-summary">Under the hood: solver setup, counters &amp; raw trace</summary>
+                    <div class="cl-fold-body">
+                        <!-- Advanced stronger-rule comparison card for CP mode -->
+                        <div class="cl-callout cl-callout-info cl-regin-callout" id="cpReginCallout">
+                            <div class="cl-regin-copy">
+                                <strong>Advanced: a stronger rule (Regin's matching).</strong>
+                                Simple row, column, and box rules only cross off a digit once another cell is already fixed to it. Regin's rule looks at a whole row, column, or box at once: if two empty cells can only hold {5, 9}, it crosses 5 and 9 off every other cell in that group without waiting. On the Starter 9x9 puzzle it avoids guessing altogether; on Inkala 2012 it shrinks search nodes from 1,851 down to 59.
+                            </div>
+                            <button type="button" class="cl-btn cl-btn-small" id="cpReginCompareQuickBtn">Compare simple rules vs Regin's matching</button>
+                        </div>
+
+                        <div class="cl-hood-grid">
+                            <!-- Mode-Specific Controls -->
+                            <section class="cl-subpanel" aria-labelledby="controlsHeading">
+                                <div class="cl-panel-head">
+                                    <h2 class="cl-h2" id="controlsHeading">Problem &amp; Solver Setup</h2>
+                                    <a class="cl-howto-link" id="modeHowToLink" href="#guide-cp">How does this work?</a>
+                                </div>
+
+                                <!-- CP Controls -->
+                                <div class="cl-mode-controls" data-controls="cp">
+                                    <div class="cl-callout cl-callout-info" id="cpBruteForceNote">
+                                        <strong>Why brute force fails:</strong> Placing 8 queens on an 8x8 board one per row gives 8<sup>8</sup> = 16,777,216 placements, of which only 92 are valid solutions (OEIS A000170). Constraint propagation prunes doomed subtrees before search visits them.
+                                    </div>
+
+                                    <label class="cl-label" for="cpPresetSelect">Instance</label>
+                                    <select class="cl-select" id="cpPresetSelect">
+                                        <option value="sudoku_guided" selected>Sudoku: Starter 9x9 (1 guess &amp; dead end)</option>
+                                        <option value="sudoku_4x4">Sudoku: Mini 4x4 (warm-up)</option>
+                                        <option value="sudoku_wiki">Sudoku: Wikipedia Example (9x9)</option>
+                                        <option value="sudoku_inkala">Sudoku: Inkala 2012 (Hard 9x9)</option>
+                                        <option value="nqueens">N-Queens (Board + AllDifferent)</option>
+                                        <option value="worker_assignment">Worker Task Assignment (Optimization)</option>
+                                    </select>
+
+                                    <div id="cpNQueensRow" hidden>
+                                        <div class="cl-row cl-row-between cl-row-tight">
+                                            <label class="cl-label" for="cpNQueensN">Board size N</label>
+                                            <span class="cl-meta" id="cpNQueensNVal">N = 8</span>
+                                        </div>
+                                        <input class="cl-range" type="range" id="cpNQueensN" min="1" max="10" step="1" value="8">
+                                        <label class="cl-check-row">
+                                            <input type="checkbox" id="cpFindAll">
+                                            <span>Count all solutions (N &le; 8 recommended)</span>
+                                        </label>
+                                    </div>
+
+                                    <label class="cl-label" for="cpAllDiffMode">AllDifferent propagator</label>
+                                    <select class="cl-select" id="cpAllDiffMode">
+                                        <option value="pairwise" selected>Simple row/col/box (pairwise x_i != x_j)</option>
+                                        <option value="globalRegin">Advanced: Global (Regin bipartite matching)</option>
+                                    </select>
+
+                                    <div class="cl-grid-2">
+                                        <div>
+                                            <label class="cl-label" for="cpVarOrder">Variable ordering</label>
+                                            <select class="cl-select" id="cpVarOrder">
+                                                <option value="firstFail">First-Fail (min domain)</option>
+                                                <option value="inputOrder">Input order</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label class="cl-label" for="cpValOrder">Value ordering</label>
+                                            <select class="cl-select" id="cpValOrder">
+                                                <option value="minValue">Min value</option>
+                                                <option value="maxValue">Max value</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div class="cl-btn-row">
+                                        <button type="button" class="cl-btn cl-btn-primary" id="cpSolveBtn">Solve</button>
+                                        <button type="button" class="cl-btn" id="cpCompareAllDiffBtn">Compare Pairwise vs Regin</button>
+                                        <button type="button" class="cl-btn" id="cpCompareOrderBtn">Compare Var Ordering</button>
+                                    </div>
+                                </div>
+
+                                <!-- SAT Controls -->
+                                <div class="cl-mode-controls" data-controls="sat" hidden>
+                                    <label class="cl-label" for="satPresetSelect">CNF Instance</label>
+                                    <select class="cl-select" id="satPresetSelect">
+                                        <option value="php43">Pigeonhole PHP(4, 3) (UNSAT)</option>
+                                        <option value="php54">Pigeonhole PHP(5, 4) (UNSAT)</option>
+                                        <option value="nqueens4">4-Queens CNF (SAT)</option>
+                                        <option value="nqueens8">8-Queens CNF (SAT)</option>
+                                        <option value="sudoku_wiki">Wikipedia Sudoku CNF (SAT)</option>
+                                        <option value="satlib_uf20">SATLIB uf20-01.cnf (20 vars, SAT)</option>
+                                        <option value="satlib_uuf50">SATLIB uuf50-01.cnf (50 vars, UNSAT)</option>
+                                        <option value="custom_dimacs">Paste / Upload Custom DIMACS</option>
+                                    </select>
+
+                                    <div class="cl-grid-2">
+                                        <div>
+                                            <label class="cl-label" for="satAlgoSelect">Solver algorithm</label>
+                                            <select class="cl-select" id="satAlgoSelect">
+                                                <option value="cdcl">CDCL (1-UIP clause learning)</option>
+                                                <option value="dpll">DPLL (chronological backtrack)</option>
+                                            </select>
+                                        </div>
+                                        <div id="satAmoWrap">
+                                            <label class="cl-label" for="satAmoSelect">At-Most-One encoding</label>
+                                            <select class="cl-select" id="satAmoSelect">
+                                                <option value="pairwise">Pairwise</option>
+                                                <option value="sequentialCounter">Sequential Counter (Sinz)</option>
+                                                <option value="bitwise">Bitwise</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div id="satDimacsControls" hidden>
+                                        <label class="cl-label" for="satDimacsInput">DIMACS CNF text (stops at <code>%</code> trailer)</label>
+                                        <textarea class="cl-textarea" id="satDimacsInput" rows="6" spellcheck="false" placeholder="c Sample 3-SAT&#10;p cnf 3 2&#10;1 -2 3 0&#10;-1 2 0"></textarea>
+                                        <div class="cl-row cl-row-tight">
+                                            <label class="cl-btn cl-btn-small cl-file-label">
+                                                Load .cnf file
+                                                <input type="file" id="satDimacsFile" accept=".cnf,.dimacs,.txt" class="cl-sr-only">
+                                            </label>
+                                            <button type="button" class="cl-btn cl-btn-small" id="satLoadUf20Btn">Load uf20-01</button>
+                                            <button type="button" class="cl-btn cl-btn-small" id="satLoadUuf50Btn">Load uuf50-01</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="cl-btn-row">
+                                        <button type="button" class="cl-btn cl-btn-primary" id="satSolveBtn">Solve</button>
+                                        <button type="button" class="cl-btn" id="satCompareAlgoBtn">Compare CDCL vs DPLL</button>
+                                        <button type="button" class="cl-btn" id="satCompareAmoBtn">Benchmark AMO Encodings</button>
+                                    </div>
+                                </div>
+
+                                <!-- Coloring Controls -->
+                                <div class="cl-mode-controls" data-controls="coloring" hidden>
+                                    <label class="cl-label" for="colPresetSelect">Graph</label>
+                                    <select class="cl-select" id="colPresetSelect">
+                                        <option value="crown">Crown 6+6 (12 nodes, bipartite, chromatic = 2)</option>
+                                        <option value="grotzsch">Grotzsch / Mycielski 4 (11 nodes, 0 triangles, chromatic = 4)</option>
+                                        <option value="petersen">Petersen Graph (10 nodes, 0 triangles, chromatic = 3)</option>
+                                        <option value="mycielski5">Mycielski 5 (23 nodes, 0 triangles, chromatic = 5)</option>
+                                    </select>
+
+                                    <div class="cl-grid-2">
+                                        <div>
+                                            <label class="cl-label" for="colMethodSelect">Active method (trace)</label>
+                                            <select class="cl-select" id="colMethodSelect">
+                                                <option value="greedy">Greedy (fixed order)</option>
+                                                <option value="dsatur">DSATUR (saturation order)</option>
+                                                <option value="cp">CP (exact chromatic)</option>
+                                                <option value="sat">SAT (exact chromatic)</option>
+                                            </select>
+                                        </div>
+                                        <div id="colOrderWrap">
+                                            <label class="cl-label" for="colGreedyOrderSelect">Greedy vertex order</label>
+                                            <select class="cl-select" id="colGreedyOrderSelect">
+                                                <option value="interleaved">Interleaved [0,6,1,7,...]</option>
+                                                <option value="natural">Natural [0,1,2,...]</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div class="cl-btn-row">
+                                        <button type="button" class="cl-btn cl-btn-primary" id="colSolveBtn">Solve Active</button>
+                                        <button type="button" class="cl-btn" id="colRunAllBtn">Compare All 4 Methods</button>
+                                    </div>
+                                </div>
+
+                                <!-- LP & MIP Controls -->
+                                <div class="cl-mode-controls" data-controls="lpmip" hidden>
+                                    <label class="cl-label" for="lpPresetSelect">Model</label>
+                                    <select class="cl-select" id="lpPresetSelect">
+                                        <option value="wyndor">Two-Variable LP: Wyndor Glass (Optimum 36)</option>
+                                        <option value="knapsack_mip">0-1 Knapsack: LP Relaxation vs Integer MIP</option>
+                                        <option value="lp_infeasible">Infeasible LP (Farkas Certificate)</option>
+                                        <option value="lp_unbounded">Unbounded LP (Recession Ray)</option>
+                                        <option value="mip_iou">MIP: INFEASIBLE_OR_UNBOUNDED Example</option>
+                                    </select>
+
+                                    <div id="lpWyndorControls">
+                                        <p class="cl-hint">Adjust Wyndor objective or plant hours to watch the optimal corner and dual prices move:</p>
+                                        <div class="cl-grid-2">
+                                            <div>
+                                                <label class="cl-label" for="wyndorObjX">Profit x (doors)</label>
+                                                <input class="cl-input" type="number" id="wyndorObjX" value="3" step="1" min="0" max="20">
+                                            </div>
+                                            <div>
+                                                <label class="cl-label" for="wyndorObjY">Profit y (windows)</label>
+                                                <input class="cl-input" type="number" id="wyndorObjY" value="5" step="1" min="0" max="20">
+                                            </div>
+                                            <div>
+                                                <label class="cl-label" for="wyndorRhs1">Plant 1 cap (x &le;)</label>
+                                                <input class="cl-input" type="number" id="wyndorRhs1" value="4" step="1" min="1" max="20">
+                                            </div>
+                                            <div>
+                                                <label class="cl-label" for="wyndorRhs2">Plant 2 cap (2y &le;)</label>
+                                                <input class="cl-input" type="number" id="wyndorRhs2" value="12" step="1" min="2" max="24">
+                                            </div>
+                                        </div>
+                                        <div class="cl-row cl-row-tight">
+                                            <label class="cl-label" for="wyndorRhs3">Plant 3 cap (3x + 2y &le;)</label>
+                                            <input class="cl-input" type="number" id="wyndorRhs3" value="18" step="1" min="2" max="40">
+                                        </div>
+                                    </div>
+
+                                    <div id="lpKnapsackControls" hidden>
+                                        <div class="cl-row cl-row-between cl-row-tight">
+                                            <label class="cl-label" for="knapCapacity">Knapsack capacity</label>
+                                            <span class="cl-meta" id="knapCapVal">14</span>
+                                        </div>
+                                        <input class="cl-range" type="range" id="knapCapacity" min="5" max="25" step="1" value="14">
+                                        <p class="cl-hint">Items: values [10, 13, 7, 8, 9], weights [5, 7, 4, 5, 6].</p>
+                                    </div>
+
+                                    <div class="cl-btn-row">
+                                        <button type="button" class="cl-btn cl-btn-primary" id="lpSolveBtn">Solve</button>
+                                        <button type="button" class="cl-btn" id="lpResetBtn">Reset Preset</button>
+                                    </div>
+                                </div>
+
+                                <!-- Flows & Cuts Controls -->
+                                <div class="cl-mode-controls" data-controls="flows" hidden>
+                                    <label class="cl-label" for="flowPresetSelect">Network Problem</label>
+                                    <select class="cl-select" id="flowPresetSelect">
+                                        <option value="maxflow_clrs">Max Flow &amp; Min Cut (CLRS Fig. 26.1, flow = 23)</option>
+                                        <option value="bipartite">Bipartite Matching (5x5, Konig = 4)</option>
+                                        <option value="min_cost_flow">Min-Cost Flow (OR-Tools 5-node, cost = 150)</option>
+                                        <option value="linear_assignment">Linear Sum Assignment (4x4 workers, cost = 265)</option>
+                                    </select>
+
+                                    <div class="cl-row cl-row-tight" id="flowViewToggleWrap">
+                                        <span class="cl-label">Graph view</span>
+                                        <div class="cl-seg" role="group" aria-label="Flow graph display mode">
+                                            <button type="button" class="cl-seg-btn active" id="flowViewOriginalBtn" data-flow-view="flow">Flow / Capacity</button>
+                                            <button type="button" class="cl-seg-btn" id="flowViewResidualBtn" data-flow-view="residual">Residual Graph</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="cl-btn-row">
+                                        <button type="button" class="cl-btn cl-btn-primary" id="flowSolveBtn">Solve</button>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Model Summary & Live Counters -->
+                            <section class="cl-subpanel" aria-labelledby="modelHeading">
+                                <div class="cl-panel-head">
+                                    <h2 class="cl-h2" id="modelHeading">Model &amp; Counters</h2>
+                                    <span class="cl-status-pill" id="solveStatusBadge">READY</span>
+                                </div>
+                                <p class="cl-model-english" id="modelPlainEnglish"></p>
+                                <dl class="cl-model-spec" id="modelSpecList"></dl>
+                                <h3 class="cl-h3">Live Solver Counters</h3>
+                                <div class="cl-counters" id="liveCounters" aria-label="Live solver counters"></div>
+                            </section>
+                        </div>
+
+                        <!-- Raw Engine Events -->
+                        <section class="cl-subpanel" id="rawTracePanel" aria-labelledby="rawTraceHeading">
+                            <div class="cl-panel-head">
+                                <h2 class="cl-h2" id="rawTraceHeading">Raw Engine Events</h2>
+                                <span class="cl-meta" id="rawTraceMeta">--</span>
+                            </div>
+                            <div id="rawTraceList"></div>
+                        </section>
+
+                        <!-- Guided Exercises -->
+                        <section class="cl-subpanel" aria-labelledby="exercisesHeading">
+                            <h2 class="cl-h2" id="exercisesHeading">Guided Exercises</h2>
+                            <div class="cl-exercise-list" id="exerciseList"></div>
+                        </section>
+                    </div>
+                </details>
+
+                <!-- Fold 2: For OR-Tools Users (Status Refresher, Certificate, Python/DIMACS Export) -->
+                <details class="cl-panel cl-fold" id="foldOrTools">
+                    <summary class="cl-step-guide-summary">For OR-Tools users: certificate, status codes &amp; Python export</summary>
+                    <div class="cl-fold-body">
+                        <div class="cl-status-refresher" aria-label="Solver status meanings">
+                            <span class="cl-refresher-label">Solver statuses (OR-Tools convention):</span>
+                            <span class="cl-refresher-item"><span class="cl-status-pill is-ok">OPTIMAL</span> best found and proved</span>
+                            <span class="cl-refresher-item"><span class="cl-status-pill is-info">FEASIBLE</span> valid solution, optimality not proved</span>
+                            <span class="cl-refresher-item"><span class="cl-status-pill is-bad">INFEASIBLE</span> proved no solution exists</span>
+                            <span class="cl-refresher-item"><span class="cl-status-pill is-warn">UNKNOWN</span> budget reached before proof</span>
+                        </div>
+
+                        <!-- Certificate Panel -->
+                        <section class="cl-subpanel cl-cert-panel" aria-labelledby="certHeading">
+                            <div class="cl-panel-head">
+                                <h2 class="cl-h2" id="certHeading">Certificate &amp; Verification</h2>
+                                <span class="cl-status-pill" id="certBadge">--</span>
+                            </div>
+                            <p class="cl-cert-summary" id="certSummary">Run a solve to inspect the solver's verification certificate.</p>
+                            <ul class="cl-cert-checks" id="certChecksList"></ul>
+                            <div class="cl-cert-details" id="certDetails"></div>
+                        </section>
+
+                        <!-- Export Panel -->
+                        <section class="cl-subpanel cl-export-panel" aria-labelledby="exportHeading">
+                            <div class="cl-panel-head">
+                                <h2 class="cl-h2" id="exportHeading">Export Model (OR-Tools / DIMACS)</h2>
+                                <div class="cl-row cl-row-tight">
+                                    <div class="cl-seg" id="exportFormatTabs" role="group" aria-label="Export format"></div>
+                                    <button type="button" class="cl-btn cl-btn-small" id="btnCopyExport">Copy</button>
+                                    <button type="button" class="cl-btn cl-btn-small" id="btnDownloadExport">Download</button>
+                                </div>
+                            </div>
+                            <p class="cl-hint" id="exportMeta">Generated locally from the current model for Google OR-Tools 9.x. Scripts are not executed in the browser.</p>
+                            <p class="cl-hint" id="exportApiNote">CP-SAT exports use the CamelCase Python API (<code>NewIntVar</code>, <code>AddAllDifferent</code>), which runs on OR-Tools 9.x (including 9.15). Recent OR-Tools docs also show snake_case aliases (<code>new_int_var</code>, <code>add_all_different</code>); both names work.</p>
+                            <pre class="cl-code-pre"><code id="exportCode"></code></pre>
+                        </section>
+                    </div>
+                </details>
             </div>
 
-            <!-- Step-by-Step Algorithm Guide (Graph Clustering Style) -->
+            <!-- Step-by-Step Algorithm Guide -->
             <details class="cl-panel cl-step-guide" id="algoStepGuide">
                 <summary class="cl-step-guide-summary">How each solver works, step by step</summary>
                 <div class="cl-step-guide-body">
@@ -552,6 +589,29 @@ Last Updated: December 2026
                     <dl class="cl-glossary-list" id="glossaryList"></dl>
                 </div>
             </details>
+
+            <!-- End-of-Page Summary: Which Solver Fits Your Problem? -->
+            <section class="cl-panel cl-orientation" aria-labelledby="mapHeading">
+                <div class="cl-panel-head">
+                    <div>
+                        <h2 class="cl-h2" id="mapHeading">Which Solver Fits Your Problem?</h2>
+                        <p class="cl-lead">Different puzzles call for different solvers. Every model starts with <strong>choices to pick</strong>, <strong>rules they must obey</strong>, and sometimes a <strong>score to optimize</strong>. Click any row to jump to that mode.</p>
+                    </div>
+                </div>
+                <div class="cl-table-wrap">
+                    <table class="cl-map-table" aria-label="Problem type to solver paradigm map">
+                        <thead>
+                            <tr>
+                                <th scope="col">Problem Shape</th>
+                                <th scope="col">Solver Family</th>
+                                <th scope="col">Worked Examples</th>
+                                <th scope="col">What You Get Back</th>
+                            </tr>
+                        </thead>
+                        <tbody id="problemMapBody"></tbody>
+                    </table>
+                </div>
+            </section>
 
             <!-- Short Scope Notice (Low-consequence teaching tool, no .disclaimer-card) -->
             <p class="disclaimer">
