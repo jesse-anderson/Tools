@@ -391,6 +391,183 @@
     font-size: 0.8125rem;
 }
 
+/* Whole-day combiner fold */
+.combiner-fold {
+    margin-top: 16px;
+}
+
+.combiner-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.combiner-mode-group {
+    flex: 1 1 260px;
+    margin-bottom: 0;
+}
+
+.combiner-toolbar-actions {
+    flex: 0 0 auto;
+}
+
+.combiner-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.combiner-bounds-pane,
+.combiner-results-pane {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+}
+
+.combiner-pane-heading {
+    margin: 0 0 10px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.combiner-bounds-list {
+    display: grid;
+    gap: 10px;
+}
+
+.combiner-bound-row {
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-card);
+    min-width: 0;
+}
+
+.combiner-bound-title {
+    margin-bottom: 8px;
+    min-width: 0;
+}
+
+.combiner-bound-name {
+    font-weight: 600;
+    font-size: 0.875rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.combiner-bound-current {
+    font-family: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', monospace;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+.combiner-bound-controls {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: end;
+}
+
+.combiner-lock-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.combiner-lock-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--aal-accent);
+    cursor: pointer;
+}
+
+.combiner-bound-field {
+    min-width: 0;
+}
+
+.combiner-field-tag {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.combiner-bound-field input {
+    width: 100%;
+    min-height: 36px;
+    padding: 4px 8px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-size: 0.875rem;
+}
+
+.combiner-bound-field input::placeholder {
+    color: var(--text-secondary);
+}
+
+.combiner-bound-field input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.combiner-bound-field input:focus-visible,
+.combiner-lock-label input:focus-visible {
+    outline: 2px solid var(--aal-accent);
+    outline-offset: 2px;
+}
+
+.combiner-summary {
+    margin-bottom: 10px;
+}
+
+.combiner-metric {
+    margin: 0 0 6px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.45;
+}
+
+.combiner-tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--aal-badge-bg);
+    color: var(--text-secondary);
+    font-family: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', monospace;
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+
+.combiner-actions {
+    margin-top: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.combiner-row-copy-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+    margin-left: 4px;
+}
+
 /* Summary */
 .summary-cards {
     display: grid;
@@ -656,6 +833,10 @@
     .day-entry-title {
         grid-column: 1 / -1;
     }
+
+    .combiner-workspace {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 @media (max-width: 640px) {
@@ -757,5 +938,13 @@
         flex-direction: column;
         align-items: flex-start;
         gap: 4px;
+    }
+
+    .combiner-bound-controls {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .combiner-lock-label {
+        grid-column: 1 / -1;
     }
 }

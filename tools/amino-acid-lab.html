@@ -206,6 +206,43 @@ Last Updated: December 2026
                     <div id="ioStatus" class="io-status" aria-live="polite" hidden></div>
                     <div id="dayListContainer" class="day-list"></div>
                 </div>
+
+                <details class="fold combiner-fold" id="combinerFold">
+                    <summary>Whole-day combiner (suggestions)</summary>
+                    <div class="fold-body">
+                        <p class="field-note" id="combinerScopeNote">
+                            <strong>Whole-day scope:</strong> Complementary proteins do not need to be eaten in the same meal; the default scope combines the whole day's list as one pool.
+                        </p>
+                        <p class="field-note" id="combinerBoundsNote">
+                            Default bounds: 0 g minimum, no maximum limit, unlocked. Suggestions appear beside your current list and never overwrite it unless you press Copy suggestion to day list.
+                        </p>
+                        <div class="combiner-toolbar">
+                            <div class="input-group combiner-mode-group">
+                                <label for="combinerModeSelect">Combiner mode</label>
+                                <select id="combinerModeSelect">
+                                    <option value="bestScore">Best score at fixed protein</option>
+                                    <option value="leastEnergy">Meet daily requirements with least energy</option>
+                                    <option value="fixLimiting">Fix the limiting amino acid (one food)</option>
+                                </select>
+                            </div>
+                            <div class="button-row combiner-toolbar-actions">
+                                <button type="button" class="tool-btn small" id="runCombinerBtn">Run combiner</button>
+                                <button type="button" class="tool-btn small" id="resetCombinerBoundsBtn">Reset bounds</button>
+                            </div>
+                        </div>
+                        <div class="combiner-workspace">
+                            <div class="combiner-bounds-pane">
+                                <h3 class="combiner-pane-heading">Current list and bounds</h3>
+                                <div id="combinerBoundsList" class="combiner-bounds-list"></div>
+                            </div>
+                            <div class="combiner-results-pane" id="combinerResultsPane" aria-live="polite">
+                                <h3 class="combiner-pane-heading">Suggested amounts</h3>
+                                <div id="combinerStatus" class="combiner-status" role="status" hidden></div>
+                                <div id="combinerResultsContent" class="combiner-results-content"></div>
+                            </div>
+                        </div>
+                    </div>
+                </details>
             </section>
 
             <section class="panel" aria-labelledby="summaryHeading">

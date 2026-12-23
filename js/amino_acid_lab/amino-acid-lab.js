@@ -43,6 +43,9 @@ import {
     renderSources,
 } from './amino-acid-compounds-view.js';
 
+import './amino-acid-combiner.js';
+import { createCombinerView } from './amino-acid-combiner-view.js';
+
 const AGE_GROUP_DEFAULT_PATTERN = Object.freeze({
     '0.5y': 'fao2013.child',
     '1-2y': 'fao2013.child',
@@ -80,6 +83,8 @@ const dom = Object.fromEntries([
     'requirementsTable', 'basisSelect', 'massUnitSelect', 'activeUnitReadout',
     'perFoodNote', 'perFoodTable', 'wholeDayTable', 'whereFromTable',
     'otherCompoundsFold', 'otherCompoundsContent', 'sourcesFold', 'sourcesContent',
+    'combinerFold', 'combinerModeSelect', 'runCombinerBtn', 'resetCombinerBoundsBtn',
+    'combinerBoundsList', 'combinerStatus', 'combinerResultsContent',
 ].map((id) => [id, document.getElementById(id)]));
 
 // Loads vendored other-compound, tissue-class, and join CSVs once on demand.
@@ -351,6 +356,7 @@ function addFoodToDay(food, groupIndex) {
     setIoStatus('');
     renderDayList();
     renderAll();
+    combinerView.onDayOrSettingsChanged({ structureChanged: true });
     ensureOtherCompoundTables();
 }
 
@@ -390,6 +396,7 @@ function updateEntryFromRow(rowEl) {
         existingErr.textContent = err.message;
     }
     renderAll();
+    combinerView.onDayOrSettingsChanged({ structureChanged: false });
 }
 
 function triggerDownload(filename, content, mimeType) {
@@ -411,6 +418,32 @@ const searchView = createSearchView({
     statusEl: dom.searchStatus,
     resultsEl: dom.searchResults,
     onSelectFood: addFoodToDay,
+});
+
+function applyCombinerSuggestion(updates) {
+    for (const { entryId, grams } of updates) {
+        const entry = state.dayList.find((item) => item.id === entryId);
+        if (!entry) continue;
+        entry.amount = grams;
+        entry.amountRaw = String(grams);
+        entry.unit = 'g';
+        entry.portionIndex = null;
+        entry.error = null;
+    }
+    renderDayList();
+    renderAll();
+    combinerView.onDayOrSettingsChanged({ structureChanged: false });
+}
+
+const combinerView = createCombinerView({
+    modeSelect: dom.combinerModeSelect,
+    runBtn: dom.runCombinerBtn,
+    resetBoundsBtn: dom.resetCombinerBoundsBtn,
+    boundsListEl: dom.combinerBoundsList,
+    statusEl: dom.combinerStatus,
+    resultsEl: dom.combinerResultsContent,
+    getState: () => state,
+    onApplySuggestion: applyCombinerSuggestion,
 });
 
 function applyImportedSettings(s) {
@@ -502,6 +535,7 @@ async function importDayJson(text) {
     state.dayList = resolvedEntries;
     renderDayList();
     renderAll();
+    combinerView.onDayOrSettingsChanged({ structureChanged: true });
     if (resolvedEntries.length > 0) await ensureOtherCompoundTables();
 
     if (unresolved.length > 0) {
@@ -522,20 +556,24 @@ function wireEvents() {
         const raw = dom.bodyWeightInput.value.trim();
         state.bodyWeight = raw === '' ? NaN : Number(raw);
         renderAll();
+        combinerView.onDayOrSettingsChanged({ structureChanged: false });
     });
     dom.bodyWeightUnitSelect.addEventListener('change', () => {
         state.bodyWeightUnit = dom.bodyWeightUnitSelect.value;
         renderAll();
+        combinerView.onDayOrSettingsChanged({ structureChanged: false });
     });
     dom.ageGroupSelect.addEventListener('change', () => {
         state.ageGroup = dom.ageGroupSelect.value;
         state.patternKey = AGE_GROUP_DEFAULT_PATTERN[state.ageGroup] || DEFAULT_PATTERN_KEY;
         dom.patternSelect.value = state.patternKey;
         renderAll();
+        combinerView.onDayOrSettingsChanged({ structureChanged: false });
     });
     dom.patternSelect.addEventListener('change', () => {
         state.patternKey = dom.patternSelect.value;
         renderAll();
+        combinerView.onDayOrSettingsChanged({ structureChanged: false });
     });
     dom.basisSelect.addEventListener('change', () => {
         state.basis = dom.basisSelect.value;
@@ -563,6 +601,7 @@ function wireEvents() {
         state.dayList = state.dayList.filter((item) => item.id !== id);
         renderDayList();
         renderAll();
+        combinerView.onDayOrSettingsChanged({ structureChanged: true });
     });
 
     dom.clearDayBtn.addEventListener('click', () => {
@@ -570,6 +609,7 @@ function wireEvents() {
         setIoStatus('');
         renderDayList();
         renderAll();
+        combinerView.onDayOrSettingsChanged({ structureChanged: true });
     });
     dom.exportCsvBtn.addEventListener('click', () => {
         if (!lastTotals || !lastBasisView) return;
@@ -628,6 +668,7 @@ const AminoAcidLabPage = Object.freeze({
     importDayJson,
     getLoadedGroupSlugs: () => searchView.getLoadedGroupSlugs(),
     ensureOtherCompoundTables,
+    getCombinerResult: () => combinerView.getLastResult(),
 });
 
 if (typeof window !== 'undefined') {
