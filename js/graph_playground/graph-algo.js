@@ -92,7 +92,28 @@ export function describeOrientation(orientation, graph, scope = {}, name = (n) =
     const b = name(graph.nodes[e.to]);
     const arrow = orientation === 'NATURAL' ? `${a} -> ${b}` : orientation === 'REVERSE' ? `${b} -> ${a}` : `${a} <-> ${b}`;
     const caveat = inScope.length ? '' : ' (None match the current filter.)';
-    return `${base}: on this graph, ${e.type} moves as ${arrow}.${caveat}`;
+
+    let bipartiteHint = '';
+    if (inScope.length) {
+        const fromLabels = new Set(inScope.map((i) => graph.nodes[graph.edges[i].from]?.label).filter(Boolean));
+        const toLabels = new Set(inScope.map((i) => graph.nodes[graph.edges[i].to]?.label).filter(Boolean));
+        const disjoint = fromLabels.size > 0 && toLabels.size > 0 && [...fromLabels].every((l) => !toLabels.has(l));
+        const allCrossLabel = inScope.every((i) => graph.nodes[graph.edges[i].from]?.label !== graph.nodes[graph.edges[i].to]?.label);
+        if (disjoint) {
+            const leftNames = [...fromLabels].slice(0, 2).join('/');
+            const rightNames = [...toLabels].slice(0, 2).join('/');
+            if (orientation === 'NATURAL') {
+                bipartiteHint = ` Stored arrows only run ${leftNames} -> ${rightNames}, so paths stop at ${rightNames} and cannot cross back to another ${leftNames} unless you ignore direction.`;
+            } else if (orientation === 'REVERSE') {
+                bipartiteHint = ` Reversed arrows only run ${rightNames} -> ${leftNames}, so paths stop at ${leftNames} and cannot cross back unless you ignore direction.`;
+            } else {
+                bipartiteHint = ` Ignoring direction lets walks step back and forth between ${leftNames} and ${rightNames}.`;
+            }
+        } else if (allCrossLabel && orientation === 'UNDIRECTED') {
+            bipartiteHint = ' Ignoring direction lets paths cross back and forth across both sides.';
+        }
+    }
+    return `${base}: on this graph, ${e.type} moves as ${arrow}.${bipartiteHint}${caveat}`;
 }
 
 /** Describe the weight choice carried on a trace meta block. */
@@ -187,15 +208,15 @@ export function buildAlgoCypher(spec, opts = {}) {
     }
     if (allowedOpts.has('dampingFactor') && opts.dampingFactor !== '' && opts.dampingFactor !== undefined) {
         const d = Number(opts.dampingFactor);
-        if (Number.isFinite(d) && d !== 0.85) entries.push(`dampingFactor: ${d}`);
+        if (Number.isFinite(d)) entries.push(`dampingFactor: ${d}`);
     }
     if (allowedOpts.has('maxIterations') && opts.maxIterations !== '' && opts.maxIterations !== undefined) {
         const m = Number(opts.maxIterations);
-        if (Number.isInteger(m) && m !== 20) entries.push(`maxIterations: ${m}`);
+        if (Number.isInteger(m)) entries.push(`maxIterations: ${m}`);
     }
     if (allowedOpts.has('tolerance') && opts.tolerance !== '' && opts.tolerance !== undefined) {
         const t = Number(opts.tolerance);
-        if (Number.isFinite(t) && t !== 1e-7) entries.push(`tolerance: ${t}`);
+        if (Number.isFinite(t)) entries.push(`tolerance: ${t}`);
     }
     const call = `CALL ${spec.procedure}({${entries.join(', ')}})`;
     if (spec.algorithm === 'pagerank') {
@@ -206,38 +227,46 @@ export function buildAlgoCypher(spec, opts = {}) {
 
 // ---------- Helpers for rendering algorithm marks ----------
 
-function findEdgeBetween(graph, u, v, preferred = null) {
-    if (preferred !== null && preferred !== undefined) {
+function findEdgeBetween(graph, u, v, preferred = null, scope = null) {
+    const scopeSet = scope && (scope.nodeLabels?.length || scope.relationshipTypes?.length)
+        ? new Set(edgesInScope(graph, scope))
+        : null;
+    if (preferred !== null && preferred !== undefined && (!scopeSet || scopeSet.has(preferred))) {
         const e = graph.edges[preferred];
         if (e && ((e.from === u && e.to === v) || (e.from === v && e.to === u))) return preferred;
     }
     for (let i = 0; i < graph.edges.length; i++) {
+        if (scopeSet && !scopeSet.has(i)) continue;
         const e = graph.edges[i];
         if ((e.from === u && e.to === v) || (e.from === v && e.to === u)) return i;
     }
     return null;
 }
 
-function cycleEdges(graph, cycle, conflictEdge, treeEdge) {
+function cycleEdges(graph, cycle, conflictEdge, treeEdge, scope = null) {
     const out = [];
     for (let k = 0; k < cycle.length; k++) {
         const u = cycle[k];
         const v = cycle[(k + 1) % cycle.length];
-        const pref = findEdgeBetween(graph, u, v, conflictEdge) === conflictEdge ? conflictEdge
-            : (treeEdge.get(u) !== undefined && findEdgeBetween(graph, u, v, treeEdge.get(u)) === treeEdge.get(u) ? treeEdge.get(u)
-                : (treeEdge.get(v) !== undefined && findEdgeBetween(graph, u, v, treeEdge.get(v)) === treeEdge.get(v) ? treeEdge.get(v) : null));
-        const e = findEdgeBetween(graph, u, v, pref);
+        const pref = findEdgeBetween(graph, u, v, conflictEdge, scope) === conflictEdge ? conflictEdge
+            : (treeEdge.get(u) !== undefined && findEdgeBetween(graph, u, v, treeEdge.get(u), scope) === treeEdge.get(u) ? treeEdge.get(u)
+                : (treeEdge.get(v) !== undefined && findEdgeBetween(graph, u, v, treeEdge.get(v), scope) === treeEdge.get(v) ? treeEdge.get(v) : null));
+        const e = findEdgeBetween(graph, u, v, pref, scope);
         if (e !== null) out.push(e);
     }
     return out;
 }
 
-function intraGroupEdges(graph, groupOf) {
+function intraGroupEdges(graph, groupOf, scope = null) {
     const edges = new Map();
-    graph.edges.forEach((e, i) => {
+    const candidates = scope && (scope.nodeLabels?.length || scope.relationshipTypes?.length)
+        ? edgesInScope(graph, scope)
+        : graph.edges.map((_, i) => i);
+    for (const i of candidates) {
+        const e = graph.edges[i];
         const g = groupOf.get(e.from);
         if (g !== undefined && g === groupOf.get(e.to)) edges.set(i, GROUP_STATES[g % GROUP_STATES.length]);
-    });
+    }
     return edges;
 }
 
@@ -293,18 +322,32 @@ export function buildAlgoOverview(result, graph, name) {
         const groupOf = new Map();
         const nodeStates = new Map();
         const badges = new Map();
-        for (const step of trace.steps) {
-            if (step.kind === 'mark' && (step.tag === 'component' || step.tag === 'scc')) {
-                const idx = groupColorIndex(groupIds, step.group ?? groupIds.size);
+        if (colIndex.nodeId !== undefined && colIndex.componentId !== undefined) {
+            for (const r of rows) {
+                const n = r[colIndex.nodeId]?.node;
+                const gid = r[colIndex.componentId];
+                if (n === undefined || gid === undefined) continue;
+                const idx = groupColorIndex(groupIds, gid);
                 const st = GROUP_STATES[idx % GROUP_STATES.length];
-                for (const n of step.nodes) {
-                    groupOf.set(n, idx);
-                    nodeStates.set(n, st);
-                    badges.set(n, String(idx + 1));
+                groupOf.set(n, idx);
+                nodeStates.set(n, st);
+                badges.set(n, String(idx + 1));
+            }
+        }
+        if (!nodeStates.size) {
+            for (const step of trace.steps) {
+                if (step.kind === 'mark' && (step.tag === 'component' || step.tag === 'scc')) {
+                    const idx = groupColorIndex(groupIds, step.group ?? groupIds.size);
+                    const st = GROUP_STATES[idx % GROUP_STATES.length];
+                    for (const n of step.nodes) {
+                        groupOf.set(n, idx);
+                        nodeStates.set(n, st);
+                        badges.set(n, String(idx + 1));
+                    }
                 }
             }
         }
-        const edges = intraGroupEdges(graph, groupOf);
+        const edges = intraGroupEdges(graph, groupOf, trace.meta);
         const legendItems = [...groupIds.entries()].slice(0, 8).map(([gid, idx]) => ({
             state: GROUP_STATES[idx % GROUP_STATES.length],
             label: `${algo === 'scc' ? 'SCC' : 'Component'} ${idx + 1} (id ${gid})`
@@ -321,7 +364,7 @@ export function buildAlgoOverview(result, graph, name) {
         if (conflict) {
             const treeEdge = new Map();
             for (const s of trace.steps) if (s.kind === 'color' && s.via !== undefined) treeEdge.set(s.node, s.via);
-            const cEdges = cycleEdges(graph, conflict.cycle, conflict.edge, treeEdge);
+            const cEdges = cycleEdges(graph, conflict.cycle, conflict.edge, treeEdge, trace.meta);
             return {
                 mark: {
                     nodes: new Map(conflict.cycle.map((n) => [n, 'no'])),
@@ -332,13 +375,31 @@ export function buildAlgoOverview(result, graph, name) {
                 legend: { kind: 'bipartite', items: [{ state: 'no', label: `Odd cycle (${conflict.cycle.length} nodes)` }] }
             };
         }
+        if (rows[0] && colIndex.isBipartite !== undefined && rows[0][colIndex.isBipartite] === false && Array.isArray(rows[0][colIndex.oddCycle])) {
+            const cycle = rows[0][colIndex.oddCycle].map((v) => v.node);
+            const cEdges = cycleEdges(graph, cycle, null, new Map(), trace.meta);
+            return {
+                mark: {
+                    nodes: new Map(cycle.map((n) => [n, 'no'])),
+                    edges: new Map(cEdges.map((e) => [e, 'no'])),
+                    badges: new Map(cycle.map((n, k) => [n, String(k + 1)])),
+                    dim: true
+                },
+                legend: { kind: 'bipartite', items: [{ state: 'no', label: `Odd cycle (${cycle.length} nodes)` }] }
+            };
+        }
         const nodeStates = new Map();
         const badges = new Map();
-        for (const s of trace.steps) {
-            if (s.kind === 'mark' && s.tag === 'bipartite') {
-                const st = s.group === 0 ? 'g0' : 'g1';
-                const tag = s.group === 0 ? 'L' : 'R';
-                for (const n of s.nodes) { nodeStates.set(n, st); badges.set(n, tag); }
+        if (rows[0] && Array.isArray(rows[0][colIndex.left]) && Array.isArray(rows[0][colIndex.right])) {
+            for (const v of rows[0][colIndex.left]) if (v?.node !== undefined) { nodeStates.set(v.node, 'g0'); badges.set(v.node, 'L'); }
+            for (const v of rows[0][colIndex.right]) if (v?.node !== undefined) { nodeStates.set(v.node, 'g1'); badges.set(v.node, 'R'); }
+        } else {
+            for (const s of trace.steps) {
+                if (s.kind === 'mark' && s.tag === 'bipartite') {
+                    const st = s.group === 0 ? 'g0' : 'g1';
+                    const tag = s.group === 0 ? 'L' : 'R';
+                    for (const n of s.nodes) { nodeStates.set(n, st); badges.set(n, tag); }
+                }
             }
         }
         return {
@@ -350,10 +411,20 @@ export function buildAlgoOverview(result, graph, name) {
     if (algo === 'bridges') {
         const nodeStates = new Map();
         const edgeStates = new Map();
-        for (const s of trace.steps) {
-            if (s.kind === 'mark' && s.tag === 'bridge') {
-                for (const e of s.edges ?? []) edgeStates.set(e, 'no');
-                for (const n of s.nodes ?? []) nodeStates.set(n, 'try');
+        if (colIndex.relationshipId !== undefined) {
+            for (const r of rows) {
+                const relId = r[colIndex.relationshipId]?.rel;
+                if (relId === undefined) continue;
+                edgeStates.set(relId, 'no');
+                const e = graph.edges[relId];
+                if (e) { nodeStates.set(e.from, 'try'); nodeStates.set(e.to, 'try'); }
+            }
+        } else {
+            for (const s of trace.steps) {
+                if (s.kind === 'mark' && s.tag === 'bridge') {
+                    for (const e of s.edges ?? []) edgeStates.set(e, 'no');
+                    for (const n of s.nodes ?? []) nodeStates.set(n, 'try');
+                }
             }
         }
         return {
@@ -365,9 +436,16 @@ export function buildAlgoOverview(result, graph, name) {
     if (algo === 'articulation_points') {
         const nodeStates = new Map();
         const badges = new Map();
-        for (const s of trace.steps) {
-            if (s.kind === 'mark' && s.tag === 'articulation') {
-                for (const n of s.nodes ?? []) { nodeStates.set(n, 'no'); badges.set(n, '!'); }
+        if (colIndex.nodeId !== undefined) {
+            for (const r of rows) {
+                const n = r[colIndex.nodeId]?.node;
+                if (n !== undefined) { nodeStates.set(n, 'no'); badges.set(n, '!'); }
+            }
+        } else {
+            for (const s of trace.steps) {
+                if (s.kind === 'mark' && s.tag === 'articulation') {
+                    for (const n of s.nodes ?? []) { nodeStates.set(n, 'no'); badges.set(n, '!'); }
+                }
             }
         }
         return {
@@ -378,14 +456,22 @@ export function buildAlgoOverview(result, graph, name) {
 
     if (algo === 'stoer_wagner' || algo === 'st_min_cut') {
         const cut = [...trace.steps].reverse().find((s) => s.kind === 'cut');
-        if (!cut) return { mark: {}, legend: null };
+        const sideA = cut?.sideA
+            ?? (Array.isArray(rows[0]?.[colIndex.sideA]) ? rows[0][colIndex.sideA].map((v) => v.node)
+                : Array.isArray(rows[0]?.[colIndex.sourceSide]) ? rows[0][colIndex.sourceSide].map((v) => v.node) : null);
+        const sideB = cut?.sideB
+            ?? (Array.isArray(rows[0]?.[colIndex.sideB]) ? rows[0][colIndex.sideB].map((v) => v.node)
+                : Array.isArray(rows[0]?.[colIndex.targetSide]) ? rows[0][colIndex.targetSide].map((v) => v.node) : null);
+        const cutEdges = cut?.cutEdges ?? (Array.isArray(rows[0]?.[colIndex.cutEdges]) ? rows[0][colIndex.cutEdges].map((v) => v.rel) : null);
+        const cutValue = cut?.cutValue ?? rows[0]?.[colIndex.cutValue];
+        if (!sideA && !sideB) return { mark: {}, legend: null };
         const nodeStates = new Map();
         const badges = new Map();
         const tagA = algo === 'st_min_cut' ? 'S' : 'A';
         const tagB = algo === 'st_min_cut' ? 'T' : 'B';
-        for (const n of cut.sideA ?? []) { nodeStates.set(n, 'g0'); badges.set(n, tagA); }
-        for (const n of cut.sideB ?? []) { nodeStates.set(n, 'g1'); badges.set(n, tagB); }
-        const edgeStates = new Map((cut.cutEdges ?? []).map((e) => [e, 'no']));
+        for (const n of sideA ?? []) { nodeStates.set(n, 'g0'); badges.set(n, tagA); }
+        for (const n of sideB ?? []) { nodeStates.set(n, 'g1'); badges.set(n, tagB); }
+        const edgeStates = new Map((cutEdges ?? []).map((e) => [e, 'no']));
         return {
             mark: { nodes: nodeStates, edges: edgeStates, badges, dim: nodeStates.size < graph.nodes.length },
             legend: {
@@ -393,16 +479,14 @@ export function buildAlgoOverview(result, graph, name) {
                 items: [
                     { state: 'g0', label: algo === 'st_min_cut' ? 'Source side (S)' : 'Side A' },
                     { state: 'g1', label: algo === 'st_min_cut' ? 'Target side (T)' : 'Side B' },
-                    { state: 'no', label: `Cut (${fmtNum(cut.cutValue)})` }
+                    { state: 'no', label: `Cut (${fmtNum(cutValue)})` }
                 ]
             }
         };
     }
 
     if (algo === 'pagerank') {
-        const lastIter = [...trace.steps].reverse().find((s) => s.kind === 'iteration');
-        if (lastIter) return pageRankMark(trace.nodes ?? [], lastIter.scores ?? []);
-        if (colIndex.nodeId !== undefined && colIndex.score !== undefined) {
+        if (colIndex.nodeId !== undefined && colIndex.score !== undefined && rows.length) {
             const ids = [];
             const vals = [];
             for (const r of rows) {
@@ -410,8 +494,10 @@ export function buildAlgoOverview(result, graph, name) {
                 const s = numericWeight(r[colIndex.score]);
                 if (n && typeof n === 'object' && 'node' in n && s !== null) { ids.push(n.node); vals.push(s); }
             }
-            return pageRankMark(ids, vals);
+            if (ids.length) return pageRankMark(ids, vals);
         }
+        const lastIter = [...trace.steps].reverse().find((s) => s.kind === 'iteration');
+        if (lastIter) return pageRankMark(trace.nodes ?? [], lastIter.scores ?? []);
         return { mark: {}, legend: null };
     }
 
@@ -430,6 +516,16 @@ export function buildAlgoOverview(result, graph, name) {
             return {
                 mark: { nodes: nodeStates, edges: edgeStates, badges, dim: true },
                 legend: { kind: 'path', items: [{ state: 'path', label: `Shortest path (cost ${fmtNum(pathStep.cost)})` }] }
+            };
+        }
+        if (rows[0] && Array.isArray(rows[0][colIndex.nodeIds])) {
+            const ids = rows[0][colIndex.nodeIds].map((v) => v.node);
+            const costs = Array.isArray(rows[0][colIndex.costs]) ? rows[0][colIndex.costs] : [];
+            const edgeIds = ids.slice(0, -1).map((u, k) => findEdgeBetween(graph, u, ids[k + 1], null, trace.meta)).filter((e) => e !== null);
+            const badges = new Map(ids.map((n, k) => [n, costs[k] !== undefined ? fmtNum(costs[k]) : String(k)]));
+            return {
+                mark: { nodes: new Map(ids.map((n) => [n, 'path'])), edges: new Map(edgeIds.map((e) => [e, 'path'])), badges, dim: true },
+                legend: { kind: 'path', items: [{ state: 'path', label: `Shortest path (cost ${fmtNum(rows[0][colIndex.totalCost])})` }] }
             };
         }
         const startStep = trace.steps.find((s) => s.kind === 'start');
@@ -535,7 +631,7 @@ export function readAlgoSteps(result, graph, name) {
                 const idx = groupColorIndex(groupIds, s.group ?? 0);
                 const st = GROUP_STATES[idx % GROUP_STATES.length];
                 for (const n of s.nodes ?? []) { activeNodes.set(n, st); fixedGroupOf.set(n, idx); }
-                const edges = intraGroupEdges(graph, fixedGroupOf);
+                const edges = intraGroupEdges(graph, fixedGroupOf, trace.meta);
                 const badges = new Map([...fixedGroupOf].map(([n, g]) => [n, String(g + 1)]));
                 steps.push({
                     text: `Component ${idx + 1} finishes with ${plural((s.nodes ?? []).length, 'node')}.`,
@@ -585,8 +681,9 @@ export function readAlgoSteps(result, graph, name) {
                 const idx = groupColorIndex(groupIds, s.group ?? groupIds.size);
                 for (const n of s.nodes ?? []) fixedGroupOf.set(n, idx);
                 const nodes = new Map();
+                for (const n of discOf.keys()) if (!fixedGroupOf.has(n)) nodes.set(n, 'wait');
                 for (const [n, g] of fixedGroupOf) nodes.set(n, GROUP_STATES[g % GROUP_STATES.length]);
-                const edges = intraGroupEdges(graph, fixedGroupOf);
+                const edges = intraGroupEdges(graph, fixedGroupOf, trace.meta);
                 const badges = new Map([...fixedGroupOf].map(([n, g]) => [n, String(g + 1)]));
                 const names = (s.nodes ?? []).slice(0, 4).map(who).join(', ');
                 const extra = (s.nodes ?? []).length > 4 ? ` and ${(s.nodes ?? []).length - 4} more` : '';
@@ -616,7 +713,7 @@ export function readAlgoSteps(result, graph, name) {
                     legend: { kind: 'bipartite', items: [{ state: 'g0', label: 'Left side (L)' }, { state: 'g1', label: 'Right side (R)' }] }
                 });
             } else if (s.kind === 'conflict') {
-                const cEdges = cycleEdges(graph, s.cycle ?? [], s.edge, treeEdge);
+                const cEdges = cycleEdges(graph, s.cycle ?? [], s.edge, treeEdge, trace.meta);
                 const nodes = new Map((s.cycle ?? []).map((n) => [n, 'no']));
                 const edges = new Map(cEdges.map((e) => [e, 'no']));
                 const badges = new Map((s.cycle ?? []).map((n, k) => [n, String(k + 1)]));
@@ -718,8 +815,11 @@ export function readAlgoSteps(result, graph, name) {
                 for (const n of mergedMembers) nodes.set(n, s.best ? 'path' : 'try');
                 for (const n of mergedMembers) intoSet.add(n);
                 mergedSets.delete(s.merged);
+                const cutDesc = mergedMembers.length === 1
+                    ? who(s.merged)
+                    : `{${mergedMembers.slice(0, 3).map(who).join(', ')}${mergedMembers.length > 3 ? ` +${mergedMembers.length - 3}` : ''}}`;
                 steps.push({
-                    text: `Phase ${phase}: cut around ${who(s.merged)} weighs ${fmtNum(s.cutWeight)}${s.best ? ' (new best minimum cut)' : ''}; contract ${who(s.merged)} into ${who(s.into)}.`,
+                    text: `Phase ${phase}: cut around ${cutDesc} weighs ${fmtNum(s.cutWeight)}${s.best ? ' (new best minimum cut)' : ''}; contract into ${who(s.into)}.`,
                     focus: [...mergedMembers.slice(0, 6), s.into],
                     mark: { nodes, edges: new Map(), dim: true },
                     legend: overview.legend

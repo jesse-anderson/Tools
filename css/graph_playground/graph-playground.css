@@ -15,7 +15,7 @@
     --gp-r0: #1e293b;
     --gp-r1: #164e63;
     --gp-r2: #0e7490;
-    --gp-r3: #0284c7;
+    --gp-r3: #0369a1;
     --gp-r4: #38bdf8;
     --gp-link: #38bdf8;
 }
@@ -36,7 +36,7 @@
     --gp-r1: #bae6fd;
     --gp-r2: #7dd3fc;
     --gp-r3: #38bdf8;
-    --gp-r4: #0284c7;
+    --gp-r4: #0369a1;
     --gp-link: #0369a1;
 }
 
@@ -96,7 +96,8 @@
 .gp-btn:focus-visible,
 .gp-tabs button:focus-visible,
 .gp-table tr:focus-visible,
-.gp-fold summary:focus-visible {
+.gp-fold summary:focus-visible,
+.gp-algo-fold summary:focus-visible {
     outline: 2px solid var(--accent-educational);
     outline-offset: 2px;
 }
@@ -213,6 +214,7 @@
 .gp-node[data-state="r2"] .gp-shape { fill: var(--gp-r2); stroke: var(--gp-c0); stroke-width: 3; }
 .gp-node[data-state="r3"] .gp-shape { fill: var(--gp-r3); stroke: var(--gp-c0); stroke-width: 3.5; }
 .gp-node[data-state="r4"] .gp-shape { fill: var(--gp-r4); stroke: var(--text-primary); stroke-width: 3.5; }
+.gp-node[data-state^="r"] .gp-badge { font-size: 11px; }
 .gp-node[data-state="r4"] .gp-badge { fill: #0a0a0b; }
 [data-theme="light"] .gp-node[data-state="r4"] .gp-badge { fill: #ffffff; }
 
@@ -241,7 +243,18 @@
 
 /* ---------- Algorithms panel and result metadata ---------- */
 
-.gp-algo-box { display: grid; gap: 10px; }
+.gp-algo-box { display: grid; gap: 10px; min-width: 0; }
+.gp-algo-box select,
+.gp-algo-box input[type="text"] { max-width: 100%; min-width: 0; }
+.gp-algo-dir {
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--accent-educational);
+    border-radius: 6px;
+    background: var(--bg-secondary);
+}
+.gp-algo-dir .gp-label { margin-top: 0; color: var(--text-primary); }
+.gp-algo-dir select { width: 100%; }
 .gp-algo-meta {
     display: flex;
     flex-wrap: wrap;
@@ -327,7 +340,8 @@
 .gp-part.on { background: color-mix(in srgb, var(--gp-try) 30%, transparent); border-bottom: 2px solid var(--gp-try); }
 .gp-once { background: var(--accent-educational-dim); border-bottom: 2px solid var(--accent-educational); }
 .gp-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; }
-.gp-fold summary { cursor: pointer; padding: 8px 0; font-weight: 500; }
+.gp-fold summary,
+.gp-algo-fold summary { cursor: pointer; padding: 8px 0; font-weight: 500; color: var(--text-primary); }
 
 /* Wrap, so a narrow screen never hides a tab behind a non-obvious scroll. */
 .gp-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border-color); margin-bottom: 10px; }
