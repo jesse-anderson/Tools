@@ -1,0 +1,967 @@
+// Algorithm Cypher builder, orientation/weight descriptions, and trace-to-steps
+// converter. Pure: computes no graph answers, only renders engine results.
+
+import { literal } from './graph-walk.js';
+
+export const ORIENTATION_INFO = {
+    NATURAL: { short: 'As stored (NATURAL)', brief: 'Follows arrows as drawn' },
+    REVERSE: { short: 'Reversed (REVERSE)', brief: 'Follows every arrow backward' },
+    UNDIRECTED: { short: 'Ignoring direction (UNDIRECTED)', brief: 'Treats every relationship as two-way' }
+};
+
+export const ALGO_GUIDE = {
+    wcc: {
+        how: 'Starts at an unvisited node and walks across every connected relationship in either direction until nothing more can be reached, then repeats for any remaining nodes. Every node reached in one sweep shares a component ID.'
+    },
+    scc: {
+        how: 'Runs Tarjan depth-first search following the chosen direction, tracking each node\'s discovery index and lowest reachable index (low-link). When a node\'s low-link equals its own discovery index, all nodes on the active stack above it can reach one another and form one strongly connected component.'
+    },
+    bipartite: {
+        how: 'Walks the graph in breadth-first layers, alternating between Left and Right sides so every relationship crosses between opposite sides. If a relationship connects two nodes already placed on the same side, the graph is not bipartite and the algorithm returns an odd cycle as proof.',
+        uniqueness: 'Swapping Left and Right inside any connected component produces another equally valid two-coloring.',
+        conflictUniqueness: 'A non-bipartite graph can contain several odd cycles; this shows one odd-cycle witness.'
+    },
+    bridges: {
+        how: 'Runs Tarjan depth-first search ignoring direction. A tree relationship is a bridge when the subtree below it has no alternate edge reaching back to the parent or earlier, meaning removing that one relationship splits the graph.'
+    },
+    articulation_points: {
+        how: 'Runs Tarjan depth-first search ignoring direction. A non-root node is an articulation point (cut vertex) when at least one child subtree cannot reach above it without passing through that node; a root is one if it has two or more independent DFS children.'
+    },
+    stoer_wagner: {
+        how: 'Repeatedly grows a tightly connected set by adding the most strongly linked node until two nodes remain, records the cut separating the last node, and merges the last two nodes into one. The smallest cut seen across all phases is the global minimum cut.',
+        uniqueness: 'A graph can have several minimum cuts with the same cut value; this shows one optimal cut.'
+    },
+    st_min_cut: {
+        how: 'Pushes flow from source to target along augmenting paths (Dinic blocking flow) until no path with spare capacity remains. Nodes still reachable from the source in the residual network form the source side, and the saturated edges leaving it form a minimum s-t cut whose capacity equals the maximum flow.',
+        uniqueness: 'Several s-t cuts can tie for the minimum capacity; this shows the cut closest to the source.'
+    },
+    pagerank: {
+        how: 'Starts every node with equal rank (1 / N) and repeatedly distributes each node\'s rank across its outgoing relationships (weighted when weights are used), mixing with a random jump set by the damping factor until scores converge.',
+        extraNote: 'Scores sum to 1 as NetworkX defines PageRank; Neo4j GDS reports unnormalized scores.'
+    },
+    dijkstra: {
+        how: 'Maintains the cheapest known cost from the source to every node, always settling the unsettled node with the smallest cost and relaxing its outgoing relationships until the target is settled.',
+        uniqueness: 'Several paths can tie for the same minimum cost; this shows one shortest path.'
+    },
+    dijkstra_all: {
+        how: 'Runs Dijkstra from the source without stopping early, settling every reachable node in order of increasing total weight to build a shortest-path tree.',
+        uniqueness: 'When multiple paths tie for the same minimum cost to a node, this shows one shortest path.'
+    },
+    bfs: {
+        how: 'Explores outward from the source one hop layer at a time, stopping as soon as the target is reached so the first route found has the fewest hops.',
+        uniqueness: 'Several routes can tie for the fewest hops; this shows one shortest path.'
+    },
+    bfs_all: {
+        how: 'Explores outward from the source one hop layer at a time until every reachable node is visited, giving a fewest-hops path from the source to each reachable node.',
+        uniqueness: 'When multiple routes tie for the fewest hops to a node, this shows one shortest path.'
+    }
+};
+
+const GROUP_STATES = ['g0', 'g1', 'g2', 'g3', 'g4', 'g5'];
+const RANK_STATES = ['r0', 'r1', 'r2', 'r3', 'r4'];
+
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+export function fmtNum(v) {
+    if (v === null || v === undefined) return 'null';
+    if (typeof v === 'object' && 'float' in v) v = v.float;
+    if (typeof v !== 'number') return String(v);
+    if (Number.isInteger(v)) return String(v);
+    if (Math.abs(v) > 0 && Math.abs(v) < 1e-4) return v.toExponential(2);
+    return String(Number(v.toPrecision(5)));
+}
+
+function fmtScore(v) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return '?';
+    return v >= 0.001 ? v.toFixed(3) : v.toExponential(1);
+}
+
+/** Format an orientation token in plain English. */
+export function formatOrientation(orientation) {
+    return ORIENTATION_INFO[orientation]?.short ?? String(orientation ?? '');
+}
+
+/** Describe what an orientation means concretely on this graph. */
+export function describeOrientation(orientation, graph, scope = {}, name = (n) => n?.props?.name ?? n?.label ?? 'node') {
+    const base = ORIENTATION_INFO[orientation]?.brief ?? String(orientation);
+    const inScope = edgesInScope(graph, scope);
+    const edgeIdx = inScope[0] ?? (graph.edges.length ? 0 : null);
+    if (edgeIdx === null) return `${base}. This graph has no relationships yet.`;
+    const e = graph.edges[edgeIdx];
+    const a = name(graph.nodes[e.from]);
+    const b = name(graph.nodes[e.to]);
+    const arrow = orientation === 'NATURAL' ? `${a} -> ${b}` : orientation === 'REVERSE' ? `${b} -> ${a}` : `${a} <-> ${b}`;
+    const caveat = inScope.length ? '' : ' (None match the current filter.)';
+    return `${base}: on this graph, ${e.type} moves as ${arrow}.${caveat}`;
+}
+
+/** Describe the weight choice carried on a trace meta block. */
+export function formatWeightMode(meta) {
+    if (!meta) return '';
+    if (meta.weightMode === 'property') return `Weight property '${meta.weightProperty}'`;
+    if (meta.weightMode === 'unit' || meta.assumeUnitWeight) return 'Assumed weight 1 for every relationship (assumeUnitWeight: true)';
+    return 'Unweighted';
+}
+
+/** Extract a numeric weight from a property value, or null if missing/non-numeric. */
+export function numericWeight(v) {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (v && typeof v === 'object' && typeof v.float === 'number' && Number.isFinite(v.float)) return v.float;
+    return null;
+}
+
+/** Indices of relationships whose ends and type match optional label/type filters. */
+export function edgesInScope(graph, { nodeLabels = [], relationshipTypes = [] } = {}) {
+    const labelSet = nodeLabels.length ? new Set(nodeLabels) : null;
+    const typeSet = relationshipTypes.length ? new Set(relationshipTypes) : null;
+    const out = [];
+    graph.edges.forEach((e, i) => {
+        if (typeSet && !typeSet.has(e.type)) return;
+        if (labelSet && (!labelSet.has(graph.nodes[e.from]?.label) || !labelSet.has(graph.nodes[e.to]?.label))) return;
+        out.push(i);
+    });
+    return out;
+}
+
+/** List candidate relationship property names in scope, with counts of valid numeric values. */
+export function edgeWeightProps(graph, scope = {}) {
+    const scopeEdges = edgesInScope(graph, scope);
+    const counts = new Map();
+    for (const i of scopeEdges) {
+        const props = graph.edges[i].props ?? {};
+        for (const [k, v] of Object.entries(props)) {
+            if (!counts.has(k)) counts.set(k, { name: k, numeric: 0, total: scopeEdges.length });
+            if (numericWeight(v) !== null) counts.get(k).numeric++;
+        }
+    }
+    return [...counts.values()].sort((a, b) => b.numeric - a.numeric || a.name.localeCompare(b.name));
+}
+
+/** Check which relationships in scope lack a valid numeric value for weightProp. */
+export function inspectWeights(graph, weightProp, scope = {}) {
+    const inScope = edgesInScope(graph, scope);
+    const prop = String(weightProp ?? '').trim();
+    const missing = [];
+    const negative = [];
+    const valid = [];
+    for (const i of inScope) {
+        if (!prop) { missing.push(i); continue; }
+        const val = numericWeight(graph.edges[i].props?.[prop]);
+        if (val === null) missing.push(i);
+        else {
+            valid.push(i);
+            if (val < 0) negative.push(i);
+        }
+    }
+    return { prop, inScope, missing, negative, valid };
+}
+
+/** Parse relationship indices (#12, #13, ...) named in an engine weight error message. */
+export function parseMissingWeightEdges(message) {
+    if (typeof message !== 'string' || !/weight property|negative on/i.test(message)) return [];
+    return [...message.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+}
+
+/**
+ * Build a runnable CALL gds.... Cypher query from a catalog entry and panel options.
+ * Bare CALL yields all columns cleanly and avoids SQL-keyword collisions on `left` and `from`.
+ */
+export function buildAlgoCypher(spec, opts = {}) {
+    const allowedOpts = new Set(spec.options ?? []);
+    const entries = [];
+    const orient = opts.orientation || spec.defaultOrientation;
+    if (allowedOpts.has('orientation') && orient) entries.push(`orientation: ${literal(orient)}`);
+    if (spec.weighted) {
+        if (opts.assumeUnitWeight) entries.push('assumeUnitWeight: true');
+        else if (opts.weightProp && String(opts.weightProp).trim()) {
+            entries.push(`relationshipWeightProperty: ${literal(String(opts.weightProp).trim())}`);
+        }
+    }
+    if (spec.needsSource && Number.isInteger(opts.sourceNode)) entries.push(`sourceNode: ${opts.sourceNode}`);
+    if (spec.needsTarget && Number.isInteger(opts.targetNode)) entries.push(`targetNode: ${opts.targetNode}`);
+    if (allowedOpts.has('nodeLabels') && opts.nodeLabels?.length) {
+        entries.push(`nodeLabels: [${opts.nodeLabels.map(literal).join(', ')}]`);
+    }
+    if (allowedOpts.has('relationshipTypes') && opts.relationshipTypes?.length) {
+        entries.push(`relationshipTypes: [${opts.relationshipTypes.map(literal).join(', ')}]`);
+    }
+    if (allowedOpts.has('dampingFactor') && opts.dampingFactor !== '' && opts.dampingFactor !== undefined) {
+        const d = Number(opts.dampingFactor);
+        if (Number.isFinite(d) && d !== 0.85) entries.push(`dampingFactor: ${d}`);
+    }
+    if (allowedOpts.has('maxIterations') && opts.maxIterations !== '' && opts.maxIterations !== undefined) {
+        const m = Number(opts.maxIterations);
+        if (Number.isInteger(m) && m !== 20) entries.push(`maxIterations: ${m}`);
+    }
+    if (allowedOpts.has('tolerance') && opts.tolerance !== '' && opts.tolerance !== undefined) {
+        const t = Number(opts.tolerance);
+        if (Number.isFinite(t) && t !== 1e-7) entries.push(`tolerance: ${t}`);
+    }
+    const call = `CALL ${spec.procedure}({${entries.join(', ')}})`;
+    if (spec.algorithm === 'pagerank') {
+        return `${call}\nYIELD nodeId, score\nRETURN nodeId, score\nORDER BY score DESC`;
+    }
+    return call;
+}
+
+// ---------- Helpers for rendering algorithm marks ----------
+
+function findEdgeBetween(graph, u, v, preferred = null) {
+    if (preferred !== null && preferred !== undefined) {
+        const e = graph.edges[preferred];
+        if (e && ((e.from === u && e.to === v) || (e.from === v && e.to === u))) return preferred;
+    }
+    for (let i = 0; i < graph.edges.length; i++) {
+        const e = graph.edges[i];
+        if ((e.from === u && e.to === v) || (e.from === v && e.to === u)) return i;
+    }
+    return null;
+}
+
+function cycleEdges(graph, cycle, conflictEdge, treeEdge) {
+    const out = [];
+    for (let k = 0; k < cycle.length; k++) {
+        const u = cycle[k];
+        const v = cycle[(k + 1) % cycle.length];
+        const pref = findEdgeBetween(graph, u, v, conflictEdge) === conflictEdge ? conflictEdge
+            : (treeEdge.get(u) !== undefined && findEdgeBetween(graph, u, v, treeEdge.get(u)) === treeEdge.get(u) ? treeEdge.get(u)
+                : (treeEdge.get(v) !== undefined && findEdgeBetween(graph, u, v, treeEdge.get(v)) === treeEdge.get(v) ? treeEdge.get(v) : null));
+        const e = findEdgeBetween(graph, u, v, pref);
+        if (e !== null) out.push(e);
+    }
+    return out;
+}
+
+function intraGroupEdges(graph, groupOf) {
+    const edges = new Map();
+    graph.edges.forEach((e, i) => {
+        const g = groupOf.get(e.from);
+        if (g !== undefined && g === groupOf.get(e.to)) edges.set(i, GROUP_STATES[g % GROUP_STATES.length]);
+    });
+    return edges;
+}
+
+function pageRankMark(nodes, scores) {
+    const nodeStates = new Map();
+    const badges = new Map();
+    const scales = new Map();
+    if (!nodes.length || !scores.length) {
+        return { mark: { nodes: nodeStates, edges: new Map(), badges, scales, dim: false }, legend: null };
+    }
+    let min = Infinity;
+    let max = -Infinity;
+    for (const s of scores) {
+        if (s < min) min = s;
+        if (s > max) max = s;
+    }
+    const span = max - min;
+    nodes.forEach((id, k) => {
+        const s = scores[k];
+        const t = span > 1e-12 ? (s - min) / span : 0.5;
+        const bin = Math.min(RANK_STATES.length - 1, Math.floor(t * RANK_STATES.length));
+        nodeStates.set(id, RANK_STATES[bin]);
+        scales.set(id, Number((0.85 + t * 0.75).toFixed(2)));
+        badges.set(id, `${(s * 100).toFixed(s >= 0.1 ? 0 : 1)}%`);
+    });
+    return {
+        mark: { nodes: nodeStates, edges: new Map(), badges, scales, dim: false },
+        legend: {
+            kind: 'pagerank',
+            min: fmtScore(min),
+            max: fmtScore(max),
+            items: RANK_STATES.map((state, idx) => ({ state, label: idx === 0 ? fmtScore(min) : idx === RANK_STATES.length - 1 ? fmtScore(max) : '' }))
+        }
+    };
+}
+
+function groupColorIndex(groupIds, id) {
+    if (!groupIds.has(id)) groupIds.set(id, groupIds.size);
+    return groupIds.get(id);
+}
+
+/** Build the final result drawing highlight and legend directly from engine rows and trace. */
+export function buildAlgoOverview(result, graph, name) {
+    const trace = result.trace;
+    if (!trace) return { mark: {}, legend: null, note: '' };
+    const algo = trace.meta.algorithm;
+    const who = (i) => (graph.nodes[i] ? name(graph.nodes[i]) : `#${i}`);
+    const colIndex = Object.fromEntries(result.columns.map((c, i) => [c, i]));
+    const rows = result.rows;
+
+    if (algo === 'wcc' || algo === 'scc') {
+        const groupIds = new Map();
+        const groupOf = new Map();
+        const nodeStates = new Map();
+        const badges = new Map();
+        for (const step of trace.steps) {
+            if (step.kind === 'mark' && (step.tag === 'component' || step.tag === 'scc')) {
+                const idx = groupColorIndex(groupIds, step.group ?? groupIds.size);
+                const st = GROUP_STATES[idx % GROUP_STATES.length];
+                for (const n of step.nodes) {
+                    groupOf.set(n, idx);
+                    nodeStates.set(n, st);
+                    badges.set(n, String(idx + 1));
+                }
+            }
+        }
+        const edges = intraGroupEdges(graph, groupOf);
+        const legendItems = [...groupIds.entries()].slice(0, 8).map(([gid, idx]) => ({
+            state: GROUP_STATES[idx % GROUP_STATES.length],
+            label: `${algo === 'scc' ? 'SCC' : 'Component'} ${idx + 1} (id ${gid})`
+        }));
+        if (groupIds.size > 8) legendItems.push({ state: 'plain', label: `and ${groupIds.size - 8} more` });
+        return {
+            mark: { nodes: nodeStates, edges, badges, dim: nodeStates.size < graph.nodes.length },
+            legend: legendItems.length ? { kind: 'groups', items: legendItems } : null
+        };
+    }
+
+    if (algo === 'bipartite') {
+        const conflict = [...trace.steps].reverse().find((s) => s.kind === 'conflict');
+        if (conflict) {
+            const treeEdge = new Map();
+            for (const s of trace.steps) if (s.kind === 'color' && s.via !== undefined) treeEdge.set(s.node, s.via);
+            const cEdges = cycleEdges(graph, conflict.cycle, conflict.edge, treeEdge);
+            return {
+                mark: {
+                    nodes: new Map(conflict.cycle.map((n) => [n, 'no'])),
+                    edges: new Map(cEdges.map((e) => [e, 'no'])),
+                    badges: new Map(conflict.cycle.map((n, k) => [n, String(k + 1)])),
+                    dim: true
+                },
+                legend: { kind: 'bipartite', items: [{ state: 'no', label: `Odd cycle (${conflict.cycle.length} nodes)` }] }
+            };
+        }
+        const nodeStates = new Map();
+        const badges = new Map();
+        for (const s of trace.steps) {
+            if (s.kind === 'mark' && s.tag === 'bipartite') {
+                const st = s.group === 0 ? 'g0' : 'g1';
+                const tag = s.group === 0 ? 'L' : 'R';
+                for (const n of s.nodes) { nodeStates.set(n, st); badges.set(n, tag); }
+            }
+        }
+        return {
+            mark: { nodes: nodeStates, edges: new Map(), badges, dim: nodeStates.size > 0 && nodeStates.size < graph.nodes.length },
+            legend: { kind: 'bipartite', items: [{ state: 'g0', label: 'Left side (L)' }, { state: 'g1', label: 'Right side (R)' }] }
+        };
+    }
+
+    if (algo === 'bridges') {
+        const nodeStates = new Map();
+        const edgeStates = new Map();
+        for (const s of trace.steps) {
+            if (s.kind === 'mark' && s.tag === 'bridge') {
+                for (const e of s.edges ?? []) edgeStates.set(e, 'no');
+                for (const n of s.nodes ?? []) nodeStates.set(n, 'try');
+            }
+        }
+        return {
+            mark: { nodes: nodeStates, edges: edgeStates, dim: edgeStates.size > 0 },
+            legend: { kind: 'bridge', items: [{ state: 'no', label: edgeStates.size ? `Bridge (${edgeStates.size})` : 'No bridges found' }] }
+        };
+    }
+
+    if (algo === 'articulation_points') {
+        const nodeStates = new Map();
+        const badges = new Map();
+        for (const s of trace.steps) {
+            if (s.kind === 'mark' && s.tag === 'articulation') {
+                for (const n of s.nodes ?? []) { nodeStates.set(n, 'no'); badges.set(n, '!'); }
+            }
+        }
+        return {
+            mark: { nodes: nodeStates, edges: new Map(), badges, dim: nodeStates.size > 0 },
+            legend: { kind: 'articulation', items: [{ state: 'no', label: nodeStates.size ? `Articulation point (${nodeStates.size})` : 'No articulation points found' }] }
+        };
+    }
+
+    if (algo === 'stoer_wagner' || algo === 'st_min_cut') {
+        const cut = [...trace.steps].reverse().find((s) => s.kind === 'cut');
+        if (!cut) return { mark: {}, legend: null };
+        const nodeStates = new Map();
+        const badges = new Map();
+        const tagA = algo === 'st_min_cut' ? 'S' : 'A';
+        const tagB = algo === 'st_min_cut' ? 'T' : 'B';
+        for (const n of cut.sideA ?? []) { nodeStates.set(n, 'g0'); badges.set(n, tagA); }
+        for (const n of cut.sideB ?? []) { nodeStates.set(n, 'g1'); badges.set(n, tagB); }
+        const edgeStates = new Map((cut.cutEdges ?? []).map((e) => [e, 'no']));
+        return {
+            mark: { nodes: nodeStates, edges: edgeStates, badges, dim: nodeStates.size < graph.nodes.length },
+            legend: {
+                kind: 'cut',
+                items: [
+                    { state: 'g0', label: algo === 'st_min_cut' ? 'Source side (S)' : 'Side A' },
+                    { state: 'g1', label: algo === 'st_min_cut' ? 'Target side (T)' : 'Side B' },
+                    { state: 'no', label: `Cut (${fmtNum(cut.cutValue)})` }
+                ]
+            }
+        };
+    }
+
+    if (algo === 'pagerank') {
+        const lastIter = [...trace.steps].reverse().find((s) => s.kind === 'iteration');
+        if (lastIter) return pageRankMark(trace.nodes ?? [], lastIter.scores ?? []);
+        if (colIndex.nodeId !== undefined && colIndex.score !== undefined) {
+            const ids = [];
+            const vals = [];
+            for (const r of rows) {
+                const n = r[colIndex.nodeId];
+                const s = numericWeight(r[colIndex.score]);
+                if (n && typeof n === 'object' && 'node' in n && s !== null) { ids.push(n.node); vals.push(s); }
+            }
+            return pageRankMark(ids, vals);
+        }
+        return { mark: {}, legend: null };
+    }
+
+    if (algo === 'dijkstra' || algo === 'bfs') {
+        const pathStep = [...trace.steps].reverse().find((s) => s.kind === 'path');
+        if (pathStep) {
+            const nodeStates = new Map(pathStep.nodes.map((n) => [n, 'path']));
+            const edgeStates = new Map(pathStep.edges.map((e) => [e, 'path']));
+            const badges = new Map();
+            const costRow = colIndex.costs !== undefined && rows[0] ? rows[0][colIndex.costs] : null;
+            if (Array.isArray(costRow) && costRow.length === pathStep.nodes.length) {
+                pathStep.nodes.forEach((n, k) => badges.set(n, fmtNum(costRow[k])));
+            } else {
+                pathStep.nodes.forEach((n, k) => badges.set(n, String(k)));
+            }
+            return {
+                mark: { nodes: nodeStates, edges: edgeStates, badges, dim: true },
+                legend: { kind: 'path', items: [{ state: 'path', label: `Shortest path (cost ${fmtNum(pathStep.cost)})` }] }
+            };
+        }
+        const startStep = trace.steps.find((s) => s.kind === 'start');
+        return {
+            mark: startStep ? { nodes: new Map([[startStep.node, 'try']]), edges: new Map(), dim: true } : {},
+            legend: { kind: 'path', items: [{ state: 'no', label: 'No path found' }] }
+        };
+    }
+
+    if (algo === 'dijkstra_all' || algo === 'bfs_all') {
+        const nodeStates = new Map();
+        const edgeStates = new Map();
+        const badges = new Map();
+        let src = null;
+        for (const s of trace.steps) {
+            if (s.kind === 'start') { src = s.node; nodeStates.set(s.node, 'try'); badges.set(s.node, '0'); }
+            else if (s.kind === 'visit') {
+                if (s.node !== src) nodeStates.set(s.node, 'path');
+                if (s.via !== undefined) edgeStates.set(s.via, 'path');
+                if (s.value !== undefined) badges.set(s.node, fmtNum(s.value));
+            }
+        }
+        return {
+            mark: { nodes: nodeStates, edges: edgeStates, badges, dim: true },
+            legend: { kind: 'path', items: [{ state: 'try', label: src !== null ? `Source (${who(src)})` : 'Source' }, { state: 'path', label: 'Shortest-path tree' }] }
+        };
+    }
+
+    return { mark: {}, legend: null };
+}
+
+/**
+ * Turn result.trace into a list of step states for the existing step player.
+ * Each step has { text, mark, focus, legend }.
+ */
+export function readAlgoSteps(result, graph, name) {
+    const trace = result.trace;
+    if (!trace) return null;
+    const algo = trace.meta.algorithm;
+    const who = (i) => (graph.nodes[i] ? name(graph.nodes[i]) : `#${i}`);
+    const edgeText = (id) => {
+        const e = graph.edges[id];
+        return e ? `${who(e.from)} ${e.type} ${who(e.to)}` : `#${id}`;
+    };
+    const overview = buildAlgoOverview(result, graph, name);
+
+    const steps = [];
+    const groupIds = new Map();
+    const fixedGroupOf = new Map();
+    const activeNodes = new Map();
+    const activeEdges = new Map();
+    const treeEdge = new Map();
+    const settled = new Map();       // node -> value
+    const tentative = new Map();     // node -> value
+    const sideOf = new Map();        // node -> 0 | 1
+    const foundBridges = new Set();
+    const foundAPs = new Set();
+    const dfsEdges = new Set();
+    const discOf = new Map();
+    const lowOf = new Map();
+    const mergedSets = new Map();    // rep -> Set<node>
+    let phase = 0;
+
+    const getGroup = (rep) => {
+        if (!mergedSets.has(rep)) mergedSets.set(rep, new Set([rep]));
+        return mergedSets.get(rep);
+    };
+
+    for (const s of trace.steps) {
+        if (algo === 'wcc') {
+            if (s.kind === 'start') {
+                const idx = groupColorIndex(groupIds, s.group ?? groupIds.size);
+                const st = GROUP_STATES[idx % GROUP_STATES.length];
+                activeNodes.set(s.node, st);
+                const nodes = new Map(activeNodes);
+                nodes.set(s.node, 'try');
+                const badges = new Map([...activeNodes].map(([n]) => [n, String((fixedGroupOf.get(n) ?? idx) + 1)]));
+                fixedGroupOf.set(s.node, idx);
+                steps.push({
+                    text: `Start component ${idx + 1} at ${who(s.node)}.`,
+                    focus: [s.node],
+                    mark: { nodes, edges: new Map(activeEdges), badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'visit') {
+                const idx = groupColorIndex(groupIds, s.group ?? 0);
+                const st = GROUP_STATES[idx % GROUP_STATES.length];
+                activeNodes.set(s.node, st);
+                fixedGroupOf.set(s.node, idx);
+                if (s.via !== undefined) activeEdges.set(s.via, st);
+                const nodes = new Map(activeNodes);
+                nodes.set(s.node, 'try');
+                const edges = new Map(activeEdges);
+                if (s.via !== undefined) edges.set(s.via, 'try');
+                const badges = new Map([...fixedGroupOf].map(([n, g]) => [n, String(g + 1)]));
+                steps.push({
+                    text: `Reach ${who(s.node)}${s.via !== undefined ? ` along ${graph.edges[s.via]?.type ?? 'relationship'}` : ''} into component ${idx + 1}.`,
+                    focus: [s.node],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'mark') {
+                const idx = groupColorIndex(groupIds, s.group ?? 0);
+                const st = GROUP_STATES[idx % GROUP_STATES.length];
+                for (const n of s.nodes ?? []) { activeNodes.set(n, st); fixedGroupOf.set(n, idx); }
+                const edges = intraGroupEdges(graph, fixedGroupOf);
+                const badges = new Map([...fixedGroupOf].map(([n, g]) => [n, String(g + 1)]));
+                steps.push({
+                    text: `Component ${idx + 1} finishes with ${plural((s.nodes ?? []).length, 'node')}.`,
+                    focus: (s.nodes ?? []).slice(0, 12),
+                    mark: { nodes: new Map(activeNodes), edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            }
+            continue;
+        }
+
+        if (algo === 'scc') {
+            if (s.kind === 'visit') {
+                discOf.set(s.node, s.value);
+                lowOf.set(s.node, s.secondary);
+                if (s.via !== undefined) dfsEdges.add(s.via);
+                const nodes = new Map();
+                for (const [n, g] of fixedGroupOf) nodes.set(n, GROUP_STATES[g % GROUP_STATES.length]);
+                for (const n of discOf.keys()) if (!fixedGroupOf.has(n)) nodes.set(n, 'wait');
+                nodes.set(s.node, 'try');
+                const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
+                if (s.via !== undefined) edges.set(s.via, 'try');
+                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                steps.push({
+                    text: `Visit ${who(s.node)} (discovery ${s.value}, low-link ${s.secondary})${s.via !== undefined ? ` via ${graph.edges[s.via]?.type ?? 'relationship'}` : ''}.`,
+                    focus: [s.node],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'relax') {
+                lowOf.set(s.from, s.value);
+                const nodes = new Map();
+                for (const [n, g] of fixedGroupOf) nodes.set(n, GROUP_STATES[g % GROUP_STATES.length]);
+                for (const n of discOf.keys()) if (!fixedGroupOf.has(n)) nodes.set(n, 'wait');
+                nodes.set(s.from, 'try');
+                nodes.set(s.to, 'path');
+                const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
+                edges.set(s.edge, 'try');
+                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                steps.push({
+                    text: `Link from ${who(s.from)} to ${who(s.to)} lowers ${who(s.from)}'s low-link to ${s.value}.`,
+                    focus: [s.from, s.to],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'mark') {
+                const idx = groupColorIndex(groupIds, s.group ?? groupIds.size);
+                for (const n of s.nodes ?? []) fixedGroupOf.set(n, idx);
+                const nodes = new Map();
+                for (const [n, g] of fixedGroupOf) nodes.set(n, GROUP_STATES[g % GROUP_STATES.length]);
+                const edges = intraGroupEdges(graph, fixedGroupOf);
+                const badges = new Map([...fixedGroupOf].map(([n, g]) => [n, String(g + 1)]));
+                const names = (s.nodes ?? []).slice(0, 4).map(who).join(', ');
+                const extra = (s.nodes ?? []).length > 4 ? ` and ${(s.nodes ?? []).length - 4} more` : '';
+                steps.push({
+                    text: `Strongly connected component ${idx + 1} closes with ${plural((s.nodes ?? []).length, 'node')}: ${names}${extra}.`,
+                    focus: (s.nodes ?? []).slice(0, 12),
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            }
+            continue;
+        }
+
+        if (algo === 'bipartite') {
+            if (s.kind === 'color') {
+                sideOf.set(s.node, s.side);
+                if (s.via !== undefined) treeEdge.set(s.node, s.via);
+                const nodes = new Map([...sideOf].map(([n, side]) => [n, side === 0 ? 'g0' : 'g1']));
+                const badges = new Map([...sideOf].map(([n, side]) => [n, side === 0 ? 'L' : 'R']));
+                const edges = new Map([...treeEdge.values()].map((e) => [e, 'wait']));
+                if (s.via !== undefined) edges.set(s.via, 'try');
+                const sideName = s.side === 0 ? 'Left' : 'Right';
+                steps.push({
+                    text: `Place ${who(s.node)} on the ${sideName} side${s.via !== undefined ? ` across ${graph.edges[s.via]?.type ?? 'relationship'}` : ' as a component start'}.`,
+                    focus: [s.node],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: { kind: 'bipartite', items: [{ state: 'g0', label: 'Left side (L)' }, { state: 'g1', label: 'Right side (R)' }] }
+                });
+            } else if (s.kind === 'conflict') {
+                const cEdges = cycleEdges(graph, s.cycle ?? [], s.edge, treeEdge);
+                const nodes = new Map((s.cycle ?? []).map((n) => [n, 'no']));
+                const edges = new Map(cEdges.map((e) => [e, 'no']));
+                const badges = new Map((s.cycle ?? []).map((n, k) => [n, String(k + 1)]));
+                const names = (s.cycle ?? []).slice(0, 5).map(who).join(' - ');
+                steps.push({
+                    text: `Conflict on ${edgeText(s.edge)}: both ends share a side, giving an odd cycle of ${(s.cycle ?? []).length} nodes (${names}).`,
+                    focus: s.cycle ?? [],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: { kind: 'bipartite', items: [{ state: 'no', label: `Odd cycle (${(s.cycle ?? []).length} nodes)` }] }
+                });
+            } else if (s.kind === 'mark') {
+                for (const n of s.nodes ?? []) sideOf.set(n, s.group ?? 0);
+                const nodes = new Map([...sideOf].map(([n, side]) => [n, side === 0 ? 'g0' : 'g1']));
+                const badges = new Map([...sideOf].map(([n, side]) => [n, side === 0 ? 'L' : 'R']));
+                const sideName = s.group === 0 ? 'Left' : 'Right';
+                steps.push({
+                    text: `Graph is bipartite: ${sideName} side has ${plural((s.nodes ?? []).length, 'node')}.`,
+                    focus: (s.nodes ?? []).slice(0, 12),
+                    mark: { nodes, edges: new Map(), badges, dim: nodes.size > 0 && nodes.size < graph.nodes.length },
+                    legend: overview.legend
+                });
+            }
+            continue;
+        }
+
+        if (algo === 'bridges' || algo === 'articulation_points') {
+            if (s.kind === 'visit') {
+                discOf.set(s.node, s.value);
+                lowOf.set(s.node, s.secondary);
+                if (s.via !== undefined) dfsEdges.add(s.via);
+                const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
+                for (const ap of foundAPs) nodes.set(ap, 'no');
+                nodes.set(s.node, 'try');
+                const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
+                for (const b of foundBridges) edges.set(b, 'no');
+                if (s.via !== undefined && !foundBridges.has(s.via)) edges.set(s.via, 'try');
+                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                for (const ap of foundAPs) badges.set(ap, '!');
+                steps.push({
+                    text: `Visit ${who(s.node)} (discovery ${s.value}, low-link ${s.secondary})${s.via !== undefined ? ` along ${graph.edges[s.via]?.type ?? 'relationship'}` : ''}.`,
+                    focus: [s.node],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'relax') {
+                lowOf.set(s.from, s.value);
+                const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
+                for (const ap of foundAPs) nodes.set(ap, 'no');
+                nodes.set(s.from, 'try');
+                nodes.set(s.to, 'path');
+                const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
+                for (const b of foundBridges) edges.set(b, 'no');
+                edges.set(s.edge, 'path');
+                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                for (const ap of foundAPs) badges.set(ap, '!');
+                steps.push({
+                    text: `Alternate route from ${who(s.from)} to ${who(s.to)} lowers low-link to ${s.value} (cycle bypass found).`,
+                    focus: [s.from, s.to],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'mark' && s.tag === 'bridge') {
+                for (const e of s.edges ?? []) foundBridges.add(e);
+                const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
+                for (const n of s.nodes ?? []) nodes.set(n, 'try');
+                const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
+                for (const b of foundBridges) edges.set(b, 'no');
+                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                steps.push({
+                    text: `Bridge found: ${edgeText((s.edges ?? [])[0])} has no bypass, so removing it disconnects the graph.`,
+                    focus: s.nodes ?? [],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'mark' && s.tag === 'articulation') {
+                for (const n of s.nodes ?? []) foundAPs.add(n);
+                const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
+                for (const ap of foundAPs) nodes.set(ap, 'no');
+                const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
+                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                for (const ap of foundAPs) badges.set(ap, '!');
+                steps.push({
+                    text: `Articulation point found: removing ${who((s.nodes ?? [])[0])} splits the graph.`,
+                    focus: s.nodes ?? [],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            }
+            continue;
+        }
+
+        if (algo === 'stoer_wagner') {
+            if (s.kind === 'contract') {
+                phase++;
+                const mergedMembers = [...getGroup(s.merged)];
+                const intoSet = getGroup(s.into);
+                const nodes = new Map();
+                for (const n of intoSet) nodes.set(n, 'wait');
+                for (const n of mergedMembers) nodes.set(n, s.best ? 'path' : 'try');
+                for (const n of mergedMembers) intoSet.add(n);
+                mergedSets.delete(s.merged);
+                steps.push({
+                    text: `Phase ${phase}: cut around ${who(s.merged)} weighs ${fmtNum(s.cutWeight)}${s.best ? ' (new best minimum cut)' : ''}; contract ${who(s.merged)} into ${who(s.into)}.`,
+                    focus: [...mergedMembers.slice(0, 6), s.into],
+                    mark: { nodes, edges: new Map(), dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'cut') {
+                const nodes = new Map();
+                const badges = new Map();
+                for (const n of s.sideA ?? []) { nodes.set(n, 'g0'); badges.set(n, 'A'); }
+                for (const n of s.sideB ?? []) { nodes.set(n, 'g1'); badges.set(n, 'B'); }
+                const edges = new Map((s.cutEdges ?? []).map((e) => [e, 'no']));
+                steps.push({
+                    text: `Global minimum cut has weight ${fmtNum(s.cutValue)} across ${plural((s.cutEdges ?? []).length, 'relationship')}.`,
+                    focus: [...(s.sideA ?? []).slice(0, 6), ...(s.sideB ?? []).slice(0, 6)],
+                    mark: { nodes, edges, badges, dim: nodes.size < graph.nodes.length },
+                    legend: overview.legend
+                });
+            }
+            continue;
+        }
+
+        if (algo === 'st_min_cut') {
+            if (s.kind === 'augment') {
+                const nodes = new Map((s.nodes ?? []).map((n) => [n, 'path']));
+                if ((s.nodes ?? []).length) {
+                    nodes.set(s.nodes[0], 'try');
+                    nodes.set(s.nodes[s.nodes.length - 1], 'wait');
+                }
+                const edges = new Map((s.edges ?? []).map((e) => [e, 'path']));
+                const route = (s.nodes ?? []).map(who).join(' -> ');
+                steps.push({
+                    text: `Push flow ${fmtNum(s.flow)} along ${route} (total flow now ${fmtNum(s.totalFlow)}).`,
+                    focus: s.nodes ?? [],
+                    mark: { nodes, edges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'cut') {
+                const nodes = new Map();
+                const badges = new Map();
+                for (const n of s.sideA ?? []) { nodes.set(n, 'g0'); badges.set(n, 'S'); }
+                for (const n of s.sideB ?? []) { nodes.set(n, 'g1'); badges.set(n, 'T'); }
+                const edges = new Map((s.cutEdges ?? []).map((e) => [e, 'no']));
+                steps.push({
+                    text: `No augmenting path remains. Max flow equals minimum cut ${fmtNum(s.cutValue)} across ${plural((s.cutEdges ?? []).length, 'cut relationship')}.`,
+                    focus: [...(s.sideA ?? []).slice(0, 6), ...(s.sideB ?? []).slice(0, 6)],
+                    mark: { nodes, edges, badges, dim: nodes.size < graph.nodes.length },
+                    legend: overview.legend
+                });
+            }
+            continue;
+        }
+
+        if (algo === 'pagerank') {
+            if (s.kind === 'iteration') {
+                const pr = pageRankMark(trace.nodes ?? [], s.scores ?? []);
+                let bestIdx = 0;
+                for (let k = 1; k < (s.scores ?? []).length; k++) if (s.scores[k] > s.scores[bestIdx]) bestIdx = k;
+                const topNode = (trace.nodes ?? [])[bestIdx];
+                const topScore = (s.scores ?? [])[bestIdx];
+                const topText = topNode !== undefined ? ` Top: ${who(topNode)} (${fmtScore(topScore)}).` : '';
+                steps.push({
+                    text: `Iteration ${s.iter}: largest rank change ${fmtNum(s.delta)}.${topText}`,
+                    focus: topNode !== undefined ? [topNode] : [],
+                    mark: pr.mark,
+                    legend: pr.legend
+                });
+            }
+            continue;
+        }
+
+        if (algo === 'dijkstra' || algo === 'dijkstra_all' || algo === 'bfs' || algo === 'bfs_all') {
+            const weighted = algo === 'dijkstra' || algo === 'dijkstra_all';
+            if (s.kind === 'start') {
+                settled.set(s.node, 0);
+                steps.push({
+                    text: `Start ${weighted ? 'Dijkstra' : 'BFS'} at ${who(s.node)} with ${weighted ? 'cost 0' : '0 hops'}.`,
+                    focus: [s.node],
+                    mark: { nodes: new Map([[s.node, 'try']]), edges: new Map(), badges: new Map([[s.node, '0']]), dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'relax') {
+                tentative.set(s.to, s.value);
+                const nodes = new Map([...tentative.keys()].map((n) => [n, 'wait']));
+                for (const n of settled.keys()) nodes.set(n, 'path');
+                nodes.set(s.from, 'path');
+                nodes.set(s.to, 'try');
+                const edges = new Map([...treeEdge.values()].map((e) => [e, 'path']));
+                edges.set(s.edge, 'try');
+                const badges = new Map([...tentative, ...settled].map(([n, v]) => [n, fmtNum(v)]));
+                steps.push({
+                    text: `From ${who(s.from)}, relax ${graph.edges[s.edge]?.type ?? 'relationship'} to ${who(s.to)} for tentative cost ${fmtNum(s.value)}.`,
+                    focus: [s.from, s.to],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'visit') {
+                settled.set(s.node, s.value ?? 0);
+                tentative.delete(s.node);
+                if (s.via !== undefined) treeEdge.set(s.node, s.via);
+                const nodes = new Map([...tentative.keys()].map((n) => [n, 'wait']));
+                for (const n of settled.keys()) nodes.set(n, 'path');
+                nodes.set(s.node, 'try');
+                const edges = new Map([...treeEdge.values()].map((e) => [e, 'path']));
+                if (s.via !== undefined) edges.set(s.via, 'try');
+                const badges = new Map([...tentative, ...settled].map(([n, v]) => [n, fmtNum(v)]));
+                const unit = weighted ? `cost ${fmtNum(s.value)}` : plural(s.value ?? 0, 'hop');
+                steps.push({
+                    text: `${weighted ? 'Settle' : 'Reach'} ${who(s.node)} at ${unit}${s.via !== undefined ? ` via ${graph.edges[s.via]?.type ?? 'relationship'}` : ''}.`,
+                    focus: [s.node],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            } else if (s.kind === 'path') {
+                const nodes = new Map((s.nodes ?? []).map((n) => [n, 'path']));
+                const edges = new Map((s.edges ?? []).map((e) => [e, 'path']));
+                const badges = new Map();
+                (s.nodes ?? []).forEach((n, k) => badges.set(n, settled.has(n) ? fmtNum(settled.get(n)) : String(k)));
+                const route = (s.nodes ?? []).map(who).join(' -> ');
+                steps.push({
+                    text: `Shortest path found (${weighted ? `cost ${fmtNum(s.cost)}` : plural(s.cost ?? 0, 'hop')}): ${route}.`,
+                    focus: s.nodes ?? [],
+                    mark: { nodes, edges, badges, dim: true },
+                    legend: overview.legend
+                });
+            }
+        }
+    }
+
+    const openingText = steps.length
+        ? `${trace.meta.summary}. Showing the result; press Step or Play to watch all ${plural(steps.length, 'step')}.`
+        : `${trace.meta.summary}.`;
+
+    return {
+        meta: trace.meta,
+        cut: Boolean(trace.cut),
+        opening: { text: openingText, mark: overview.mark, legend: overview.legend },
+        steps
+    };
+}
+
+/** Highlight a single clicked row of an algorithm result table on the drawing. */
+export function pickAlgoRow(result, rowIndex, graph, name) {
+    const row = result.rows[rowIndex];
+    if (!row) return null;
+    const who = (i) => (graph.nodes[i] ? name(graph.nodes[i]) : `#${i}`);
+    const byCol = Object.fromEntries(result.columns.map((c, i) => [c, row[i]]));
+    const algo = result.trace?.meta?.algorithm;
+
+    // Shortest path row: nodeIds + costs.
+    if (Array.isArray(byCol.nodeIds)) {
+        const ids = byCol.nodeIds.filter((v) => v && typeof v === 'object' && 'node' in v).map((v) => v.node);
+        const costs = Array.isArray(byCol.costs) ? byCol.costs : [];
+        const rawPath = result.paths?.[rowIndex]?.[0] ?? [];
+        const edgeIds = rawPath.length === ids.length * 2 - 1 ? rawPath.slice(ids.length)
+            : ids.slice(0, -1).map((u, k) => findEdgeBetween(graph, u, ids[k + 1])).filter((e) => e !== null);
+        const badges = new Map(ids.map((n, k) => [n, costs[k] !== undefined ? fmtNum(costs[k]) : String(k)]));
+        return {
+            focus: ids,
+            mark: { nodes: new Map(ids.map((n) => [n, 'path'])), edges: new Map(edgeIds.map((e) => [e, 'path'])), badges, dim: true },
+            text: `${ids.map(who).join(' -> ')} (total cost ${fmtNum(byCol.totalCost)})`
+        };
+    }
+
+    // Min cut row (Stoer-Wagner or s-t).
+    if (Array.isArray(byCol.cutEdges)) {
+        const overview = buildAlgoOverview(result, graph, name);
+        return {
+            focus: [...(overview.mark.nodes?.keys() ?? [])].slice(0, 20),
+            mark: overview.mark,
+            legend: overview.legend,
+            text: `Cut value ${fmtNum(byCol.cutValue)} across ${plural(byCol.cutEdges.length, 'relationship')}.`
+        };
+    }
+
+    // Bipartite summary row.
+    if ('isBipartite' in byCol) {
+        const overview = buildAlgoOverview(result, graph, name);
+        const text = byCol.isBipartite
+            ? `Bipartite: ${plural((byCol.left ?? []).length, 'node')} on Left, ${plural((byCol.right ?? []).length, 'node')} on Right.`
+            : `Not bipartite: odd cycle of ${(byCol.oddCycle ?? []).length} nodes (${(byCol.oddCycle ?? []).map((v) => who(v.node)).join(' - ')}).`;
+        return { focus: [...(overview.mark.nodes?.keys() ?? [])].slice(0, 20), mark: overview.mark, legend: overview.legend, text };
+    }
+
+    // Bridges row.
+    if (byCol.relationshipId && typeof byCol.relationshipId === 'object' && 'rel' in byCol.relationshipId) {
+        const relId = byCol.relationshipId.rel;
+        const e = graph.edges[relId];
+        return {
+            focus: e ? [e.from, e.to] : [],
+            mark: { nodes: e ? new Map([[e.from, 'try'], [e.to, 'try']]) : new Map(), edges: new Map([[relId, 'no']]), dim: true },
+            text: e ? `Bridge: ${who(e.from)} ${e.type} ${who(e.to)}` : `Bridge #${relId}`
+        };
+    }
+
+    // WCC / SCC component row: highlight the whole component and focus this node.
+    if ((algo === 'wcc' || algo === 'scc') && byCol.nodeId?.node !== undefined && byCol.componentId !== undefined) {
+        const targetComp = byCol.componentId;
+        const members = [];
+        const nodeCol = result.columns.indexOf('nodeId');
+        const compCol = result.columns.indexOf('componentId');
+        for (const r of result.rows) {
+            if (r[compCol] === targetComp && r[nodeCol]?.node !== undefined) members.push(r[nodeCol].node);
+        }
+        const nodes = new Map(members.map((n) => [n, 'g0']));
+        nodes.set(byCol.nodeId.node, 'try');
+        const memberSet = new Set(members);
+        const edges = new Map();
+        graph.edges.forEach((e, i) => { if (memberSet.has(e.from) && memberSet.has(e.to)) edges.set(i, 'g0'); });
+        return {
+            focus: [byCol.nodeId.node],
+            mark: { nodes, edges, dim: true },
+            text: `${who(byCol.nodeId.node)} is in component ${targetComp} (${plural(members.length, 'node')}).`
+        };
+    }
+
+    // PageRank row: keep PageRank scaling and highlight the selected node.
+    if (algo === 'pagerank' && byCol.nodeId?.node !== undefined) {
+        const overview = buildAlgoOverview(result, graph, name);
+        const nodes = new Map(overview.mark.nodes ?? []);
+        nodes.set(byCol.nodeId.node, 'try');
+        return {
+            focus: [byCol.nodeId.node],
+            mark: { ...overview.mark, nodes },
+            legend: overview.legend,
+            text: `${who(byCol.nodeId.node)}: PageRank score ${fmtNum(byCol.score)}.`
+        };
+    }
+
+    // Generic fallback: highlight any node or relationship values present in the row.
+    const nodes = new Map();
+    const edges = new Map();
+    const collect = (v) => {
+        if (Array.isArray(v)) v.forEach(collect);
+        else if (v && typeof v === 'object') {
+            if ('node' in v) nodes.set(v.node, algo === 'articulation_points' ? 'no' : 'path');
+            if ('rel' in v) edges.set(v.rel, 'path');
+        }
+    };
+    row.forEach(collect);
+    const focus = [...nodes.keys()];
+    return {
+        focus,
+        mark: { nodes, edges, badges: algo === 'articulation_points' ? new Map(focus.map((n) => [n, '!'])) : new Map(), dim: nodes.size > 0 || edges.size > 0 },
+        text: focus.length ? focus.map(who).join(', ') : ''
+    };
+}

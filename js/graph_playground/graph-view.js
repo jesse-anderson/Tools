@@ -7,7 +7,7 @@ const MAX_EDGE_LABELS = 60;
 // Arrowhead length in user units, per state. The line stops at the arrow's base,
 // so a thicker highlighted line never runs over the head; a bigger head grows
 // with it. The line is trimmed to leave room for the longest.
-const ARROW = { plain: 9, path: 13, try: 12, no: 12, wait: 9 };
+const ARROW = { plain: 9, path: 13, try: 12, no: 12, wait: 9, g0: 10, g1: 10, g2: 10, g3: 10, g4: 10, g5: 10 };
 const ARROW_ROOM = Math.max(...Object.values(ARROW));
 // How far a node follows the neighbor being dragged.
 const PULL = 0.75;
@@ -54,25 +54,30 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let edgeW = [];
     let labeled = false;
     let marked = [];
+    let nodeScales = new Map();
     let rubber = null;
     const mode = { connect: false, follow: true };
 
     // ---------- Drawing ----------
 
-    function place(i) { nodeEls[i].setAttribute('transform', `translate(${at[i][0].toFixed(1)} ${at[i][1].toFixed(1)}) scale(${scale.toFixed(2)})`); }
+    function place(i) {
+        const s = scale * (nodeScales.get(i) ?? 1);
+        nodeEls[i].setAttribute('transform', `translate(${at[i][0].toFixed(1)} ${at[i][1].toFixed(1)}) scale(${s.toFixed(2)})`);
+    }
 
     function route(i) {
         const { from, to } = graph.edges[i];
         const [ax, ay] = at[from];
         const [bx, by] = at[to];
         const { line, hit, text } = edgeEls[i];
-        const r = R * scale;
+        const rFrom = R * scale * (nodeScales.get(from) ?? 1);
+        const rTo = R * scale * (nodeScales.get(to) ?? 1);
         let d;
         let mid;
         if (from === to) {
-            const s = r * 1.6 + bends[i] * 10;
-            d = `M${ax - r / 2} ${ay - r}C${ax - s} ${ay - r - s * 1.6} ${ax + s} ${ay - r - s * 1.6} ${ax + r / 2} ${ay - r - 3}`;
-            mid = [ax, ay - r - s * 1.2];
+            const s = rFrom * 1.6 + bends[i] * 10;
+            d = `M${ax - rFrom / 2} ${ay - rFrom}C${ax - s} ${ay - rFrom - s * 1.6} ${ax + s} ${ay - rFrom - s * 1.6} ${ax + rFrom / 2} ${ay - rFrom - 3}`;
+            mid = [ax, ay - rFrom - s * 1.2];
         } else {
             const gap = Math.max(Math.hypot(bx - ax, by - ay), 1);
             const [ux, uy] = [(bx - ax) / gap, (by - ay) / gap];
@@ -80,7 +85,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             const [cx, cy] = [(ax + bx) / 2 - uy * bend, (ay + by) / 2 + ux * bend];
             // Stop at the edge of each shape, along the curve's own direction.
             const trim = (px, py, by2) => { const k = Math.max(Math.hypot(cx - px, cy - py), 1); return [px + (cx - px) / k * by2, py + (cy - py) / k * by2].map((v) => v.toFixed(1)); };
-            d = `M${trim(ax, ay, r + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, r + ARROW_ROOM).join(' ')}`;
+            d = `M${trim(ax, ay, rFrom + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, rTo + ARROW_ROOM).join(' ')}`;
             mid = [(ax + bx) / 4 + cx / 2, (ay + by) / 4 + cy / 2];
         }
         line.setAttribute('d', d);
@@ -220,6 +225,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             nodeEls[i] = g;
         }
         marked = [];
+        nodeScales = new Map();
         svg.classList.remove('gp-dim');
         drawnNodes.forEach(place);
         drawnEdges.forEach(route);
@@ -251,17 +257,26 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     }
 
     /**
-     * nodes and edges map an id to 'path', 'try', 'no' or 'wait'. badges map a
-     * node to a number drawn inside it. dim fades everything else.
+     * nodes and edges map an id to a visual state ('path', 'try', 'no', 'wait',
+     * 'g0'..'g5', 'r0'..'r4'). badges map a node to text inside it. scales map
+     * a node to a relative size factor. dim fades everything else.
      */
-    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), dim = false } = {}) {
+    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), scales = null, dim = false } = {}) {
         for (const e of marked) { e.removeAttribute('data-state'); e.querySelector('.gp-badge')?.remove(); }
         marked = [];
+        const hadScales = nodeScales.size > 0;
+        const nextScales = scales && scales.size ? new Map(scales) : new Map();
+        const scalesChanged = hadScales || nextScales.size > 0;
+        nodeScales = nextScales;
         const set = (e, state) => { if (!e) return; e.setAttribute('data-state', state); marked.push(e); };
         for (const [i, state] of nodes) set(nodeEls[i], state);
         for (const [i, state] of edges) set(edgeEls[i]?.g, state);
         for (const [i, n] of badges) if (nodeEls[i]) { el('text', { class: 'gp-badge', y: 5 }, nodeEls[i]).textContent = n; marked.push(nodeEls[i]); }
         svg.classList.toggle('gp-dim', dim);
+        if (scalesChanged) {
+            drawnNodes.forEach(place);
+            drawnEdges.forEach(route);
+        }
         // A highlighted relationship keeps its label; recheck the rest around it.
         placeLabels();
     }
