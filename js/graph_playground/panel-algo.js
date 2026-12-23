@@ -1,0 +1,288 @@
+// Algorithms panel: builds controls from the engine's catalog (op 6),
+// writes CALL gds.... into the query box, previews missing weights, and
+// steps through the engine's algorithm trace using the shared player.
+
+import { $, count, fillSelect, make } from './dom.js';
+import {
+    ALGO_GUIDE,
+    buildAlgoCypher,
+    describeOrientation,
+    edgeWeightProps,
+    formatOrientation,
+    inspectWeights
+} from './graph-algo.js';
+
+export function algoPanel(ctx) {
+    let catalog = [];
+    let source = 0;
+    let target = 1;
+    let setTarget = false;     // Alternates source/target on node clicks.
+    let active = false;
+    let lastGraphRef = null;
+
+    const currentSpec = () => catalog.find((a) => a.procedure === $('algoPick').value) ?? catalog[0] ?? null;
+
+    function selectedScope() {
+        const nodeLabels = [...$('algoLabels').querySelectorAll('input:checked')].map((i) => i.value);
+        const relationshipTypes = [...$('algoTypes').querySelectorAll('input:checked')].map((i) => i.value);
+        return { nodeLabels, relationshipTypes };
+    }
+
+    function fillScopeChecks() {
+        const { nodes, edges } = ctx.graph;
+        const labels = [...new Set(nodes.map((n) => n.label))].sort();
+        const types = [...new Set(edges.map((e) => e.type))].sort();
+        const checkList = (items) => items.map((val) => {
+            const box = make('input', { type: 'checkbox', value: val });
+            box.addEventListener('change', () => { refreshWeightDefaults(false); syncUi({ highlightMissing: true }); });
+            return make('label', { className: 'gp-check' }, box, val);
+        });
+        $('algoLabels').replaceChildren(...(labels.length ? checkList(labels) : [make('span', { className: 'gp-hint', textContent: 'No labels' })]));
+        $('algoTypes').replaceChildren(...(types.length ? checkList(types) : [make('span', { className: 'gp-hint', textContent: 'No relationship types' })]));
+    }
+
+    function fillNodeSelects() {
+        const n = ctx.graph.nodes.length;
+        source = Math.min(source, Math.max(n - 1, 0));
+        if (target >= n || (n > 1 && target === source)) target = n > 1 ? (source === 0 ? Math.min(3, n - 1) : 0) : 0;
+        const choices = [...new Set([...ctx.choices(), ...(n ? [source, target] : [])])]
+            .map((i) => [i, `${ctx.who(i)} (#${i})`])
+            .sort((a, b) => a[1].localeCompare(b[1]));
+        fillSelect($('algoSource'), choices, source);
+        fillSelect($('algoTarget'), choices, target);
+    }
+
+    function refreshWeightDefaults(resetChoice) {
+        const scope = selectedScope();
+        const props = edgeWeightProps(ctx.graph, scope);
+        $('algoWeightProps').replaceChildren(...props.map((p) => make('option', { value: p.name })));
+        if (!resetChoice) return;
+        const complete = props.find((p) => p.total > 0 && p.numeric === p.total);
+        if (complete) {
+            $('algoWeightProp').value = complete.name;
+            $('algoUnitWeight').checked = false;
+        } else {
+            $('algoWeightProp').value = props[0]?.name ?? '';
+            $('algoUnitWeight').checked = true;
+        }
+    }
+
+    function currentOptions(spec) {
+        const scope = selectedScope();
+        return {
+            orientation: $('algoOrient').value || spec.defaultOrientation,
+            weightProp: $('algoWeightProp').value.trim(),
+            assumeUnitWeight: $('algoUnitWeight').checked,
+            sourceNode: ctx.graph.nodes.length ? source : null,
+            targetNode: ctx.graph.nodes.length ? target : null,
+            nodeLabels: scope.nodeLabels,
+            relationshipTypes: scope.relationshipTypes,
+            dampingFactor: $('algoDamping').value.trim(),
+            maxIterations: $('algoMaxIter').value.trim(),
+            tolerance: $('algoTolerance').value.trim()
+        };
+    }
+
+    function updateOrientationUi(spec) {
+        const prev = $('algoOrient').value;
+        const options = spec.orientations.map((o) => [o, formatOrientation(o)]);
+        const chosen = spec.orientations.includes(prev) ? prev : spec.defaultOrientation;
+        fillSelect($('algoOrient'), options, chosen);
+        $('algoOrient').disabled = spec.orientations.length <= 1;
+        const list = spec.orientations.map(formatOrientation).join(', ');
+        $('algoOrientSupport').textContent = spec.orientations.length <= 1
+            ? `Supported direction: ${list} only.`
+            : `Supported directions: ${list}.`;
+        $('algoOrientMeaning').textContent = describeOrientation(chosen, ctx.graph, selectedScope(), ctx.name);
+    }
+
+    function updateWeightUi(spec, { highlightMissing = false } = {}) {
+        $('algoWeightBox').hidden = !spec.weighted;
+        if (!spec.weighted) {
+            $('algoMissingWeights').hidden = true;
+            if (highlightMissing && active && !ctx.currentRun()?.algo) { ctx.view.mark(); ctx.setLegend(null); }
+            return;
+        }
+        const unit = $('algoUnitWeight').checked;
+        $('algoWeightProp').disabled = unit;
+        const scope = selectedScope();
+        const props = edgeWeightProps(ctx.graph, scope);
+        if (unit) {
+            $('algoWeightInfo').textContent = 'Using assumed weight 1 for every relationship (assumeUnitWeight: true). Uncheck to use a relationship property.';
+            $('algoMissingWeights').hidden = true;
+            if (highlightMissing && active && !ctx.currentRun()?.algo) { ctx.view.mark(); ctx.setLegend(null); }
+            return;
+        }
+        const prop = $('algoWeightProp').value.trim();
+        const check = inspectWeights(ctx.graph, prop, scope);
+        const propList = props.length ? ` Properties on relationships here: ${props.map((p) => `${p.name} (${p.numeric}/${p.total} numeric)`).join(', ')}.` : '';
+        if (!prop) {
+            $('algoWeightInfo').textContent = `Enter a numeric relationship property, or check "Assume weight 1 for every relationship".${propList}`;
+            $('algoMissingWeights').hidden = true;
+            if (highlightMissing && active && !ctx.currentRun()?.algo) { ctx.view.mark(); ctx.setLegend(null); }
+            return;
+        }
+        $('algoWeightInfo').textContent = check.missing.length === 0
+            ? `Every relationship in scope (${count(check.inScope.length, 'relationship')}) has a numeric '${prop}' weight.${propList}`
+            : `${count(check.valid.length, 'relationship')} in scope have numeric '${prop}'; ${count(check.missing.length, 'relationship')} lack it.${propList}`;
+
+        const warn = $('algoMissingWeights');
+        if (check.missing.length > 0) {
+            const lead = make('span', {
+                textContent: `${count(check.missing.length, 'relationship')} in scope need weight '${prop}' (needs weight):`
+            });
+            const list = make('ul', {}, ...check.missing.slice(0, 12).map((edgeId) => {
+                const e = ctx.graph.edges[edgeId];
+                return make('li', { textContent: `#${edgeId}: ${ctx.who(e.from)} ${e.type} ${ctx.who(e.to)} (needs weight)` });
+            }));
+            if (check.missing.length > 12) list.append(make('li', { textContent: `and ${check.missing.length - 12} more` }));
+            warn.replaceChildren(lead, list);
+            warn.hidden = false;
+            if (highlightMissing && active) {
+                const edgeMap = new Map(check.missing.map((id) => [id, 'no']));
+                const nodeMap = new Map();
+                for (const id of check.missing) {
+                    const e = ctx.graph.edges[id];
+                    nodeMap.set(e.from, 'try');
+                    nodeMap.set(e.to, 'try');
+                }
+                ctx.need(check.missing.slice(0, 20).flatMap((id) => [ctx.graph.edges[id].from, ctx.graph.edges[id].to]));
+                ctx.view.mark({ nodes: nodeMap, edges: edgeMap, dim: true });
+                ctx.setLegend({ kind: 'bridge', items: [{ state: 'no', label: `Needs weight '${prop}' (${check.missing.length})` }] });
+            }
+        } else if (check.negative.length > 0) {
+            warn.replaceChildren(make('span', {
+                textContent: `${count(check.negative.length, 'relationship')} have a negative '${prop}' value, which this algorithm refuses.`
+            }));
+            warn.hidden = false;
+        } else {
+            warn.hidden = true;
+            if (highlightMissing && active && !ctx.currentRun()?.algo) { ctx.view.mark(); ctx.setLegend(null); }
+        }
+    }
+
+    function syncUi({ highlightMissing = false } = {}) {
+        const spec = currentSpec();
+        $('algoUnavailable').hidden = catalog.length > 0;
+        $('algoBody').hidden = catalog.length === 0;
+        if (!spec) return;
+
+        updateOrientationUi(spec);
+        $('algoEndsBox').hidden = !(spec.needsSource || spec.needsTarget);
+        $('algoSourceBox').hidden = !spec.needsSource;
+        $('algoTargetBox').hidden = !spec.needsTarget;
+        $('algoClickHint').hidden = !(spec.needsSource || spec.needsTarget);
+        if (spec.needsSource && spec.needsTarget) {
+            $('algoClickHint').textContent = `Click a node on the drawing to set the ${setTarget ? 'target' : 'source'}.`;
+        } else if (spec.needsSource) {
+            $('algoClickHint').textContent = 'Click a node on the drawing to set the source.';
+        }
+
+        const opts = new Set(spec.options ?? []);
+        $('algoScopeFold').hidden = !(opts.has('nodeLabels') || opts.has('relationshipTypes'));
+        const hasParams = opts.has('dampingFactor') || opts.has('maxIterations') || opts.has('tolerance');
+        $('algoParamsFold').hidden = !hasParams;
+
+        updateWeightUi(spec, { highlightMissing });
+
+        const guide = ALGO_GUIDE[spec.algorithm];
+        $('algoHowText').textContent = guide?.how ?? `Runs ${spec.procedure} on the graph and returns ${spec.yieldColumns.join(', ')}.`;
+        const uniqueText = guide?.uniqueness ?? '';
+        $('algoUniqueText').textContent = uniqueText;
+        $('algoUniqueText').hidden = !uniqueText;
+        const extra = guide?.extraNote ?? '';
+        $('algoExtraNote').textContent = extra;
+        $('algoExtraNote').hidden = !extra;
+
+        $('algoCypher').textContent = buildAlgoCypher(spec, currentOptions(spec));
+        $('algoRun').disabled = !ctx.allowed;
+    }
+
+    function runCurrent() {
+        const spec = currentSpec();
+        if (!spec || !ctx.allowed) return;
+        const cypher = buildAlgoCypher(spec, currentOptions(spec));
+        $('algoCypher').textContent = cypher;
+        ctx.runAlgoQuery(cypher);
+    }
+
+    function copyCurrent() {
+        const spec = currentSpec();
+        if (!spec) return;
+        const cypher = buildAlgoCypher(spec, currentOptions(spec));
+        $('algoCypher').textContent = cypher;
+        ctx.copyAlgoQuery(cypher);
+    }
+
+    $('algoPick').addEventListener('change', () => {
+        setTarget = false;
+        syncUi({ highlightMissing: true });
+    });
+    $('algoOrient').addEventListener('change', () => syncUi());
+    $('algoSource').addEventListener('change', () => { source = Number($('algoSource').value); syncUi(); });
+    $('algoTarget').addEventListener('change', () => { target = Number($('algoTarget').value); syncUi(); });
+    $('algoWeightProp').addEventListener('input', () => syncUi({ highlightMissing: true }));
+    $('algoUnitWeight').addEventListener('change', () => syncUi({ highlightMissing: true }));
+    for (const id of ['algoDamping', 'algoMaxIter', 'algoTolerance']) {
+        $(id).addEventListener('input', () => syncUi());
+    }
+    $('algoRun').addEventListener('click', runCurrent);
+    $('algoCopy').addEventListener('click', copyCurrent);
+
+    return {
+        setCatalog(list) {
+            catalog = Array.isArray(list) ? list : [];
+            fillSelect($('algoPick'), catalog.map((a) => [a.procedure, a.label]), catalog[0]?.procedure);
+            syncUi();
+        },
+        enter() {
+            active = true;
+            const graphChanged = lastGraphRef !== ctx.graph;
+            if (graphChanged) {
+                lastGraphRef = ctx.graph;
+                fillScopeChecks();
+                fillNodeSelects();
+                refreshWeightDefaults(true);
+            }
+            const cur = ctx.currentRun();
+            if (cur?.algo) {
+                syncUi({ highlightMissing: false });
+                ctx.showPlayer(cur.algo.steps.length);
+                if (!cur.algo.steps.length) ctx.stepAlgo(-1);
+            } else {
+                syncUi({ highlightMissing: true });
+                ctx.showPlayer(0);
+            }
+        },
+        leave() {
+            active = false;
+        },
+        changed() {
+            lastGraphRef = ctx.graph;
+            setTarget = false;
+            fillScopeChecks();
+            fillNodeSelects();
+            refreshWeightDefaults(true);
+            syncUi({ highlightMissing: active });
+            if (active) ctx.showPlayer(0);
+        },
+        node(i) {
+            const spec = currentSpec();
+            if (spec && (spec.needsSource || spec.needsTarget)) {
+                if (spec.needsTarget && setTarget) { target = i; setTarget = false; }
+                else { source = i; setTarget = spec.needsTarget; }
+                fillNodeSelects();
+                syncUi();
+                return;
+            }
+            ctx.inspectNode(i);
+        },
+        edge(i) { ctx.inspectEdge(i); },
+        ground() {
+            const cur = ctx.currentRun();
+            if (cur?.algo) ctx.stepAlgo(-1);
+            else { ctx.view.mark(); ctx.setLegend(null); }
+        },
+        step(i) { ctx.stepAlgo(i); }
+    };
+}
