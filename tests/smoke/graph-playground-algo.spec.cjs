@@ -38,7 +38,7 @@ async function engineTable(page, queryText) {
   }, queryText);
 }
 
-test('catalog drives the panel and every algorithm matches engine output, steps, metadata, and SQL', async ({ page }) => {
+async function verifyCatalogSlice(page, half) {
   const problems = await open(page);
 
   // Transit has numeric weights ('minutes') on every relationship plus bridges,
@@ -55,7 +55,10 @@ test('catalog drives the panel and every algorithm matches engine output, steps,
   const domOptions = await page.locator('#algoPick option').evaluateAll((opts) => opts.map((o) => [o.value, o.textContent]));
   expect(domOptions).toEqual(catalog.map((a) => [a.procedure, a.label]));
 
-  for (const spec of catalog) {
+  const mid = Math.ceil(catalog.length / 2);
+  const slice = half === 0 ? catalog.slice(0, mid) : catalog.slice(mid);
+
+  for (const spec of slice) {
     await page.selectOption('#algoPick', spec.procedure);
 
     // Supported orientations and default match the catalog entry.
@@ -136,6 +139,14 @@ test('catalog drives the panel and every algorithm matches engine output, steps,
   }
 
   expect(problems).toEqual([]);
+}
+
+test('catalog drives the panel and first half of algorithms match engine output, steps, metadata, and SQL', async ({ page }) => {
+  await verifyCatalogSlice(page, 0);
+});
+
+test('catalog drives the panel and second half of algorithms match engine output, steps, metadata, and SQL', async ({ page }) => {
+  await verifyCatalogSlice(page, 1);
 });
 
 test('bipartite two-coloring, orientation on one-way bipartite edges, editable CALL, and Graph Clustering link', async ({ page }) => {
