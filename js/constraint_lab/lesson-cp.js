@@ -106,7 +106,8 @@ function replaySudokuRawTrace(model, rawSteps, geom) {
         branchVar: null,
         branchVal: null,
         branchChoices: [],
-        rawIndex: -1
+        rawIndex: -1,
+        lastRawIndex: -1
     }];
 
     let current = {
@@ -162,6 +163,7 @@ function replaySudokuRawTrace(model, rawSteps, geom) {
                 undoInfo = {
                     targetDepth: depth,
                     fromDepth: prevDepth,
+                    restoredRawIndex: restoredSnap.lastRawIndex,
                     failedVar: failedBranch?.branchVar || p.variable,
                     failedVal: failedBranch?.branchVal,
                     restoredDomains: cloneDomainMap(restoredSnap.domains),
@@ -188,7 +190,8 @@ function replaySudokuRawTrace(model, rawSteps, geom) {
                 branchVar: p.variable,
                 branchVal: p.value,
                 branchChoices: choicesBefore,
-                rawIndex: i
+                rawIndex: i,
+                lastRawIndex: i
             });
             frameDomains = cloneDomainMap(nextDomains);
             frameGuesses = new Map(nextGuesses);
@@ -234,30 +237,19 @@ function replaySudokuRawTrace(model, rawSteps, geom) {
             }
             // Keep the top stack entry synced with root/depth propagations before the next child branch.
             stack[stack.length - 1].domains = cloneDomainMap(current.domains);
+            stack[stack.length - 1].lastRawIndex = i;
             frameDomains = cloneDomainMap(current.domains);
             frameGuesses = new Map(current.guesses);
         } else if (s.kind === 'conflict') {
+            // Keep exact pre-failing-propagation domains; only flag the cell(s) the engine emptied.
             frameDomains = cloneDomainMap(current.domains);
             frameGuesses = new Map(current.guesses);
             if (p.domainSizes) {
                 for (const [vn, expectedSize] of Object.entries(p.domainSizes)) {
-                    const dom = frameDomains.get(vn);
-                    if (!dom) continue;
-                    if (expectedSize === 0) {
-                        frameDomains.set(vn, new Set());
+                    if (expectedSize === 0 && frameDomains.has(vn)) {
                         emptyCells.push(vn);
-                    } else if (dom.size !== expectedSize) {
-                        untracedCounts.set(vn, expectedSize);
                     }
                 }
-            }
-            if (untracedCounts.size > 0) {
-                exactnessIssues.push({
-                    rawIndex: i,
-                    kind: 'conflict_missing_pruned',
-                    constraintIndex: p.constraintIndex,
-                    cells: [...untracedCounts.entries()]
-                });
             }
         } else {
             frameDomains = cloneDomainMap(current.domains);
@@ -494,26 +486,38 @@ function buildConflictSentence(frame) {
         const target = empty[0];
         const beforeDom = sortedVals(frame.domainsBefore.get(target));
         const collidingCells = [];
+        const fixedBeforeDigits = new Set();
         if (region) {
             for (const vn of region.cells) {
                 if (vn === target) continue;
                 const d = frame.domainsBefore.get(vn);
-                if (d && d.size === 1 && beforeDom.includes([...d][0])) {
-                    collidingCells.push({ cell: vn, digit: [...d][0] });
+                if (d && d.size === 1) {
+                    const val = [...d][0];
+                    if (beforeDom.includes(val)) {
+                        collidingCells.push({ cell: vn, digit: val });
+                        fixedBeforeDigits.add(val);
+                    }
                 }
             }
         }
-        if (beforeDom.length === 1 && collidingCells.length === 1) {
+        if (beforeDom.length === 1 && collidingCells.length >= 1) {
             const other = collidingCells[0];
             return {
                 sentence: `Dead end in ${regionLabel}: both ${formatCellName(other.cell)} and ${formatCellName(target)} must be ${other.digit}, leaving ${formatCellName(target)} with no valid digit.`,
-                causeCells: [other.cell]
+                causeCells: collidingCells.map((c) => c.cell)
             };
         }
-        if (beforeDom.length > 0) {
+        const allAlreadyFixed = beforeDom.length > 0 && beforeDom.every((d) => fixedBeforeDigits.has(d));
+        if (allAlreadyFixed) {
             const digits = formatList(beforeDom);
             return {
                 sentence: `Dead end in ${regionLabel}: ${digits} ${beforeDom.length === 1 ? 'is' : 'are'} already taken in ${regionLabel}, leaving ${formatCellName(target)} with no valid digit.`,
+                causeCells: collidingCells.map((c) => c.cell)
+            };
+        }
+        if (beforeDom.length > 0) {
+            return {
+                sentence: `Dead end in ${regionLabel}: keeping all digits distinct in ${regionLabel} leaves ${formatCellName(target)} (only ${formatList(beforeDom, 'or')}) with no valid digit.`,
                 causeCells: collidingCells.map((c) => c.cell)
             };
         }
@@ -689,7 +693,8 @@ export function buildSudokuLesson(model, result) {
                 pushLessonStep({
                     kind: 'backtrack',
                     sentence: `Undo back to ${failedName}: ${failedValText} hit a dead end, so back up${restoreNote}.`,
-                    rawRange: [f.rawIndex, f.rawIndex],
+                    rawRange: [u.restoredRawIndex, u.restoredRawIndex],
+                    counterRawIndex: Math.max(0, f.rawIndex - 1),
                     domains: u.restoredDomains,
                     guesses: u.restoredGuesses,
                     prunedByCell: new Map(),
@@ -738,12 +743,9 @@ export function buildSudokuLesson(model, result) {
 
         if (f.kind === 'conflict') {
             const info = buildConflictSentence(f);
-            const partialNote = f.untracedCounts.size > 0
-                ? ` (${f.untracedCounts.size} other ${f.untracedCounts.size === 1 ? 'cell was' : 'cells were'} also narrowed before the conflict, marked with ? because the engine omits pruned digits on conflict steps.)`
-                : '';
             pushLessonStep({
                 kind: 'conflict',
-                sentence: `${info.sentence}${partialNote}`,
+                sentence: info.sentence,
                 rawRange: [f.rawIndex, f.rawIndex],
                 domains: f.domains,
                 guesses: f.guesses,
@@ -754,7 +756,7 @@ export function buildSudokuLesson(model, result) {
                 focusCells: f.emptyCells,
                 emptyCells: f.emptyCells,
                 restoredByCell: new Map(),
-                untracedCounts: f.untracedCounts,
+                untracedCounts: new Map(),
                 activeVar: f.emptyCells[0] || null,
                 depth: f.depth
             });
@@ -791,10 +793,14 @@ export function buildSudokuLesson(model, result) {
     if (result?.trace?.truncated) {
         const lastFrame = frames[frames.length - 1];
         if (lastFrame && lastFrame.kind !== 'solution') {
+            const truncRaw = lastFrame.kind === 'conflict'
+                ? Math.max(-1, lastFrame.rawIndex - 1)
+                : lastFrame.rawIndex;
             pushLessonStep({
                 kind: 'truncated',
-                sentence: `Trace budget reached after ${result.trace.recordedSteps} of ${result.trace.totalSteps} engine steps. The solver finished with status ${result.status}; switch to Regin's stronger rule in "Under the hood" to see the full Inkala trace in far fewer steps.`,
-                rawRange: [lastFrame.rawIndex, lastFrame.rawIndex],
+                sentence: `Trace budget reached after ${result.trace.recordedSteps} of ${result.trace.totalSteps} engine steps. The solver finished with status ${result.status}; switch to Regin's stronger rule in "Under the hood" to finish in far fewer steps.`,
+                rawRange: [truncRaw, truncRaw],
+                counterRawIndex: lastFrame.rawIndex,
                 domains: lastFrame.domains,
                 guesses: lastFrame.guesses,
                 prunedByCell: new Map(),
@@ -804,7 +810,7 @@ export function buildSudokuLesson(model, result) {
                 focusCells: [],
                 emptyCells: lastFrame.emptyCells,
                 restoredByCell: new Map(),
-                untracedCounts: lastFrame.untracedCounts,
+                untracedCounts: new Map(),
                 activeVar: null,
                 depth: lastFrame.depth
             });

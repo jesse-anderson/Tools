@@ -125,7 +125,8 @@ function renderSudokuLessonBoard(lesson, lessonStep) {
             const removed = new Set(lessonStep.prunedByCell.get(name) || []);
             const restored = new Set(lessonStep.restoredByCell.get(name) || []);
             const untracedSize = lessonStep.untracedCounts?.get(name);
-            const isEmpty = emptySet.has(name) || dom.size === 0;
+            const isConflictEmpty = emptySet.has(name);
+            const isEmptyDom = dom.size === 0;
             const isGuessed = lessonStep.guesses.has(name);
             const isForcedNow = forcedSet.has(name);
             const isCause = causeSet.has(name);
@@ -144,8 +145,8 @@ function renderSudokuLessonBoard(lesson, lessonStep) {
             if (isRestoredNow) classes.push('is-restored');
             if (isGuessed) classes.push('is-guess');
             if (isForcedNow) classes.push('is-forced');
-            if (isFocused && !isEmpty) classes.push('is-active');
-            if (isEmpty) classes.push('is-conflict');
+            if (isFocused && !isConflictEmpty && !isEmptyDom) classes.push('is-active');
+            if (isConflictEmpty || isEmptyDom) classes.push('is-conflict');
 
             const sortedDom = [...dom].sort((a, b) => a - b);
             const attrs = {
@@ -156,29 +157,36 @@ function renderSudokuLessonBoard(lesson, lessonStep) {
                 'data-col': String(c + 1)
             };
 
+            if (isConflictEmpty) {
+                attrs['data-conflict-empty'] = 'true';
+            }
+
             if (untracedSize !== undefined) {
                 attrs['data-untraced-size'] = String(untracedSize);
-                attrs['aria-label'] = `${formatCellName(name)}: ${untracedSize} candidates left (exact removed digit omitted on conflict step)`;
-            } else if (isEmpty) {
+                attrs['aria-label'] = `${formatCellName(name)}: ${untracedSize} candidates left`;
+            } else if (isEmptyDom) {
                 attrs['data-candidates'] = '';
                 attrs['aria-label'] = `${formatCellName(name)}: dead end, no valid digit left`;
             } else {
                 attrs['data-candidates'] = sortedDom.join(',');
-                attrs['aria-label'] = isGiven
-                    ? `${formatCellName(name)}: starting clue ${givens.get(name)}`
-                    : (sortedDom.length === 1
-                        ? `${formatCellName(name)}: ${isGuessed ? 'guess ' : ''}${sortedDom[0]}`
-                        : `${formatCellName(name)}: possible digits ${sortedDom.join(', ')}`);
+                if (isConflictEmpty) {
+                    attrs['aria-label'] = `${formatCellName(name)}: dead end, emptied from ${sortedDom.join(', ')}`;
+                } else {
+                    attrs['aria-label'] = isGiven
+                        ? `${formatCellName(name)}: starting clue ${givens.get(name)}`
+                        : (sortedDom.length === 1
+                            ? `${formatCellName(name)}: ${isGuessed ? 'guess ' : ''}${sortedDom[0]}`
+                            : `${formatCellName(name)}: possible digits ${sortedDom.join(', ')}`);
+                }
             }
 
             const cell = el('div', attrs);
 
-            if (isEmpty) {
+            if (isEmptyDom) {
                 cell.appendChild(el('span', { className: 'cl-sudoku-empty', text: 'X' }));
             } else if (untracedSize !== undefined) {
                 cell.appendChild(el('span', {
                     className: 'cl-sudoku-untraced',
-                    title: 'Engine omitted pruned digits on this conflict step',
                     text: `? (${untracedSize})`
                 }));
             } else if (isGiven) {
@@ -218,6 +226,10 @@ function renderSudokuLessonBoard(lesson, lessonStep) {
                     }));
                 }
                 cell.appendChild(pm);
+            }
+
+            if (isConflictEmpty && !isEmptyDom) {
+                cell.appendChild(el('span', { className: 'cl-conflict-tag', 'aria-hidden': 'true', text: 'X' }));
             }
 
             grid.appendChild(cell);
