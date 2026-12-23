@@ -210,6 +210,20 @@ test('loads cleanly with no errors, no CSP violation, lazy assets, and all folds
   await expect(page.locator('#digestibilityNotice')).toContainText('DIAAS');
   await expect(page.locator('#digestibilityNotice')).toContainText('will not estimate');
 
+  // Scoring pattern dropdown and banner show reader-friendly names, not raw lookup keys.
+  const defaultOption = page.locator('#patternSelect option[value="fao2013.adult3plus"]');
+  await expect(defaultOption).toHaveText('FAO 2013, Table 5, older children, adolescents and adults');
+  await expect(defaultOption).toHaveAttribute('title', 'fao2013.adult3plus');
+  const optionLabels = await page.locator('#patternSelect option').allTextContents();
+  expect(optionLabels.length).toBeGreaterThan(0);
+  for (const label of optionLabels) {
+    expect(label).not.toMatch(/^(fao2013|who2007)\./);
+  }
+  await expect(page.locator('#activePatternInfo strong')).toHaveText(
+    'Active scoring pattern: FAO 2013, Table 5, older children, adolescents and adults'
+  );
+  await expect(page.locator('#activePatternInfo code.pattern-key-code')).toHaveText('fao2013.adult3plus');
+
   const cspViolations = await page.evaluate(() => window.__cspViolations);
   expect(cspViolations).toEqual([]);
 });
@@ -282,12 +296,22 @@ test('worked day matches independent CSV calculations for protein, energy, score
   const proteinText = await page.locator('.summary-card[data-card="protein"] .summary-card-value').innerText();
   const energyText = await page.locator('.summary-card[data-card="energy"] .summary-card-value').innerText();
   const scoreText = await page.locator('.summary-card[data-card="score"] .summary-card-value').innerText();
+  const scoreSubText = await page.locator('.summary-card[data-card="score"] .summary-card-sub').innerText();
   const weightText = await page.locator('.summary-card[data-card="weight"] .summary-card-value').innerText();
+  const weightSubText = await page.locator('.summary-card[data-card="weight"] .summary-card-sub').innerText();
 
   expect(proteinText).toBe(`${expected.proteinG.toFixed(2)} g`);
   expect(energyText).toBe(`${expected.energyKcal.toFixed(1)} kcal`);
-  expect(scoreText).toBe(`${(expected.score * 100).toFixed(2)}% (${expected.limiting})`);
+  expect(expected.score).toBeGreaterThanOrEqual(1);
+  expect(scoreText).toBe(`${(expected.score * 100).toFixed(2)}%`);
+  expect(scoreSubText).toContain(
+    'No limiting amino acid: every scored amino acid meets the pattern; lowest ratio Valine (Val).'
+  );
+  expect(scoreSubText).not.toContain('Limiting:');
+  expect(scoreSubText).toContain('FAO 2013, Table 5, older children, adolescents and adults');
   expect(weightText).toBe('400.0 g');
+  expect(weightSubText).toBe('0.0 g missing scored amino acids.');
+  expect(weightSubText).not.toContain('Hydroxyproline');
 
   // Check daily requirement status for Lys and Trp against FAO Table 3 >18y at 70 kg.
   const lysIntakeMg = expected.aaG.lysine * 1000;
@@ -307,6 +331,18 @@ test('worked day matches independent CSV calculations for protein, energy, score
   const leuShortfall = (FAO_REQ_ADULT.Leu * 70) - (smallDay.aaG.leucine * 1000);
   await expect(page.locator('#requirementsTable tr[data-req-aa="Leu"]')).toContainText(
     `Not met (short by ${leuShortfall.toFixed(1)} mg)`
+  );
+
+  // Score below 100% (cooked white rice alone) keeps "Limiting" wording.
+  await page.locator('.day-entry[data-fdc-id="171077"] button[data-role="remove"]').click();
+  const riceOnly = computeWorkedDayFromCsv([{ fdcId: 168878, grams: 50 }]);
+  expect(riceOnly.score).toBeLessThan(1);
+  expect(riceOnly.limiting).toBe('Lys');
+  await expect(page.locator('.summary-card[data-card="score"] .summary-card-value')).toHaveText(
+    `${(riceOnly.score * 100).toFixed(2)}% (Lys)`
+  );
+  await expect(page.locator('.summary-card[data-card="score"] .summary-card-sub')).toContainText(
+    'Limiting: Lysine (Lys).'
   );
 
   expect(diagnostics.pageErrors).toEqual([]);
@@ -404,6 +440,9 @@ test('other compounds show extrapolation sources, verbatim basis_differs note, a
   await page.locator('#otherCompoundsFold > summary').click();
   const taurineBlock = page.locator('#otherCompoundsContent .compound-block[data-compound="taurine"]');
   await expect(taurineBlock).toBeVisible();
+
+  // Other compounds fold carries its own per-compound coverage readout (not mixed into the weight card).
+  await expect(taurineBlock.locator('.compound-coverage')).toContainText('Covered: 100.0 g, no data: 100.0 g');
 
   // Matched basis_differs pork row carries its source, extrapolation text, and verbatim basisNote.
   const porkRow = taurineBlock.locator('tr[data-fdc-id="167818"][data-source-key="laidlaw1990"]');
@@ -505,12 +544,13 @@ test('clears WCAG AA contrast in both themes, has no overflow across viewports, 
 
   const contrastSelector = [
     'h1', 'h2', 'h3', '.tagline', '.panel-header p', '.field-note',
-    '.input-group label', '.pattern-banner', '.info-banner', 'p.disclaimer',
-    'p.disclaimer a', '.disclaimer-title', '.disclaimer-lead', '.summary-card-label',
-    '.summary-card-value', '.summary-card-sub', '.data-table th', '.data-table td',
-    '.status-met', '.status-short', '.cell-nodata', '.basis-differs-note',
-    '.extrapolation-note', '.compound-source-tag', '.tool-btn:not(:disabled)',
-    '.day-entry-name', '.day-entry-sub', '.day-entry-remove', '.fold > summary',
+    '.input-group label', '.pattern-banner', '.pattern-key-code', '.info-banner',
+    'p.disclaimer', 'p.disclaimer a', '.disclaimer-title', '.disclaimer-lead',
+    '.summary-card-label', '.summary-card-value', '.summary-card-sub',
+    '.data-table th', '.data-table td', '.status-met', '.status-short',
+    '.cell-nodata', '.basis-differs-note', '.extrapolation-note',
+    '.compound-source-tag', '.tool-btn:not(:disabled)', '.day-entry-name',
+    '.day-entry-sub', '.day-entry-remove', '.fold > summary',
   ].join(',');
 
   for (const theme of ['dark', 'light']) {
@@ -527,6 +567,7 @@ test('clears WCAG AA contrast in both themes, has no overflow across viewports, 
   for (const vp of [
     { width: 1280, height: 800 },
     { width: 768, height: 1024 },
+    { width: 390, height: 844 },
     { width: 375, height: 812 },
   ]) {
     await page.setViewportSize(vp);
@@ -539,6 +580,35 @@ test('clears WCAG AA contrast in both themes, has no overflow across viewports, 
       `Horizontal overflow at ${vp.width}x${vp.height}: scrollWidth=${overflow.scrollWidth}`
     ).toBeLessThanOrEqual(overflow.innerWidth);
   }
+
+  // At 390 px phone width, every row's Requirement and Status cell must fit inside the viewport unclipped.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reqPhoneCheck = await page.evaluate(() => {
+    const table = document.getElementById('requirementsTable');
+    const scrollBox = table.closest('.table-scroll');
+    const rows = [...table.querySelectorAll('tbody tr')];
+    const clipped = [];
+    for (const row of rows) {
+      const aa = row.dataset.reqAa;
+      const reqCell = row.cells[2];
+      const statusCell = row.cells[3];
+      for (const [name, cell] of [['requirement', reqCell], ['status', statusCell]]) {
+        const rect = cell.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || rect.left < 0 || rect.right > window.innerWidth + 0.5) {
+          clipped.push({ aa, name, left: rect.left, right: rect.right, width: rect.width, height: rect.height });
+        }
+      }
+    }
+    return {
+      rowCount: rows.length,
+      scrollWidth: scrollBox.scrollWidth,
+      clientWidth: scrollBox.clientWidth,
+      clipped,
+    };
+  });
+  expect(reqPhoneCheck.rowCount).toBe(9);
+  expect(reqPhoneCheck.scrollWidth).toBeLessThanOrEqual(reqPhoneCheck.clientWidth);
+  expect(reqPhoneCheck.clipped).toEqual([]);
 
   // Every visible interactive control has an accessible name.
   const unnamed = await page.evaluate(() => {
