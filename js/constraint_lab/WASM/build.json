@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
-  "build": "cd3a92fbc6b2",
-  "sha256": "cd50566b88c28e01510368b80c462d2b8058bfda94fe1a6d6395efe1fa14d851",
+  "build": "95893970a8fe",
+  "sha256": "11080629c374bf4f8deb7b6012ad7fc18c0ee1c057dd91d27d95bf2feda14f28",
   "toolchain": "1.94.0-nightly, wasm-bindgen via wasm-pack, wasm-opt -Oz --strip-debug --strip-producers --strip-target-features",
   "rustflags": "-Zlocation-detail=none, home and source paths remapped",
   "target": "wasm32-unknown-unknown, wasm-bindgen --target web"
