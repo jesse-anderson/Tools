@@ -57,41 +57,88 @@ export function summarizeDimacs(text) {
     return { numVars, headerClauses, clauses, clauseCount: clauses.length };
 }
 
+// Starter 9x9 Sudoku derived from the Wikipedia example by removing r0c0 and r2c1.
+// Has the same unique solution as the Wikipedia anchor, with 1 guess and 1 dead end under pairwise rules.
+export const GUIDED_SUDOKU_GIVENS = '.3..7....6..195.....8....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79';
+
+// Mini 4x4 Sudoku warm-up with 4 clues and a unique solution (4231 / 1324 / 3142 / 2413).
+export const MINI_4X4_GIVENS = '..3.1......2.4..';
+export const MINI_4X4_SOLUTION = '4231132431422413';
+
+// Build a 4x4 Sudoku CP model compatible with solveCpJson and exportCpOrtools.
+export function buildMini4x4SudokuCp(givens = MINI_4X4_GIVENS) {
+    const clean = String(givens || MINI_4X4_GIVENS).replace(/\s+/g, '');
+    const variables = [];
+    for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+            const ch = clean[r * 4 + c];
+            const d = Number(ch);
+            const isGiven = Number.isInteger(d) && d >= 1 && d <= 4;
+            variables.push({
+                name: `r${r}c${c}`,
+                min: isGiven ? d : 1,
+                max: isGiven ? d : 4,
+                isBool: false
+            });
+        }
+    }
+    const constraints = [];
+    for (let r = 0; r < 4; r++) {
+        constraints.push({ type: 'allDifferent', vars: [0, 1, 2, 3].map((c) => `r${r}c${c}`) });
+    }
+    for (let c = 0; c < 4; c++) {
+        constraints.push({ type: 'allDifferent', vars: [0, 1, 2, 3].map((r) => `r${r}c${c}`) });
+    }
+    for (let br = 0; br < 2; br++) {
+        for (let bc = 0; bc < 2; bc++) {
+            const vars = [];
+            for (let dr = 0; dr < 2; dr++) {
+                for (let dc = 0; dc < 2; dc++) {
+                    vars.push(`r${br * 2 + dr}c${bc * 2 + dc}`);
+                }
+            }
+            constraints.push({ type: 'allDifferent', vars });
+        }
+    }
+    const model = { name: 'Mini 4x4 Sudoku', variables, constraints };
+    return { model, json: JSON.stringify(model) };
+}
+
 export const PROBLEM_MAP = [
     {
         mode: 'cp',
-        shape: 'Discrete choices under rich rules',
+        shape: 'Picking values from finite choices under rules like "all different"',
         paradigm: 'Constraint Programming (CP)',
-        example: 'Sudoku, N-Queens, Worker Assignment',
-        output: 'Assignment + domain/constraint checks (and optimal bound if optimizing)'
+        example: 'Sudoku, N-Queens, assigning workers to tasks',
+        output: 'A valid answer plus a check that every rule holds (or the cheapest valid answer)'
     },
     {
         mode: 'sat',
-        shape: 'Yes/No Boolean logic in clauses',
-        paradigm: 'SAT (CDCL & DPLL)',
-        example: 'Pigeonhole PHP(4,3), 8-Queens CNF, SATLIB 3-SAT',
-        output: 'Truth assignment (SAT) or RUP refutation proof (UNSAT)'
+        shape: 'True/false logic puzzles written as "at least one of these holds" rules',
+        paradigm: 'Boolean Logic (SAT)',
+        example: 'Pigeonhole puzzle, 8-Queens in logic, 3-SAT benchmarks',
+        output: 'True/false values that satisfy every rule, or a step-by-step proof that none exist'
     },
     {
         mode: 'coloring',
-        shape: 'Same graph, four solver paradigms',
-        paradigm: 'Heuristics vs Exact (Greedy, DSATUR, CP, SAT)',
-        example: 'Crown 6+6, Grotzsch (triangle-free), Petersen',
-        output: 'Upper bound (heuristics) vs proved chromatic number (CP/SAT)'
+        shape: 'Labeling connected items so neighbors never share a label',
+        paradigm: 'Graph Coloring (fast guesses vs exact proof)',
+        example: 'Crown graph, triangle-free Grotzsch graph, Petersen graph',
+        output: 'A quick valid coloring from fast rules, vs the proved smallest number of colors'
     },
     {
         mode: 'lpmip',
-        shape: 'Linear costs over continuous or integer quantities',
-        paradigm: 'Linear & Mixed-Integer Programming (LP / MIP)',
-        example: 'Wyndor 2-var LP, 0-1 Knapsack (LP vs round-down vs MIP)',
-        output: 'Primal values, dual prices, strong-duality check, or branch-and-bound proof'
+        shape: 'Maximizing profit or minimizing cost under linear budgets',
+        paradigm: 'Linear & Integer Programming (LP / MIP)',
+        example: 'Factory product mix (Wyndor), 0-1 Knapsack packing',
+        output: 'Best continuous or whole-number plan, plus the value of extra budget (shadow prices)'
     },
     {
         mode: 'flows',
-        shape: 'Capacitated networks, matchings, and assignment',
-        paradigm: 'Network Flows & Cuts',
-        example: 'CLRS Max Flow/Min Cut, Bipartite Matching, Min-Cost Flow',
-        output: 'Arc flows + equal-capacity min cut, Konig cover, or node potentials'
+        shape: 'Moving supply through a network of pipes, routes, or pairings',
+        paradigm: 'Network Flows & Matchings',
+        example: 'Max flow & bottleneck cut, one-to-one pairing, cheapest shipping',
+        output: 'Flow on each link plus proof via the tightest bottleneck cut or link prices'
     }
 ];
 
