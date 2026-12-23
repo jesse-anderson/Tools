@@ -27,6 +27,7 @@ import { createSearchView } from './amino-acid-search-view.js';
 
 import {
     BASIS_DEFAULT_MASS,
+    formatPatternName,
     computeDisplayBasis,
     renderSummary,
     renderWholeDayTable,
@@ -111,8 +112,9 @@ function populateSettingsControls() {
     for (const pattern of Object.values(SCORING_PATTERNS)) {
         const opt = document.createElement('option');
         opt.value = pattern.key;
+        opt.title = pattern.key;
         const suffix = pattern.supersededBy ? ' (superseded; resolves to FAO Table 3)' : '';
-        opt.textContent = `${pattern.key} (${pattern.source})${suffix}`;
+        opt.textContent = `${formatPatternName(pattern)}${suffix}`;
         dom.patternSelect.appendChild(opt);
     }
     dom.patternSelect.value = state.patternKey;
@@ -121,19 +123,28 @@ function populateSettingsControls() {
 function renderPatternBanner() {
     const resolved = resolvePattern(state.patternKey);
     const active = SCORING_PATTERNS[resolved.patternKey];
+    const requested = SCORING_PATTERNS[resolved.requestedPattern];
     dom.activePatternInfo.replaceChildren();
 
     const label = document.createElement('strong');
-    label.textContent = resolved.superseded
-        ? `Active scoring pattern: ${active.key} (resolved from superseded ${resolved.requestedPattern})`
-        : `Active scoring pattern: ${active.key}`;
+    label.textContent = `Active scoring pattern: ${formatPatternName(active)}`;
     dom.activePatternInfo.appendChild(label);
 
-    const parts = [` (${active.source}, age group: ${active.ageGroup}).`];
+    const keyCode = document.createElement('code');
+    keyCode.className = 'pattern-key-code';
+    keyCode.textContent = active.key;
+    dom.activePatternInfo.append(' ', keyCode);
+
+    const parts = [];
+    if (resolved.superseded && requested) {
+        parts.push(` (resolved from superseded ${formatPatternName(requested)}).`);
+    } else {
+        parts.push('.');
+    }
     if (active.key === DEFAULT_PATTERN_KEY) {
-        parts.push(' Uses the 3-10y reference row recommended by FAO Table 5 for older children, adolescents, and adults.');
+        parts.push(' Uses the 3-10y reference row recommended by FAO Table 5 for older children, adolescents and adults.');
     } else if (active.key === 'who2007.>18y' || active.key === 'fao2013.t3.>18y') {
-        parts.push(' Scoring an adult against >18y gives a higher score than FAO Table 5 recommends (fao2013.adult3plus).');
+        parts.push(' Scoring an adult against >18y gives a higher score than FAO Table 5 recommends (older children, adolescents and adults).');
     }
     if (resolved.correctionNote) {
         parts.push(` ${resolved.correctionNote}`);

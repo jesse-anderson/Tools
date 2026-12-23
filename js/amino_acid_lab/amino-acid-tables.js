@@ -71,6 +71,28 @@ export const BASIS_DEFAULT_MASS = Object.freeze({
     per100gFood: 'g',
 });
 
+const PATTERN_AGE_LABELS = Object.freeze({
+    infant: 'infant (birth to 6 months)',
+    child: 'child (6 months to 3 years)',
+    adult3plus: 'older children, adolescents and adults',
+    '0.5y': '0.5 years',
+    '1-2y': '1 to 2 years',
+    '3-10y': '3 to 10 years',
+    '11-14y': '11 to 14 years',
+    '15-18y': '15 to 18 years',
+    '>18y': 'over 18 years',
+});
+
+// Builds a reader-friendly scoring pattern label from the pattern's own source
+// and ageGroup fields rather than showing its raw lookup key.
+export function formatPatternName(pattern) {
+    const src = pattern.source
+        .replace('FAO Food and Nutrition Paper 92 (2013)', 'FAO 2013')
+        .replace('WHO TRS 935 (2007)', 'WHO 2007');
+    const age = PATTERN_AGE_LABELS[pattern.ageGroup] || pattern.ageGroup;
+    return `${src}, ${age}`;
+}
+
 function makeEl(tag, className = '', text = null) {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -192,15 +214,11 @@ export function renderSummary({
     const hasFoods = totals.foods.length > 0;
 
     let maxMissingScored = 0;
-    let maxMissingAny = 0;
-    const missingAnyNames = [];
-    for (const aa of AMINO_ACIDS) {
+    const missingScoredNames = [];
+    for (const aa of SCORED_AMINO_ACIDS) {
         const m = totals.amino[aa].missing;
-        if (m > maxMissingAny) maxMissingAny = m;
-        if (m > 0) missingAnyNames.push(AMINO_LABELS[aa]);
-        if (SCORED_AMINO_ACIDS.includes(aa) && m > maxMissingScored) {
-            maxMissingScored = m;
-        }
+        if (m > maxMissingScored) maxMissingScored = m;
+        if (m > 0) missingScoredNames.push(AMINO_LABELS[aa]);
     }
 
     const protText = totals.totalProtein === null ? 'no data' : `${totals.totalProtein.toFixed(2)} g`;
@@ -219,8 +237,9 @@ export function renderSummary({
             : `${totals.energy.covered.toFixed(1)} g of ${totals.totalGrams.toFixed(1)} g covered`);
     addSummaryCard(cardsEl, 'energy', 'Total energy', enerText, enerSub);
 
+    const patternName = formatPatternName(patternRecord);
     let scoreText = 'no data';
-    let scoreSub = `Add foods to score against ${patternRecord.key}.`;
+    let scoreSub = `Add foods to score against ${patternName}.`;
     if (hasFoods && scored) {
         const pct = (scored.score * 100).toFixed(2);
         const limLabel = ENGINE_KEY_LABELS[scored.limiting] || scored.limiting;
@@ -228,8 +247,13 @@ export function renderSummary({
         const covNote = maxMissingScored > 0
             ? ` ${maxMissingScored.toFixed(1)} g of food lacks at least one scored amino acid.`
             : '';
-        scoreText = `${pct}% (${scored.limiting})`;
-        scoreSub = `Limiting: ${limLabel}.${tiedNote} Pattern: ${scored.patternKey}.${covNote}`;
+        if (scored.score >= 1) {
+            scoreText = `${pct}%`;
+            scoreSub = `No limiting amino acid: every scored amino acid meets the pattern; lowest ratio ${limLabel}.${tiedNote} Pattern: ${patternName}.${covNote}`;
+        } else {
+            scoreText = `${pct}% (${scored.limiting})`;
+            scoreSub = `Limiting: ${limLabel}.${tiedNote} Pattern: ${patternName}.${covNote}`;
+        }
     } else if (hasFoods && scoreError) {
         scoreText = 'Cannot score';
         scoreSub = scoreError;
@@ -238,9 +262,9 @@ export function renderSummary({
 
     const weightSub = !hasFoods
         ? 'No foods in day list.'
-        : (maxMissingAny === 0
-            ? '0 g missing across all 19 amino acids.'
-            : `${maxMissingScored.toFixed(1)} g missing scored AA; up to ${maxMissingAny.toFixed(1)} g missing (${missingAnyNames.slice(0, 3).join(', ')}${missingAnyNames.length > 3 ? ', ...' : ''}).`);
+        : (maxMissingScored === 0
+            ? '0.0 g missing scored amino acids.'
+            : `${maxMissingScored.toFixed(1)} g missing scored amino acids (${missingScoredNames.slice(0, 3).join(', ')}${missingScoredNames.length > 3 ? ', ...' : ''}).`);
     addSummaryCard(cardsEl, 'weight', 'Total food weight', `${totals.totalGrams.toFixed(1)} g`, weightSub);
 
     reqTableEl.replaceChildren();
