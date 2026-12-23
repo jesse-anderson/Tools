@@ -306,12 +306,15 @@ export function renderSummary({
             statusClass = 'status-short';
         }
 
-        tr.append(
-            makeEl('td', '', ENGINE_KEY_LABELS[shortKey] || shortKey),
-            makeValueCell(intakeMg, 'mg'),
-            makeEl('td', 'num', reqMg.toFixed(1)),
-            makeEl('td', statusClass, statusText)
-        );
+        const aaCell = makeEl('td', 'req-aa-cell', ENGINE_KEY_LABELS[shortKey] || shortKey);
+        const intakeCell = makeValueCell(intakeMg, 'mg');
+        intakeCell.dataset.label = 'Day intake (mg)';
+        const reqCell = makeEl('td', 'num', reqMg.toFixed(1));
+        reqCell.dataset.label = 'Requirement (mg)';
+        const statusCell = makeEl('td', `${statusClass} req-status-cell`, statusText);
+        statusCell.dataset.label = 'Status';
+
+        tr.append(aaCell, intakeCell, reqCell, statusCell);
         tbody.appendChild(tr);
     }
     reqTableEl.append(thead, tbody);
