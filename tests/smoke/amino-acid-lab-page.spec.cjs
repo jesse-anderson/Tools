@@ -185,7 +185,7 @@ test('loads cleanly with no errors, no CSP violation, lazy assets, and all folds
   );
 
   const foldCount = await page.locator('details.fold').count();
-  expect(foldCount).toBe(5);
+  expect(foldCount).toBe(6);
   for (let i = 0; i < foldCount; i += 1) {
     await expect(page.locator('details.fold').nth(i)).not.toHaveAttribute('open', '');
   }
@@ -551,6 +551,8 @@ test('clears WCAG AA contrast in both themes, has no overflow across viewports, 
     '.cell-nodata', '.basis-differs-note', '.extrapolation-note',
     '.compound-source-tag', '.tool-btn:not(:disabled)', '.day-entry-name',
     '.day-entry-sub', '.day-entry-remove', '.fold > summary',
+    '.combiner-pane-heading', '.combiner-bound-name', '.combiner-bound-current',
+    '.combiner-lock-label', '.combiner-field-tag', '.combiner-metric',
   ].join(',');
 
   for (const theme of ['dark', 'light']) {

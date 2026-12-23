@@ -93,6 +93,7 @@ module.exports = defineConfig({
     'amino-acid-lab.spec.cjs',
     'amino-acid-foods.spec.cjs',
     'amino-acid-day.spec.cjs',
+    'amino-acid-combiner.spec.cjs',
     'amino-acid-lab-page.spec.cjs',
     'nicotine-patch-lab.spec.cjs',
     'fishbone-diagram.spec.cjs',
