@@ -39,6 +39,7 @@ const TOOLS_WITH_DISCLAIMER_HEADINGS = [
   'color-picker',
   'control-valve-sizing',
   'beta-alanine-lab',
+  'amino-acid-lab',
   'nicotine-patch-lab',
   'creatine-lab',
   'dbscan-visualizer',

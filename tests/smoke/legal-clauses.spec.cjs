@@ -45,6 +45,7 @@ const CLAUSE_PAGES = [
   '/tools/local-llm-opex.html',
   '/tools/creatine-lab.html',
   '/tools/beta-alanine-lab.html',
+  '/tools/amino-acid-lab.html',
   '/tools/seed-storage-lab.html',
   '/tools/species-doubling-reference.html',
   '/tools/sankey-diagram.html',
