@@ -1,9 +1,10 @@
-// Renders Constraint Programming (CP) boards, live domain shrinking,
-// the CP search tree with failures marked, and pairwise-vs-Regin comparisons.
+// Renders Constraint Programming (CP) teaching boards with exact pencil marks,
+// plain-English search trees, N-Queens / Worker matrices, and pairwise-vs-Regin comparisons.
 
 import { el, svgEl, clear } from './dom.js';
+import { formatCellCompact, formatCellName } from './lesson-cp.js';
 
-// Reconstruct candidate domains and branch assignments up to stepIdx.
+// Reconstruct candidate domains and branch assignments up to stepIdx for non-Sudoku CP presets.
 function reconstructCpState(model, steps, stepIdx, finalAssignment) {
     const initDomains = new Map();
     for (const v of model.variables || []) {
@@ -18,7 +19,6 @@ function reconstructCpState(model, steps, stepIdx, finalAssignment) {
         return out;
     };
 
-    // Depth stack holds snapshots so backtracking restores pruned domains.
     const stack = [{ depth: 0, domains: cloneMap(initDomains), chosen: new Map() }];
     let current = { depth: 0, domains: cloneMap(initDomains), chosen: new Map() };
     let prunedVars = new Set();
@@ -85,46 +85,305 @@ function reconstructCpState(model, steps, stepIdx, finalAssignment) {
     };
 }
 
-function renderSudokuBoard(model, state) {
-    const grid = el('div', { className: 'cl-sudoku-grid', role: 'grid', 'aria-label': '9 by 9 Sudoku board' });
-    const givens = new Map();
-    for (const v of model.variables || []) {
-        if (v.min === v.max) givens.set(v.name, v.min);
-    }
+function renderSudokuLessonBoard(lesson, lessonStep) {
+    const { gridSize, boxSize } = lesson.geom;
+    const givens = lesson.givens;
+    const regionSet = new Set(lessonStep.regionCells || []);
+    const causeSet = new Set(lessonStep.causeCells || []);
+    const forcedSet = new Set((lessonStep.newlyForced || []).map((f) => f.cell));
+    const emptySet = new Set(lessonStep.emptyCells || []);
+    const focusSet = new Set(lessonStep.focusCells || []);
 
-    for (let r = 0; r < 9; r++) {
-        for (let c = 0; c < 9; c++) {
+    const wrap = el('div', { className: `cl-sudoku-frame is-size-${gridSize}` });
+
+    // Column coordinate headers (1..N) aligned above the grid.
+    const colHeader = el('div', { className: `cl-sudoku-col-labels is-size-${gridSize}`, 'aria-hidden': 'true' }, [
+        el('span', { className: 'cl-axis-corner' }),
+        ...Array.from({ length: gridSize }, (_, c) => el('span', { className: 'cl-axis-lbl', text: String(c + 1) }))
+    ]);
+    wrap.appendChild(colHeader);
+
+    const bodyRow = el('div', { className: 'cl-sudoku-body-row' });
+
+    // Row coordinate headers (1..N) aligned left of the grid.
+    const rowHeader = el('div', { className: `cl-sudoku-row-labels is-size-${gridSize}`, 'aria-hidden': 'true' },
+        Array.from({ length: gridSize }, (_, r) => el('span', { className: 'cl-axis-lbl', text: String(r + 1) }))
+    );
+    bodyRow.appendChild(rowHeader);
+
+    const grid = el('div', {
+        className: `cl-sudoku-grid is-size-${gridSize}`,
+        role: 'grid',
+        'aria-label': `${gridSize} by ${gridSize} Sudoku board with candidate pencil marks`
+    });
+
+    for (let r = 0; r < gridSize; r++) {
+        for (let c = 0; c < gridSize; c++) {
             const name = `r${r}c${c}`;
             const isGiven = givens.has(name);
-            const dom = state.domains.get(name);
-            const size = state.domainSizes[name] ?? (dom ? dom.size : 9);
-            const classes = ['cl-sudoku-cell'];
-            if (c === 2 || c === 5) classes.push('box-right');
-            if (r === 2 || r === 5) classes.push('box-bottom');
-            if (isGiven) classes.push('is-given');
-            if (state.prunedVars.has(name)) classes.push('is-pruned');
-            if (state.activeVar === name) classes.push(state.isConflict ? 'is-conflict' : 'is-active');
-            if (size === 0) classes.push('is-conflict');
+            const dom = lessonStep.domains.get(name) || new Set();
+            const removed = new Set(lessonStep.prunedByCell.get(name) || []);
+            const restored = new Set(lessonStep.restoredByCell.get(name) || []);
+            const untracedSize = lessonStep.untracedCounts?.get(name);
+            const isEmpty = emptySet.has(name) || dom.size === 0;
+            const isGuessed = lessonStep.guesses.has(name);
+            const isForcedNow = forcedSet.has(name);
+            const isCause = causeSet.has(name);
+            const isInRegion = regionSet.has(name);
+            const isPrunedNow = removed.size > 0;
+            const isRestoredNow = restored.size > 0;
+            const isFocused = focusSet.has(name) || lessonStep.activeVar === name;
 
-            const cell = el('div', { className: classes.join(' '), 'data-cell': name });
-            if (isGiven) {
-                cell.appendChild(el('span', { className: 'cl-sudoku-val', text: givens.get(name) }));
-            } else if (state.finalAssignment && state.finalAssignment[name] !== undefined) {
-                cell.appendChild(el('span', { className: 'cl-sudoku-val', text: state.finalAssignment[name] }));
-            } else if (state.chosen.has(name)) {
-                cell.appendChild(el('span', { className: 'cl-sudoku-val', text: state.chosen.get(name) }));
-            } else if (dom && dom.size === 1) {
-                cell.appendChild(el('span', { className: 'cl-sudoku-val', text: [...dom][0] }));
-            } else if (dom && dom.size > 0 && dom.size <= 9) {
-                const sorted = [...dom].sort((a, b) => a - b);
-                cell.appendChild(el('span', { className: 'cl-sudoku-cands', text: sorted.join('') }));
+            const classes = ['cl-sudoku-cell'];
+            if (c > 0 && (c + 1) % boxSize === 0 && c < gridSize - 1) classes.push('box-right');
+            if (r > 0 && (r + 1) % boxSize === 0 && r < gridSize - 1) classes.push('box-bottom');
+            if (isGiven) classes.push('is-given');
+            if (isInRegion) classes.push('is-region');
+            if (isCause) classes.push('is-cause');
+            if (isPrunedNow) classes.push('is-pruned');
+            if (isRestoredNow) classes.push('is-restored');
+            if (isGuessed) classes.push('is-guess');
+            if (isForcedNow) classes.push('is-forced');
+            if (isFocused && !isEmpty) classes.push('is-active');
+            if (isEmpty) classes.push('is-conflict');
+
+            const sortedDom = [...dom].sort((a, b) => a - b);
+            const attrs = {
+                className: classes.join(' '),
+                role: 'gridcell',
+                'data-cell': name,
+                'data-row': String(r + 1),
+                'data-col': String(c + 1)
+            };
+
+            if (untracedSize !== undefined) {
+                attrs['data-untraced-size'] = String(untracedSize);
+                attrs['aria-label'] = `${formatCellName(name)}: ${untracedSize} candidates left (exact removed digit omitted on conflict step)`;
+            } else if (isEmpty) {
+                attrs['data-candidates'] = '';
+                attrs['aria-label'] = `${formatCellName(name)}: dead end, no valid digit left`;
             } else {
-                cell.appendChild(el('span', { className: 'cl-sudoku-cands', text: size === 0 ? 'X' : `|D|=${size}` }));
+                attrs['data-candidates'] = sortedDom.join(',');
+                attrs['aria-label'] = isGiven
+                    ? `${formatCellName(name)}: starting clue ${givens.get(name)}`
+                    : (sortedDom.length === 1
+                        ? `${formatCellName(name)}: ${isGuessed ? 'guess ' : ''}${sortedDom[0]}`
+                        : `${formatCellName(name)}: possible digits ${sortedDom.join(', ')}`);
             }
+
+            const cell = el('div', attrs);
+
+            if (isEmpty) {
+                cell.appendChild(el('span', { className: 'cl-sudoku-empty', text: 'X' }));
+            } else if (untracedSize !== undefined) {
+                cell.appendChild(el('span', {
+                    className: 'cl-sudoku-untraced',
+                    title: 'Engine omitted pruned digits on this conflict step',
+                    text: `? (${untracedSize})`
+                }));
+            } else if (isGiven) {
+                cell.appendChild(el('span', { className: 'cl-sudoku-val is-given-val', text: givens.get(name) }));
+            } else if (dom.size === 1) {
+                const val = sortedDom[0];
+                cell.appendChild(el('span', {
+                    className: `cl-sudoku-val${isGuessed ? ' is-guess-val' : ' is-deduced-val'}`,
+                    text: val
+                }));
+                if (isGuessed) {
+                    cell.appendChild(el('span', { className: 'cl-guess-tag', 'aria-hidden': 'true', text: '?' }));
+                }
+            } else {
+                const pm = el('div', { className: `cl-pm-grid is-box-${boxSize}` });
+                for (let d = 1; d <= gridSize; d++) {
+                    const isPoss = dom.has(d);
+                    const wasRemoved = removed.has(d);
+                    const wasRestored = restored.has(d);
+                    let cls = 'cl-pm-digit is-gone';
+                    let txt = '';
+                    let hidden = true;
+                    if (isPoss) {
+                        cls = wasRestored ? 'cl-pm-digit is-possible is-restored' : 'cl-pm-digit is-possible';
+                        txt = String(d);
+                        hidden = false;
+                    } else if (wasRemoved) {
+                        cls = 'cl-pm-digit is-removed';
+                        txt = String(d);
+                        hidden = true;
+                    }
+                    pm.appendChild(el('span', {
+                        className: cls,
+                        'data-digit': String(d),
+                        'aria-hidden': hidden ? 'true' : null,
+                        text: txt
+                    }));
+                }
+                cell.appendChild(pm);
+            }
+
             grid.appendChild(cell);
         }
     }
-    return grid;
+
+    bodyRow.appendChild(grid);
+    wrap.appendChild(bodyRow);
+
+    const legend = el('div', { className: 'cl-sudoku-legend', 'aria-label': 'Board highlight key' }, [
+        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-swatch is-given' }), 'Clue']),
+        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-swatch is-cause' }), 'Cause']),
+        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-swatch is-pruned' }), 'Eliminated']),
+        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-swatch is-forced' }), 'Forced']),
+        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-swatch is-guess' }), 'Guess']),
+        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-swatch is-conflict' }), 'Dead end']),
+        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-swatch is-restored' }), 'Restored'])
+    ]);
+    wrap.appendChild(legend);
+    return wrap;
+}
+
+// Plain-English search tree synced with Sudoku lesson steps; clicking a node jumps to that step.
+function renderLessonSearchTree(lesson, currentLessonIdx, onSeek) {
+    const steps = lesson.steps;
+    const nodes = [{ id: 0, parentId: null, depth: 0, label: 'Start', kind: 'root', lessonIndex: 0 }];
+    const nodeById = new Map([[0, nodes[0]]]);
+    const depthStack = [0];
+
+    for (const st of steps) {
+        if (st.kind === 'guess') {
+            const depth = (st.branchDepth ?? 0) + 1;
+            while (depthStack.length > depth) depthStack.pop();
+            const parentId = depthStack[depthStack.length - 1] ?? 0;
+            const id = nodes.length;
+            const label = `${formatCellCompact(st.branchVar)} = ${st.branchVal}`;
+            const node = { id, parentId, depth, label, kind: 'guess', lessonIndex: st.index };
+            nodes.push(node);
+            nodeById.set(id, node);
+            depthStack.push(id);
+        } else if (st.kind === 'conflict' || st.kind === 'solution') {
+            const curId = depthStack[depthStack.length - 1] ?? 0;
+            const cur = nodeById.get(curId);
+            if (cur) {
+                cur.kind = st.kind;
+                cur.endLessonIndex = st.index;
+            }
+        }
+    }
+
+    if (nodes.length === 1) {
+        return el('p', {
+            className: 'cl-tree-empty',
+            text: 'No guesses needed on this puzzle: narrowing rules alone solved every cell.'
+        });
+    }
+
+    const maxNodesToDraw = 48;
+    const shown = nodes.slice(0, maxNodesToDraw);
+    const byDepth = new Map();
+    let maxDepth = 0;
+    for (const nd of shown) {
+        if (!byDepth.has(nd.depth)) byDepth.set(nd.depth, []);
+        byDepth.get(nd.depth).push(nd);
+        if (nd.depth > maxDepth) maxDepth = nd.depth;
+    }
+
+    const width = 340;
+    const rowH = 54;
+    const height = Math.max(150, (maxDepth + 1) * rowH + 34);
+    const pos = new Map();
+
+    for (const [d, list] of byDepth.entries()) {
+        const y = 26 + d * rowH;
+        const stepX = width / (list.length + 1);
+        list.forEach((nd, idx) => {
+            pos.set(nd.id, { x: stepX * (idx + 1), y });
+        });
+    }
+
+    const svg = svgEl('svg', {
+        className: 'cl-svg',
+        viewBox: `0 0 ${width} ${height}`,
+        role: 'img',
+        'aria-label': 'Guess and backtrack search tree'
+    });
+
+    for (const nd of shown) {
+        if (nd.parentId === null || !pos.has(nd.parentId)) continue;
+        const a = pos.get(nd.parentId);
+        const b = pos.get(nd.id);
+        svg.appendChild(svgEl('line', {
+            x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+            stroke: nd.lessonIndex <= currentLessonIdx ? 'var(--cl-grid-bold)' : 'var(--cl-grid-line)',
+            'stroke-width': nd.lessonIndex <= currentLessonIdx ? 1.8 : 1
+        }));
+    }
+
+    for (const nd of shown) {
+        const pt = pos.get(nd.id);
+        const visited = nd.lessonIndex <= currentLessonIdx;
+        const outcomeReached = nd.endLessonIndex !== undefined && nd.endLessonIndex <= currentLessonIdx;
+        const isCurrent = nd.lessonIndex === currentLessonIdx || nd.endLessonIndex === currentLessonIdx;
+        let fill = 'var(--cl-surface-alt)';
+        let stroke = 'var(--cl-grid-bold)';
+        if (visited) {
+            if (outcomeReached && nd.kind === 'conflict') {
+                fill = 'var(--cl-bad-bg)';
+                stroke = 'var(--cl-bad-text)';
+            } else if (outcomeReached && nd.kind === 'solution') {
+                fill = 'var(--cl-ok-bg)';
+                stroke = 'var(--cl-ok-text)';
+            } else {
+                fill = 'var(--cl-purple-bg)';
+                stroke = 'var(--cl-purple-text)';
+            }
+        }
+
+        const g = svgEl('g', {
+            className: 'cl-tree-node',
+            onClick: () => onSeek(nd.lessonIndex)
+        });
+        const statusDesc = nd.kind === 'conflict' ? 'dead end' : (nd.kind === 'solution' ? 'solved' : 'guess');
+        g.appendChild(svgEl('title', { text: `${nd.label} (${statusDesc}, step ${nd.lessonIndex + 1})` }));
+        g.appendChild(svgEl('circle', {
+            cx: pt.x, cy: pt.y,
+            r: isCurrent ? 12 : 9,
+            fill,
+            stroke: isCurrent ? 'var(--cl-focus)' : stroke,
+            'stroke-width': isCurrent ? 2.6 : 1.6
+        }));
+
+        if (outcomeReached && (nd.kind === 'conflict' || nd.kind === 'solution')) {
+            g.appendChild(svgEl('text', {
+                x: pt.x, y: pt.y + 3,
+                fill: nd.kind === 'conflict' ? 'var(--cl-bad-text)' : 'var(--cl-ok-text)',
+                'font-size': '8',
+                'font-weight': '700',
+                'text-anchor': 'middle',
+                text: nd.kind === 'conflict' ? 'X' : 'OK'
+            }));
+        }
+
+        if (shown.length <= 16) {
+            g.appendChild(svgEl('text', {
+                x: pt.x, y: pt.y + 23,
+                fill: 'var(--cl-svg-label)',
+                'font-size': '10',
+                'font-family': 'JetBrains Mono, monospace',
+                'text-anchor': 'middle',
+                text: nd.label
+            }));
+        }
+        svg.appendChild(g);
+    }
+
+    if (nodes.length > maxNodesToDraw) {
+        svg.appendChild(svgEl('text', {
+            x: 8, y: height - 6,
+            fill: 'var(--cl-svg-sub)',
+            'font-size': '10',
+            text: `Showing first ${maxNodesToDraw} of ${nodes.length} traced guesses.`
+        }));
+    }
+
+    return svg;
 }
 
 function renderNQueensBoard(model, state) {
@@ -209,7 +468,6 @@ function renderNQueensBoard(model, state) {
             }
         }
 
-        // Row domain size bar
         const barX = marginLeft + n * cellSize + 8;
         const barY = 24 + r * cellSize + 10;
         const barW = Math.max(0, Math.round((domSize / n) * 44));
@@ -281,7 +539,6 @@ function renderWorkerMatrix(model, state) {
     return wrap;
 }
 
-// Reconstruct a clean CP search tree SVG from trace steps; clicking any node scrubs to that step.
 function renderCpSearchTree(steps, currentIdx, onSeek) {
     const nodes = [{ id: 0, parentId: null, depth: 0, label: 'root', kind: 'root', stepIndex: 0 }];
     const nodeById = new Map([[0, nodes[0]]]);
@@ -343,7 +600,6 @@ function renderCpSearchTree(steps, currentIdx, onSeek) {
         'aria-label': 'CP search tree with conflicts and solutions marked'
     });
 
-    // Draw edges first
     for (const nd of shown) {
         if (nd.parentId === null || !pos.has(nd.parentId)) continue;
         const a = pos.get(nd.parentId);
@@ -355,7 +611,6 @@ function renderCpSearchTree(steps, currentIdx, onSeek) {
         }));
     }
 
-    // Draw nodes
     for (const nd of shown) {
         const pt = pos.get(nd.id);
         const visited = nd.stepIndex <= currentIdx;
@@ -423,22 +678,47 @@ function renderCpSearchTree(steps, currentIdx, onSeek) {
     return svg;
 }
 
-export function renderCpStage(container, { presetKey, model, result, stepIdx, onSeek }) {
+export function renderCpStage(container, { presetKey, model, result, lesson, stepIdx, onSeek }) {
     clear(container);
     if (!model) return;
+
+    if (lesson && lesson.isLesson && lesson.geom) {
+        const clamped = Math.max(0, Math.min(lesson.steps.length - 1, stepIdx));
+        const lessonStep = lesson.steps[clamped];
+        if (!lessonStep) return;
+
+        const layout = el('div', { className: 'cl-lesson-split' });
+
+        const boardBox = el('div', { className: 'cl-subbox cl-board-box' });
+        boardBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+            `${lesson.geom.gridSize}x${lesson.geom.gridSize} Sudoku Board`,
+            el('span', { className: 'cl-meta', text: 'Pencil marks = remaining choices' })
+        ]));
+        boardBox.appendChild(renderSudokuLessonBoard(lesson, lessonStep));
+
+        const treeBox = el('div', { className: 'cl-subbox cl-tree-box' });
+        treeBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+            'Search Tree (Guesses & Backtracks)',
+            el('span', { className: 'cl-meta', text: 'Click a node to jump' })
+        ]));
+        treeBox.appendChild(renderLessonSearchTree(lesson, clamped, onSeek));
+
+        layout.appendChild(boardBox);
+        layout.appendChild(treeBox);
+        container.appendChild(layout);
+        return;
+    }
+
     const steps = result?.trace?.steps || [];
     const state = reconstructCpState(model, steps, stepIdx, result?.solution?.assignment || null);
 
     const split = el('div', { className: 'cl-split-2' });
 
     const leftBox = el('div', { className: 'cl-subbox' });
-    const leftTitle = presetKey.startsWith('sudoku') ? 'Sudoku Domains & Assignments'
-        : (presetKey === 'nqueens' ? 'Chessboard & Row Domain Sizes' : 'Worker-Task Cost Matrix');
+    const leftTitle = presetKey === 'nqueens' ? 'Chessboard & Row Domain Sizes' : 'Worker-Task Cost Matrix';
     leftBox.appendChild(el('h3', { className: 'cl-subbox-title', text: leftTitle }));
 
-    if (presetKey.startsWith('sudoku')) {
-        leftBox.appendChild(renderSudokuBoard(model, state));
-    } else if (presetKey === 'nqueens') {
+    if (presetKey === 'nqueens') {
         leftBox.appendChild(renderNQueensBoard(model, state));
     } else {
         leftBox.appendChild(renderWorkerMatrix(model, state));
