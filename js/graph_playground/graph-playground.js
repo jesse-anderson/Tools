@@ -4,6 +4,7 @@
 import { createProjectStore } from '../diagram_common/projects.js';
 import { downloadBlob, fileStem } from '../diagram_common/export.js';
 import { $, button, count, make, onPress, propText, tabList } from './dom.js';
+import { ALGO_GUIDE, buildAlgoCypher, formatOrientation, formatWeightMode, inspectWeights, parseMissingWeightEdges, pickAlgoRow, readAlgoSteps } from './graph-algo.js';
 import { LIMITS, cleanState } from './graph-edit.js';
 import { GraphEngine } from './graph-engine.js';
 import { layout, seedLayout } from './graph-layout.js';
@@ -16,6 +17,7 @@ import { createView } from './graph-view.js';
 import { literal, toCypher, ways } from './graph-walk.js';
 import { formulaGraph, references } from './import-formulas.js';
 import { BIG, buildGraph, guess, parseCsv, relate } from './import-tables.js';
+import { algoPanel } from './panel-algo.js';
 import { editPanel } from './panel-edit.js';
 import { importPanel } from './panel-import.js';
 import { searchPanel } from './panel-search.js';
@@ -73,6 +75,7 @@ const partial = () => loose !== null && state.graph.nodes.length > Number($('cap
 function show(v) {
     if (v === null) return 'null';
     if (typeof v !== 'object') return String(v);
+    if (Array.isArray(v)) return `[${v.map(show).join(', ')}]`;
     if ('node' in v) return `(${who(v.node)})`;
     if ('rel' in v) { const e = state.graph.edges[v.rel]; return `[${who(e.from)} ${e.type} ${who(e.to)}]`; }
     if ('float' in v) return Number.isInteger(v.float) ? `${v.float}.0` : String(v.float);
@@ -104,6 +107,30 @@ function legend() {
         g.append(drawn.querySelector('.gp-shape').cloneNode());
         svg.append(g);
         return make('span', {}, svg, label);
+    }));
+}
+
+/** Replace the legend with an algorithm key, or restore the node-label legend when null. */
+function setLegend(spec) {
+    if (!spec) { legend(); return; }
+    if (spec.kind === 'pagerank') {
+        const swatches = spec.items.map((item) => {
+            const s = make('span', { className: 'gp-swatch' });
+            s.dataset.state = item.state;
+            return s;
+        });
+        const scale = make('span', { className: 'gp-pr-scale' }, ...swatches);
+        $('legend').replaceChildren(
+            make('span', { textContent: `PageRank (size and shade): ${spec.min}` }),
+            scale,
+            make('span', { textContent: spec.max })
+        );
+        return;
+    }
+    $('legend').replaceChildren(...spec.items.map((item) => {
+        const sw = make('span', { className: 'gp-swatch' });
+        if (item.state && item.state !== 'plain') sw.dataset.state = item.state;
+        return make('span', {}, sw, item.label);
     }));
 }
 
@@ -368,18 +395,35 @@ async function starter(i) {
 
 function clearAnswer() {
     run = null;
-    for (const id of ['queryError', 'starterNotice', 'sqlPair', 'patternText']) $(id).hidden = true;
-    for (const id of ['queryNotes', 'results', 'sqlNotes']) $(id).replaceChildren();
+    for (const id of ['queryError', 'starterNotice', 'sqlPair', 'patternText', 'algoResultMeta']) $(id).hidden = true;
+    for (const id of ['queryNotes', 'results', 'sqlNotes', 'algoResultMeta']) $(id).replaceChildren();
     $('picked').textContent = '';
     $('resultSummary').textContent = 'Run a query to see its rows.';
     $('sqlSummary').textContent = 'Run a query to see it as SQL.';
-    if (mode === modes.modeSteps) { showPlayer(0); view.mark(); }
+    if (mode === modes.modeSteps || mode === modes.modeAlgo) { showPlayer(0); view.mark(); legend(); }
 }
 
 function showError({ message, at, end }) {
     $('queryError').textContent = message;
     $('queryError').hidden = false;
     $('resultSummary').textContent = 'The query did not run.';
+    const missing = parseMissingWeightEdges(message).filter((id) => state.graph.edges[id]);
+    if (missing.length) {
+        const edgeMap = new Map(missing.map((id) => [id, 'no']));
+        const nodeMap = new Map();
+        for (const id of missing) {
+            const e = state.graph.edges[id];
+            nodeMap.set(e.from, 'try');
+            nodeMap.set(e.to, 'try');
+        }
+        need(missing.slice(0, 20).flatMap((id) => [state.graph.edges[id].from, state.graph.edges[id].to]));
+        view.mark({ nodes: nodeMap, edges: edgeMap, dim: true });
+        setLegend({ kind: 'bridge', items: [{ state: 'no', label: `Needs weight (${missing.length})` }] });
+        $('queryNotes').replaceChildren(...missing.slice(0, 12).map((id) => {
+            const e = state.graph.edges[id];
+            return make('li', { textContent: `#${id}: ${who(e.from)} ${e.type} ${who(e.to)} (needs weight)` });
+        }));
+    }
     const text = $('query').value;
     // An error about the whole query has nothing to point at.
     if (at === undefined || (at === 0 && end === text.length)) return;
@@ -388,7 +432,7 @@ function showError({ message, at, end }) {
 }
 
 /** Run what is in the box. True if this answer is the one now on screen. */
-async function ask() {
+async function ask({ stayInMode = false } = {}) {
     if (!allowed) return false;
     const asked = ++turn;
     clearAnswer();
@@ -402,10 +446,11 @@ async function ask() {
         const sql = result.error ? null : await engine.sql(text);
         if (asked !== turn) return false;
         if (result.error) { showError(result.error); return false; }
-        run = { text, result, sql, steps: readSteps(result, text, graph, nodeName) };
+        const algo = result.trace ? readAlgoSteps(result, graph, nodeName) : null;
+        run = { text, result, sql, steps: algo ? [] : readSteps(result, text, graph, nodeName), algo };
         showResults();
         showSql();
-        if (mode === modes.modeSteps) mode.enter();
+        if (mode === modes.modeSteps || (stayInMode && mode === modes.modeAlgo)) mode.enter();
         return true;
     } catch (e) {
         if (asked === turn) showError({ message: e.message });
@@ -422,11 +467,38 @@ const STOPPED = { rows: `Stopped at ${count(MAX_ROWS, 'row')}, so this list is n
 function showResults() {
     const { columns, rows, matches, stop: why, notices, nodesChecked, edgesTried } = run.result;
     const shown = rows.slice(0, SHOWN_ROWS);
+    if (run.algo) {
+        const { meta } = run.algo;
+        const guide = ALGO_GUIDE[meta.algorithm];
+        $('resultSummary').textContent = [
+            `${count(rows.length, 'row')}.`,
+            `${meta.summary}.`,
+            STOPPED[why] ?? '',
+            rows.length > shown.length ? `The first ${SHOWN_ROWS} are listed.` : '',
+            rows.length ? 'Choose a row to highlight it on the drawing.' : ''
+        ].filter(Boolean).join(' ');
+        const metaParts = [
+            `Direction: ${formatOrientation(meta.orientation)}`,
+            `Weights: ${formatWeightMode(meta)}`,
+            `Scope: ${count(meta.nodesInScope, 'node')}, ${count(meta.edgesInScope, 'relationship')}`
+        ];
+        const hasConflict = run.result.trace.steps.some((s) => s.kind === 'conflict')
+            || (columns.includes('isBipartite') && rows[0]?.[columns.indexOf('isBipartite')] === false);
+        if (meta.algorithm === 'bipartite' && hasConflict && guide?.conflictUniqueness) metaParts.push(guide.conflictUniqueness);
+        else if (guide?.uniqueness) metaParts.push(guide.uniqueness);
+        if (guide?.extraNote) metaParts.push(guide.extraNote);
+        $('algoResultMeta').replaceChildren(...metaParts.map((textContent) => make('span', { textContent })));
+        $('algoResultMeta').hidden = false;
+        $('queryNotes').replaceChildren(...notices.map((n) => make('li', { textContent: n })));
+        fillTable($('results'), columns, shown.map((r) => r.map(show)), pickRow);
+        return;
+    }
     const behind = matches.reduce((a, b) => a + b, 0);
     $('resultSummary').textContent = [
         `${count(rows.length, 'row')}${behind === rows.length ? '' : ` from ${count(behind, 'match', 'matches')}`}, after checking ${count(nodesChecked, 'node')} and trying ${count(edgesTried, 'relationship')}.`,
         STOPPED[why] ?? '', rows.length > shown.length ? `The first ${SHOWN_ROWS} are listed.` : '', behind ? 'Choose a row to see its path.' : ''
     ].filter(Boolean).join(' ');
+    $('algoResultMeta').hidden = true;
     $('queryNotes').replaceChildren(...notices.map((n) => make('li', { textContent: n })));
     fillTable($('results'), columns, shown.map((r) => r.map(show)), pickRow);
 }
@@ -440,6 +512,15 @@ function pickRow(i) {
     player.pause();
     unmarkRows();
     $('results').tBodies[0].rows[i].classList.add('on');
+    if (run.algo) {
+        const picked = pickAlgoRow(run.result, i, state.graph, nodeName);
+        if (!picked) return;
+        need(picked.focus.slice(0, 60));
+        view.mark(picked.mark);
+        setLegend(picked.legend ?? run.algo.opening.legend);
+        $('picked').textContent = picked.text;
+        return;
+    }
     const paths = run.result.paths[i].map(split);
     const behind = run.result.matches[i];
     const [nodes, edges] = [paths.flatMap((p) => p.nodes), paths.flatMap((p) => p.edges)];
@@ -477,15 +558,18 @@ function showSql() {
         $('sqlSummary').textContent = sql.untranslated ?? sql.error.message;
         return;
     }
-    $('sqlSummary').textContent = 'Point at a part of either one to see its counterpart.';
+    const sqlParts = sql.parts ?? [];
+    const sqlOnce = sql.once ?? [];
+    const sqlNotes = sql.notes ?? [];
+    $('sqlSummary').textContent = sqlParts.length ? 'Point at a part of either one to see its counterpart.' : 'Equivalent SQLite query for this algorithm.';
     // A walk has two pieces of SQL and one place in the query.
-    const once = sql.parts.filter((p, i) => sql.parts.findIndex((x) => x.kind === p.kind && x.index === p.index) === i);
+    const once = sqlParts.filter((p, i) => sqlParts.findIndex((x) => x.kind === p.kind && x.index === p.index) === i);
     $('sqlCypher').replaceChildren(...marked(text, once.map((p) => ({ from: p.query[0], to: p.query[1], key: p.kind + p.index }))));
     $('sqlText').replaceChildren(...marked(sql.sql, [
-        ...sql.parts.map((p) => ({ from: p.sql[0], to: p.sql[1], key: p.kind + p.index })),
-        ...sql.once.map(([from, to]) => ({ from, to, className: 'gp-once' }))
+        ...sqlParts.map((p) => ({ from: p.sql[0], to: p.sql[1], key: p.kind + p.index })),
+        ...sqlOnce.map(([from, to]) => ({ from, to, className: 'gp-once' }))
     ]));
-    $('sqlNotes').replaceChildren(...sql.notes.map((n) => make('li', { textContent: n })));
+    $('sqlNotes').replaceChildren(...sqlNotes.map((n) => make('li', { textContent: n })));
     $('sqlPair').hidden = false;
 
     const parts = [...$('sqlPair').querySelectorAll('[data-part]')];
@@ -514,11 +598,47 @@ function opening() {
     return `The search will start from the ${startedLast ? 'last' : 'first'} node in the pattern${why}. Press Step or Play.`;
 }
 
+function rowHasNode(val, target) {
+    if (Array.isArray(val)) return val.some((x) => rowHasNode(x, target));
+    return Boolean(val && typeof val === 'object' && val.node === target);
+}
+
+function stepAlgo(i) {
+    if (!run?.algo) return;
+    const { algo } = run;
+    unmarkRows();
+    $('picked').textContent = '';
+    if (i < 0) {
+        $('counts').textContent = algo.steps.length
+            ? `Result view (${count(algo.steps.length, 'step')} recorded).${algo.cut ? ' The trace was cut short. The results are not.' : ''}`
+            : 'Complete.';
+        $('sentence').textContent = algo.opening.text;
+        need([...(algo.opening.mark.nodes?.keys() ?? [])].slice(0, 60));
+        view.mark(algo.opening.mark);
+        setLegend(algo.opening.legend);
+        return;
+    }
+    const s = algo.steps[i];
+    $('counts').textContent = `Step ${i + 1} of ${algo.steps.length}.${algo.cut ? ' The trace was cut short. The results are not.' : ''}`;
+    $('sentence').textContent = s.text;
+    need(s.focus ?? []);
+    view.mark(s.mark);
+    setLegend(s.legend ?? null);
+}
+
 /** Watching a query run. The other modes are in panel-*.js. */
 const stepsMode = {
     enter() {
+        if (run?.algo) {
+            $('startEndRow').hidden = true;
+            $('patternText').hidden = true;
+            showPlayer(run.algo.steps.length);
+            if (!run.algo.steps.length) stepAlgo(-1);
+            return;
+        }
+        $('startEndRow').hidden = false;
         $('patternText').hidden = !run;
-        if (!run) { showPlayer(0); view.mark(); return; }
+        if (!run) { showPlayer(0); view.mark(); legend(); return; }
         const { steps, result, text } = run;
         $('patternText').replaceChildren(...marked(text, [
             ...result.nodeSpans.map(([from, to], i) => ({ from, to, key: `node${i}` })),
@@ -527,7 +647,14 @@ const stepsMode = {
         showPlayer(steps.length, steps.flatMap((s, i) => (s.kind === 'row' ? [i] : [])));
     },
     changed() {},
-    ground() { player.pause(); unmarkRows(); $('picked').textContent = ''; view.mark(); },
+    ground() {
+        player.pause();
+        unmarkRows();
+        $('picked').textContent = '';
+        if (run?.algo) { stepAlgo(-1); return; }
+        view.mark();
+        legend();
+    },
     edge(i) {
         player.pause();
         unmarkRows();
@@ -544,13 +671,16 @@ const stepsMode = {
         view.mark({ nodes: new Map([...near.map((w) => [w.to, 'try']), [i, 'path']]), edges: new Map(near.map((w) => [w.edge, 'try'])), dim: true });
         let used = '';
         if (run) {
-            const rows = run.result.paths.flatMap((list, r) => (list.some((p) => split(p).nodes.includes(i)) ? [r] : []));
+            const rows = run.algo
+                ? run.result.rows.flatMap((r, idx) => (rowHasNode(r, i) ? [idx] : []))
+                : run.result.paths.flatMap((list, r) => (list.some((p) => split(p).nodes.includes(i)) ? [r] : []));
             for (const r of rows) $('results').tBodies[0]?.rows[r]?.classList.add('on');
             used = `, and is in ${count(rows.length, 'row')} of the results`;
         }
         $('picked').textContent = `(:${describe(state.graph.nodes[i])}) has ${count(near.length, 'relationship')}${used}.`;
     },
     step(i) {
+        if (run?.algo) { stepAlgo(i); return; }
         const { steps, result } = run;
         unmarkRows();
         $('picked').textContent = '';
@@ -577,12 +707,16 @@ const stepsMode = {
 };
 
 const ctx = {
-    view, name: nodeName, who, change, showPlayer, need,
+    view, name: nodeName, who, change, showPlayer, need, setLegend, stepAlgo,
     /** Nodes to offer in a list: all of them, or the ones drawn. */
     choices: () => state.graph.nodes.flatMap((_, i) => (partial() && !view.drawn(i) ? [] : [i])),
+    get allowed() { return allowed; },
     get fixed() { return loose !== null; },
     get graph() { return state.graph; },
     get state() { return state; },
+    currentRun: () => run,
+    inspectNode: (i) => stepsMode.node(i),
+    inspectEdge: (i) => stepsMode.edge(i),
     canUndo: () => past.length > 0,
     canRedo: () => future.length > 0,
     undo: () => travel(past, future),
@@ -592,9 +726,19 @@ const ctx = {
         for (const b of $('starters').children) b.setAttribute('aria-pressed', 'false');
         chooseMode($('modeSteps'));
         ask();
+    },
+    runAlgoQuery(text) {
+        $('query').value = text;
+        for (const b of $('starters').children) b.setAttribute('aria-pressed', 'false');
+        ask({ stayInMode: true });
+    },
+    copyAlgoQuery(text) {
+        $('query').value = text;
+        for (const b of $('starters').children) b.setAttribute('aria-pressed', 'false');
+        $('query').focus();
     }
 };
-const modes = { modeSteps: stepsMode, modeWalk: walkPanel(ctx), modeSearch: searchPanel(ctx), modeEdit: editPanel(ctx) };
+const modes = { modeSteps: stepsMode, modeAlgo: algoPanel(ctx), modeWalk: walkPanel(ctx), modeSearch: searchPanel(ctx), modeEdit: editPanel(ctx) };
 let mode = stepsMode;
 const chooseMode = tabList($('modes'), (tab) => {
     mode.leave?.();
@@ -604,6 +748,7 @@ const chooseMode = tabList($('modes'), (tab) => {
     $('picked').textContent = '';
     $('player').hidden = true;
     $('frontierBox').hidden = mode !== modes.modeSearch;
+    if (mode !== modes.modeAlgo && mode !== modes.modeSteps) legend();
     mode.enter();
 });
 
@@ -696,18 +841,27 @@ async function init() {
         const info = await engine.info();
         allowed = info.allowed;
         $('engineBuild').textContent = `Engine ${info.version}, build ${info.build}.`;
-        if (!allowed) problem = 'The query engine is licensed to run on tools.jesse-anderson.net only, so queries are off at this address. You can still look around, walk, search and edit.';
-    } catch (e) { problem = `${e.message} Queries are off. You can still look around, walk, search and edit.`; }
+        if (allowed) {
+            const cat = await engine.algorithms();
+            modes.modeAlgo.setCatalog(cat.algorithms ?? []);
+        } else {
+            modes.modeAlgo.setCatalog([]);
+            problem = 'The query engine is licensed to run on tools.jesse-anderson.net only, so queries are off at this address. You can still look around, walk, search and edit.';
+        }
+    } catch (e) {
+        modes.modeAlgo.setCatalog([]);
+        problem = `${e.message} Queries are off. You can still look around, walk, search and edit.`;
+    }
     if (problem) {
         $('banner').textContent = problem;
         $('banner').hidden = false;
-        for (const id of ['run', 'saveSql', 'saveCypher', 'walkUse']) $(id).disabled = true;
+        for (const id of ['run', 'saveSql', 'saveCypher', 'walkUse', 'algoRun']) $(id).disabled = true;
     }
     await open(SAMPLES[0].id);
     if (loaded.problem === 'corrupt') say('The graphs saved in this browser could not be read.');
     document.documentElement.dataset.ready = 'true';
 }
 
-window.GraphPlayground = { subgraph, parseCsv, guess, relate, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, search, toCypher, ways, view, cleanState, take, current: () => state };
+window.GraphPlayground = { subgraph, parseCsv, guess, relate, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, readAlgoSteps, buildAlgoCypher, inspectWeights, search, toCypher, ways, view, cleanState, take, current: () => state };
 
 init();

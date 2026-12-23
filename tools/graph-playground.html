@@ -170,17 +170,105 @@ Last Updated: December 2026
 
                     <div class="gp-tabs gp-modes" id="modes" role="tablist" aria-label="What to do with the graph">
                         <button type="button" role="tab" id="modeSteps" aria-controls="paneSteps" aria-selected="true">Watch the query</button>
+                        <button type="button" role="tab" id="modeAlgo" aria-controls="paneAlgo" aria-selected="false" tabindex="-1">Algorithms</button>
                         <button type="button" role="tab" id="modeWalk" aria-controls="paneWalk" aria-selected="false" tabindex="-1">Walk</button>
                         <button type="button" role="tab" id="modeSearch" aria-controls="paneSearch" aria-selected="false" tabindex="-1">Search</button>
                         <button type="button" role="tab" id="modeEdit" aria-controls="paneEdit" aria-selected="false" tabindex="-1">Edit</button>
                     </div>
 
                     <div role="tabpanel" id="paneSteps" aria-labelledby="modeSteps">
-                        <div class="gp-row">
+                        <div class="gp-row" id="startEndRow">
                             <label class="gp-inline gp-first" for="startEnd">Start from the</label>
                             <select id="startEnd"><option value="auto">smaller end</option><option value="first">first node</option><option value="last">last node</option></select>
                         </div>
                         <pre class="gp-code" id="patternText" aria-hidden="true" hidden></pre>
+                    </div>
+
+                    <div role="tabpanel" id="paneAlgo" aria-labelledby="modeAlgo" hidden>
+                        <p class="gp-hint" id="algoUnavailable" hidden>Algorithms run in the query engine, which is off at this address.</p>
+                        <div class="gp-algo-box" id="algoBody">
+                            <div>
+                                <label class="gp-label" for="algoPick">Algorithm</label>
+                                <select id="algoPick"></select>
+                            </div>
+
+                            <div class="gp-algo-dir">
+                                <label class="gp-label" for="algoOrient">Direction (orientation)</label>
+                                <select id="algoOrient"></select>
+                                <p class="gp-hint" id="algoOrientSupport"></p>
+                                <p class="gp-hint" id="algoOrientMeaning"></p>
+                            </div>
+
+                            <div id="algoEndsBox" hidden>
+                                <div class="gp-fields">
+                                    <div id="algoSourceBox">
+                                        <label class="gp-label" for="algoSource">Source node</label>
+                                        <select id="algoSource"></select>
+                                    </div>
+                                    <div id="algoTargetBox">
+                                        <label class="gp-label" for="algoTarget">Target node</label>
+                                        <select id="algoTarget"></select>
+                                    </div>
+                                </div>
+                                <p class="gp-hint" id="algoClickHint"></p>
+                            </div>
+
+                            <div id="algoWeightBox" hidden>
+                                <label class="gp-label" for="algoWeightProp">Weight property</label>
+                                <div class="gp-row">
+                                    <input type="text" id="algoWeightProp" list="algoWeightProps" placeholder="Property name (e.g. minutes)" autocomplete="off">
+                                    <datalist id="algoWeightProps"></datalist>
+                                </div>
+                                <label class="gp-check"><input type="checkbox" id="algoUnitWeight"> Assume weight 1 for every relationship</label>
+                                <p class="gp-hint" id="algoWeightInfo"></p>
+                                <div class="gp-algo-warn" id="algoMissingWeights" role="status" hidden></div>
+                            </div>
+
+                            <p class="gp-notice" id="algoExtraNote" hidden></p>
+
+                            <details class="gp-algo-fold" id="algoScopeFold">
+                                <summary>Filter by label or relationship type</summary>
+                                <p class="gp-label">Node labels</p>
+                                <div class="gp-algo-checks" id="algoLabels"></div>
+                                <p class="gp-label">Relationship types</p>
+                                <div class="gp-algo-checks" id="algoTypes"></div>
+                            </details>
+
+                            <details class="gp-algo-fold" id="algoParamsFold" hidden>
+                                <summary>PageRank parameters</summary>
+                                <div class="gp-fields">
+                                    <div>
+                                        <label class="gp-label" for="algoDamping">Damping factor</label>
+                                        <input type="text" class="gp-algo-num" id="algoDamping" value="" placeholder="Default (0.85)" inputmode="decimal">
+                                    </div>
+                                    <div>
+                                        <label class="gp-label" for="algoMaxIter">Max iterations</label>
+                                        <input type="text" class="gp-algo-num" id="algoMaxIter" value="" placeholder="Engine default" inputmode="numeric">
+                                    </div>
+                                    <div>
+                                        <label class="gp-label" for="algoTolerance">Tolerance</label>
+                                        <input type="text" class="gp-algo-num" id="algoTolerance" value="" placeholder="Engine default" inputmode="decimal">
+                                    </div>
+                                </div>
+                            </details>
+
+                            <div>
+                                <pre class="gp-code" id="algoCypher"></pre>
+                                <div class="gp-row">
+                                    <button type="button" class="gp-btn primary" id="algoRun">Run algorithm</button>
+                                    <button type="button" class="gp-btn" id="algoCopy">Copy to query box</button>
+                                </div>
+                                <p class="gp-hint">Writes this CALL into the query box so you can see or edit it, and runs the same query.</p>
+                            </div>
+
+                            <details class="gp-algo-fold" id="algoHowFold">
+                                <summary>How this algorithm works</summary>
+                                <p class="gp-hint" id="algoHowText"></p>
+                                <p class="gp-hint" id="algoUniqueText" hidden></p>
+                            </details>
+
+                            <p class="gp-algo-note">Looking for community detection (Louvain, Leiden, Girvan-Newman, spectral)? Open <a class="gp-link-inline" href="graph-clustering.html">Graph Clustering</a>.</p>
+                        </div>
                     </div>
 
                     <div role="tabpanel" id="paneWalk" aria-labelledby="modeWalk" hidden>
@@ -271,6 +359,7 @@ Last Updated: December 2026
                 </div>
                 <div role="tabpanel" id="paneResults" aria-labelledby="tabResults">
                     <p class="gp-hint" id="resultSummary">Run a query to see its rows.</p>
+                    <div class="gp-algo-meta" id="algoResultMeta" hidden></div>
                     <div class="gp-scroll"><table class="gp-table" id="results"></table></div>
                 </div>
                 <div role="tabpanel" id="paneSql" aria-labelledby="tabSql" hidden>
