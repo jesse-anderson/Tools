@@ -7,11 +7,15 @@ import {
     loadAnchors,
     loadSatlibFile,
     summarizeDimacs,
+    GUIDED_SUDOKU_GIVENS,
+    buildMini4x4SudokuCp,
     PROBLEM_MAP,
     MODE_EXERCISES,
     GLOSSARY
 } from './presets.js';
 import { el, clear, fmtNum } from './dom.js';
+import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
+import { buildSudokuLesson } from './lesson-cp.js';
 import { renderCpStage, renderCpComparison } from './render-cp.js';
 import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
@@ -37,6 +41,7 @@ const state = {
     currentGraphMeta: null,
     currentGreedyOrder: null,
     currentResult: null,
+    currentLesson: null,
     currentExports: [],
     activeExportIdx: 0,
     secondaryData: null
@@ -90,9 +95,9 @@ function renderProblemMap() {
             }
         }, [
             el('td', { dataset: { label: 'Problem Shape' }, text: row.shape }),
-            el('td', { className: 'cl-map-paradigm', dataset: { label: 'Paradigm' }, text: row.paradigm }),
+            el('td', { className: 'cl-map-paradigm', dataset: { label: 'Solver Family' }, text: row.paradigm }),
             el('td', { dataset: { label: 'Worked Examples' }, text: row.example }),
-            el('td', { dataset: { label: 'What the Solver Returns' }, text: row.output })
+            el('td', { dataset: { label: 'What You Get Back' }, text: row.output })
         ]);
         tbody.appendChild(tr);
     }
@@ -326,6 +331,39 @@ function stepKindClass(kind) {
     return '';
 }
 
+function updateLessonJumpButtons(lesson) {
+    const wrap = $('cpLessonJumps');
+    if (!lesson || !lesson.isLesson) {
+        wrap.hidden = true;
+        return;
+    }
+    const targets = [
+        { btn: $('btnJumpGuess'), idx: lesson.steps.findIndex((s) => s.kind === 'guess') },
+        { btn: $('btnJumpConflict'), idx: lesson.steps.findIndex((s) => s.kind === 'conflict') },
+        { btn: $('btnJumpBacktrack'), idx: lesson.steps.findIndex((s) => s.kind === 'backtrack') }
+    ];
+    let anyVisible = false;
+    for (const t of targets) {
+        if (t.idx >= 0) {
+            t.btn.hidden = false;
+            t.btn.dataset.targetStep = String(t.idx);
+            anyVisible = true;
+        } else {
+            t.btn.hidden = true;
+            t.btn.dataset.targetStep = '-1';
+        }
+    }
+    wrap.hidden = !anyVisible;
+}
+
+function syncCpLessonPicker(presetKey) {
+    document.querySelectorAll('#cpLessonPicker .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.cpPreset === presetKey;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+}
+
 function handlePlayerUpdate({ step, index, count, playing, meta }) {
     const scrubber = $('traceScrubber');
     scrubber.max = String(Math.max(0, count - 1));
@@ -339,11 +377,45 @@ function handlePlayerUpdate({ step, index, count, playing, meta }) {
     $('btnStepFwd').disabled = count === 0 || index >= count - 1;
     $('btnStepEnd').disabled = count === 0 || index >= count - 1;
 
+    const lesson = state.currentLesson;
+    const rawSteps = state.currentResult?.trace?.steps || [];
+    let counterStepIdx = index;
+
     if (count === 0) {
         $('traceStepMeta').textContent = 'No trace steps';
         $('traceStepKind').textContent = 'ready';
         $('traceStepKind').className = 'cl-step-kind';
-        $('traceCaptionText').textContent = 'Run Solve to record and inspect a step-by-step trace.';
+        $('traceCaptionText').textContent = 'Choose a puzzle and step through how the solver narrows candidates.';
+        $('rawTraceMeta').textContent = '--';
+        renderRawTraceLog($('rawTraceList'), [], [-1, -1], null);
+    } else if (lesson && lesson.isLesson) {
+        const truncNote = lesson.truncated
+            ? ` (trace budget: ${lesson.rawRecordedSteps} of ${lesson.rawTotalSteps} engine steps)`
+            : '';
+        $('traceStepMeta').textContent = `Step ${index + 1} / ${count}${truncNote}`;
+        const badge = lessonBadgeInfo(step?.kind);
+        $('traceStepKind').textContent = badge.label;
+        $('traceStepKind').className = badge.tone ? `cl-step-kind ${badge.tone}` : 'cl-step-kind';
+        $('traceCaptionText').textContent = step?.sentence || '';
+
+        if (index >= count - 1) {
+            counterStepIdx = rawSteps.length - 1;
+        } else if (typeof step?.counterRawIndex === 'number') {
+            counterStepIdx = step.counterRawIndex;
+        } else if (Array.isArray(step?.rawRange)) {
+            counterStepIdx = step.rawRange[1];
+        } else {
+            counterStepIdx = -1;
+        }
+
+        $('rawTraceMeta').textContent = `${lesson.rawSteps.length} raw events grouped into ${lesson.steps.length} lesson steps`;
+        renderRawTraceLog($('rawTraceList'), lesson.rawSteps, step?.rawRange, (rawIdx) => {
+            const target = lesson.rawToLessonIndex.get(rawIdx);
+            if (target !== undefined) {
+                player.pause();
+                player.seek(target);
+            }
+        });
     } else {
         const truncNote = meta.truncated
             ? ` (recorded ${meta.recordedSteps} of ${meta.totalSteps} steps; trace budget ${meta.budget})`
@@ -353,9 +425,15 @@ function handlePlayerUpdate({ step, index, count, playing, meta }) {
         $('traceStepKind').textContent = kind;
         $('traceStepKind').className = `cl-step-kind ${stepKindClass(kind)}`;
         $('traceCaptionText').textContent = step?.note || '';
+
+        $('rawTraceMeta').textContent = `${rawSteps.length} raw engine events`;
+        renderRawTraceLog($('rawTraceList'), rawSteps, [index, index], (rawIdx) => {
+            player.pause();
+            player.seek(rawIdx);
+        });
     }
 
-    renderCounters(computeLiveCounters(state.currentResult, index));
+    renderCounters(computeLiveCounters(state.currentResult, counterStepIdx));
     renderActiveStage(index);
 }
 
@@ -364,14 +442,21 @@ function renderActiveStage(stepIdx) {
     const res = state.currentResult;
     const msText = res?.elapsedMs !== undefined ? `Worker solve: ${res.elapsedMs.toFixed(1)} ms` : '--';
     $('visualSubMeta').textContent = msText;
+    $('visualHeading').textContent = (state.mode === 'cp' && state.currentLesson?.isLesson)
+        ? 'Sudoku Board & Search Tree'
+        : 'Solver State';
 
     if (state.mode === 'cp') {
         renderCpStage(stage, {
             presetKey: $('cpPresetSelect').value,
             model: state.currentModel,
             result: res,
+            lesson: state.currentLesson,
             stepIdx,
-            onSeek: (idx) => player.seek(idx)
+            onSeek: (idx) => {
+                player.pause();
+                player.seek(idx);
+            }
         });
     } else if (state.mode === 'sat') {
         renderSatStage(stage, {
@@ -423,9 +508,73 @@ function setSecondary(title, meta, renderFn) {
 
 // ---------- MODE BUILDERS & SOLVERS ----------
 
+async function buildCpPreset(preset, n) {
+    if (preset === 'sudoku_guided') {
+        const built = await engine.buildSudokuCp(GUIDED_SUDOKU_GIVENS);
+        return {
+            built,
+            isSudoku: true,
+            english: 'Fill the Starter 9x9 Sudoku grid with digits 1..9 so every row, column, and 3x3 box contains all nine digits. Under simple row/column/box rules, propagation hits one guess and one dead end before solving.'
+        };
+    }
+    if (preset === 'sudoku_4x4') {
+        return {
+            built: buildMini4x4SudokuCp(),
+            isSudoku: true,
+            english: 'Fill the Mini 4x4 Sudoku warm-up with digits 1..4 so every row, column, and 2x2 box contains all four digits.'
+        };
+    }
+    if (preset === 'sudoku_inkala') {
+        const built = await engine.buildInkala2012SudokuCp();
+        return {
+            built,
+            isSudoku: true,
+            english: 'Fill the 9x9 Inkala 2012 Sudoku grid with digits 1..9 so every row, column, and 3x3 box contains all nine digits.'
+        };
+    }
+    if (preset === 'sudoku_wiki') {
+        const built = await engine.buildSudokuCp(state.anchors.sudoku[0].givens);
+        return {
+            built,
+            isSudoku: true,
+            english: 'Fill the Wikipedia 9x9 Sudoku example so every row, column, and 3x3 box contains digits 1..9 without repetition.'
+        };
+    }
+    if (preset === 'nqueens') {
+        const built = await engine.buildNQueensCp(n);
+        return {
+            built,
+            isSudoku: false,
+            english: `Place ${n} queens on an ${n}x${n} board, one per row, so no two queens share a column or diagonal.`
+        };
+    }
+    const built = await engine.buildWorkerAssignmentCp();
+    return {
+        built,
+        isSudoku: false,
+        english: 'Assign four workers (alice, bob, carol, dave) to four tasks (design, backend, testing, docs), one task per worker, minimizing total cost.'
+    };
+}
+
+function loadCpResultIntoPlayer(model, res, isSudoku) {
+    if (isSudoku) {
+        const lesson = buildSudokuLesson(model, res);
+        state.currentLesson = lesson;
+        updateLessonJumpButtons(lesson);
+        if (lesson) {
+            player.load(lesson, false);
+            return;
+        }
+    }
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
+    player.load(res.trace, true);
+}
+
 async function solveCpMode() {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
+    syncCpLessonPicker(preset);
     const n = Number($('cpNQueensN').value) || 8;
     const findAll = $('cpFindAll').checked && preset === 'nqueens';
     const allDifferentMode = $('cpAllDiffMode').value;
@@ -433,21 +582,7 @@ async function solveCpMode() {
     const valOrdering = $('cpValOrder').value;
 
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
-    let built;
-    let english = '';
-    if (preset === 'sudoku_inkala') {
-        built = await engine.buildInkala2012SudokuCp();
-        english = 'Fill the 9x9 Inkala 2012 Sudoku grid with digits 1..9 so every row, column, and 3x3 box contains all nine digits.';
-    } else if (preset === 'sudoku_wiki') {
-        built = await engine.buildSudokuCp(state.anchors.sudoku[0].givens);
-        english = 'Fill the Wikipedia 9x9 Sudoku example so every row, column, and 3x3 box contains digits 1..9 without repetition.';
-    } else if (preset === 'nqueens') {
-        built = await engine.buildNQueensCp(n);
-        english = `Place ${n} queens on an ${n}x${n} board, one per row, so no two queens share a column or diagonal.`;
-    } else {
-        built = await engine.buildWorkerAssignmentCp();
-        english = 'Assign four workers (alice, bob, carol, dave) to four tasks (design, backend, testing, docs), one task per worker, minimizing total cost.';
-    }
+    const { built, isSudoku, english } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
     state.currentModel = built.model;
@@ -479,18 +614,15 @@ async function solveCpMode() {
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
-    player.load(res.trace, true);
+    loadCpResultIntoPlayer(built.model, res, isSudoku);
 }
 
 async function runCpComparison(kind) {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
+    syncCpLessonPicker(preset);
     const n = Number($('cpNQueensN').value) || 8;
-    let built;
-    if (preset === 'sudoku_inkala') built = await engine.buildInkala2012SudokuCp();
-    else if (preset === 'sudoku_wiki') built = await engine.buildSudokuCp(state.anchors.sudoku[0].givens);
-    else if (preset === 'nqueens') built = await engine.buildNQueensCp(n);
-    else built = await engine.buildWorkerAssignmentCp();
+    const { built, isSudoku } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
     setStatusBadge($('solveStatusBadge'), 'COMPARING', 'is-info');
@@ -516,7 +648,7 @@ async function runCpComparison(kind) {
         renderCertificate(regin.certificate);
         const pyCode = await engine.exportCpOrtools(built.json);
         renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
-        player.load(regin.trace, true);
+        loadCpResultIntoPlayer(built.model, regin, isSudoku);
     } else {
         const [ff, inp] = await Promise.all([
             engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'firstFail', traceBudget: 300 }),
@@ -533,7 +665,7 @@ async function runCpComparison(kind) {
         state.currentResult = ff;
         setStatusBadge($('solveStatusBadge'), ff.status, statusTone(ff.status));
         renderCertificate(ff.certificate);
-        player.load(ff.trace, true);
+        loadCpResultIntoPlayer(built.model, ff, isSudoku);
     }
 
     state.secondaryData = { kind, title, rows, takeaway };
@@ -627,6 +759,8 @@ async function solveSatMode() {
     if (seq !== state.solveSeq) return;
 
     state.currentResult = res;
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
     setStatusBadge($('solveStatusBadge'), res.status === 'OPTIMAL' ? 'SAT (OPTIMAL)' : (res.status === 'INFEASIBLE' ? 'UNSAT (INFEASIBLE)' : res.status), statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([
@@ -652,6 +786,8 @@ async function runSatComparison(kind) {
         state.currentCnf = prepared.cnf;
         state.currentDimacs = prepared.dimacs;
         state.currentResult = cdcl;
+        state.currentLesson = null;
+        updateLessonJumpButtons(null);
         setStatusBadge($('solveStatusBadge'), cdcl.status === 'OPTIMAL' ? 'SAT (OPTIMAL)' : 'UNSAT (INFEASIBLE)', statusTone(cdcl.status));
         renderCertificate(cdcl.certificate);
         const [pyCode, dimacsOut] = await Promise.all([
@@ -786,6 +922,8 @@ async function solveColoringMode(runAll = false) {
         const activeIdx = Math.max(0, rows.findIndex((r) => r.methodKey === methodKey));
         const active = rows[activeIdx].result;
         state.currentResult = active;
+        state.currentLesson = null;
+        updateLessonJumpButtons(null);
         setStatusBadge($('solveStatusBadge'), active.status, statusTone(active.status));
         renderCertificate(active.certificate);
         renderExports([{ label: 'OR-Tools Python (CP-SAT)', ext: 'py', code: pyCode }]);
@@ -814,6 +952,8 @@ async function solveColoringMode(runAll = false) {
     if (seq !== state.solveSeq) return;
 
     state.currentResult = res;
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([{ label: 'OR-Tools Python (CP-SAT)', ext: 'py', code: pyCode }]);
@@ -918,6 +1058,8 @@ async function solveLpMipMode() {
     if (seq !== state.solveSeq) return;
 
     state.currentResult = res;
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([
@@ -1029,6 +1171,8 @@ async function solveFlowsMode() {
     if (seq !== state.solveSeq) return;
     state.currentModel = model;
     state.currentResult = res;
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
 
     renderModelSummary({ english, variables: varsDesc, constraints: consDesc, objective: objDesc });
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
@@ -1091,7 +1235,16 @@ async function switchMode(mode, autoSolve = true) {
         box.hidden = box.dataset.controls !== mode;
     });
     $('cpSatBridgePanel').hidden = mode !== 'sat';
+    $('cpLessonHeader').hidden = mode !== 'cp';
+    $('cpDemoNote').hidden = mode !== 'cp';
+    $('cpReginCallout').hidden = mode !== 'cp';
     $('modeHowToLink').setAttribute('href', `#guide-${mode}`);
+    if (mode !== 'cp') {
+        state.currentLesson = null;
+        updateLessonJumpButtons(null);
+        // Untouched modes still use the setup controls inside this fold until their lesson rounds.
+        $('foldUnderHood').open = true;
+    }
     setSecondary(null);
     renderProblemMap();
     renderExercises();
@@ -1164,8 +1317,34 @@ function wireEvents() {
         if (target && target.tagName === 'DETAILS') target.open = true;
     });
 
+    // CP lesson puzzle picker and quick jump buttons
+    document.querySelectorAll('#cpLessonPicker .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            $('cpPresetSelect').value = btn.dataset.cpPreset;
+            syncCpLessonPicker(btn.dataset.cpPreset);
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+
+    for (const id of ['btnJumpGuess', 'btnJumpConflict', 'btnJumpBacktrack']) {
+        $(id).addEventListener('click', () => {
+            const idx = Number($(id).dataset.targetStep);
+            if (Number.isInteger(idx) && idx >= 0) {
+                player.pause();
+                player.seek(idx);
+            }
+        });
+    }
+
+    $('cpReginCompareQuickBtn').addEventListener('click', () => runCpComparison('alldiff'));
+
     // CP controls
-    $('cpPresetSelect').addEventListener('change', () => { setSecondary(null); solveCurrentMode(); });
+    $('cpPresetSelect').addEventListener('change', () => {
+        syncCpLessonPicker($('cpPresetSelect').value);
+        setSecondary(null);
+        solveCurrentMode();
+    });
     $('cpNQueensN').addEventListener('input', () => {
         $('cpNQueensNVal').textContent = `N = ${$('cpNQueensN').value}`;
     });
@@ -1279,6 +1458,74 @@ function wireEvents() {
     const dlg = $('licensesDialog');
     $('viewLicensesBtn').addEventListener('click', () => dlg.showModal());
     $('closeLicensesBtn').addEventListener('click', () => dlg.close());
+
+    wireExternalLinkNotice();
+}
+
+// External-link notice dialog copied from tools.html (js/external-link-notice.js)
+// so separate *.jesse-anderson.net demos warn visitors before leaving Tools Hub.
+const EXTERNAL_SKIP_KEY = 'toolsHub.externalNotice.skip';
+let externalNoticeParts = null;
+
+function skipExternalNotice() {
+    try { return localStorage.getItem(EXTERNAL_SKIP_KEY) === '1'; } catch { return false; }
+}
+
+function rememberExternalSkip() {
+    try { localStorage.setItem(EXTERNAL_SKIP_KEY, '1'); } catch { /* storage unavailable */ }
+}
+
+function buildExternalNoticeDialog() {
+    const dialog = el('dialog', {
+        className: 'cl-external-notice',
+        id: 'externalNotice',
+        'aria-labelledby': 'externalNoticeTitle',
+        'aria-describedby': 'externalNoticeBack'
+    });
+    const title = el('h2', { id: 'externalNoticeTitle' });
+    const back = el('p', { id: 'externalNoticeBack' });
+    const terms = el('p', {
+        className: 'cl-external-notice-terms',
+        text: "It is a separate site with its own terms, and this site's disclaimer does not cover it. It may load analytics or other third-party resources that Tools Hub pages do not."
+    });
+    const skip = el('input', { type: 'checkbox', id: 'externalNoticeSkip' });
+    const skipLabel = el('label', { className: 'cl-external-notice-skip' }, [skip, " Don't show this again"]);
+    const cancel = el('button', { type: 'button', text: 'Stay here' });
+    const go = el('button', { type: 'button', className: 'cl-external-notice-go' });
+    const actions = el('div', { className: 'cl-external-notice-actions' }, [cancel, go]);
+
+    dialog.append(title, back, terms, skipLabel, actions);
+    document.body.appendChild(dialog);
+
+    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+    cancel.addEventListener('click', () => dialog.close());
+    go.addEventListener('click', () => {
+        if (skip.checked) rememberExternalSkip();
+        const href = dialog.dataset.href;
+        dialog.close();
+        if (href) window.location.assign(href);
+    });
+    return { dialog, title, back, skip, go };
+}
+
+function wireExternalLinkNotice() {
+    document.addEventListener('click', (e) => {
+        const link = e.target.closest('a[data-external]');
+        if (!link) return;
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (skipExternalNotice()) return;
+        e.preventDefault();
+        externalNoticeParts = externalNoticeParts || buildExternalNoticeDialog();
+        const url = new URL(link.href);
+        const name = link.dataset.externalName || url.host;
+        externalNoticeParts.dialog.dataset.href = link.href;
+        externalNoticeParts.title.textContent = `Leaving Tools Hub for ${name}`;
+        externalNoticeParts.back.textContent = `${url.host} has no link back to Tools Hub. It opens in this tab: use your browser's Back button to return here.`;
+        externalNoticeParts.go.textContent = `Continue to ${url.host}`;
+        externalNoticeParts.skip.checked = false;
+        externalNoticeParts.dialog.showModal();
+        externalNoticeParts.go.focus();
+    });
 }
 
 async function loadBuildMeta() {
@@ -1297,6 +1544,7 @@ async function boot() {
     renderProblemMap();
     renderExercises();
     renderGlossary();
+    syncCpLessonPicker($('cpPresetSelect').value);
     syncModeControlVisibility();
     wireEvents();
 
@@ -1319,6 +1567,7 @@ window.ConstraintLab = {
     get version() { return state.version; },
     engine,
     player,
+    buildSudokuLesson,
     loadAnchors,
     loadSatlibFile,
     getState() {
@@ -1328,6 +1577,7 @@ window.ConstraintLab = {
             mode: state.mode,
             status: state.currentResult?.status ?? null,
             result: state.currentResult,
+            lesson: state.currentLesson,
             model: state.currentModel,
             secondaryData: state.secondaryData,
             exportCount: state.currentExports.length,
