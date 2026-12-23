@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<!--
+============================================
+AMINO ACID LAB v1.0.0
+============================================
+Description: Amino acids in a day's food from USDA SR Legacy, totaled in every
+unit, scored against a published requirement pattern, with the limiting amino
+acid named and non-protein compounds labeled as extrapolations.
+
+Dependencies: None (Vanilla JavaScript, vendored USDA SR Legacy and literature data)
+
+Project: Tools Hub by Jesse Anderson
+Repository: https://github.com/jesse-anderson/Tools
+License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
+
+Features:
+- Lazy search over 4,856 USDA SR Legacy foods, loading one food group at a time
+- Exact g, oz, lb, and per-food USDA portion conversions
+- Day totals preserving null (no data) distinct from measured 0
+- Raw amino acid score against FAO FNP 92 (2013) and WHO TRS 935 (2007) patterns
+- Per-amino-acid daily requirement comparison for body weight and age group
+- Folded per-food, whole-day, where-it-comes-from, other-compounds, and sources views
+- CSV export with unit in header and JSON export/reload with unresolved-entry reporting
+
+Last Updated: December 2026
+============================================
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Amino acids in a day's food from USDA SR Legacy: totals per day, per kg, per g protein, scored against a published pattern with the limiting amino acid named.">
+    <link rel="canonical" href="https://tools.jesse-anderson.net/tools/amino-acid-lab.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Tools Hub">
+    <meta property="og:title" content="Amino Acid Lab">
+    <meta property="og:description" content="Amino acids in a day's food from USDA SR Legacy: totals per day, per kg, per g protein, scored against a published pattern with the limiting amino acid named.">
+    <meta property="og:url" content="https://tools.jesse-anderson.net/tools/amino-acid-lab.html">
+    <meta name="twitter:card" content="summary">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Amino Acid Lab | Tools Hub</title>
+    <link rel="stylesheet" href="../css/shared.css">
+    <link rel="stylesheet" href="../css/amino_acid_lab/amino-acid-lab.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-content">
+                <div class="header-left">
+                    <a href="../tools.html" class="back-link">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <line x1="19" y1="12" x2="5" y2="12"/>
+                            <polyline points="12 19 5 12 12 5"/>
+                        </svg>
+                        Back to Tools
+                    </a>
+                </div>
+                <div class="header-right">
+                    <div class="theme-toggle">
+                        <button type="button" data-theme-toggle="light" aria-pressed="false" title="Light mode" aria-label="Light mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <circle cx="12" cy="12" r="5"/>
+                                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+                            </svg>
+                        </button>
+                        <button type="button" data-theme-toggle="dark" aria-pressed="false" title="Dark mode" aria-label="Dark mode">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="tool-title-row">
+                <div class="tool-icon-header biochemical" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 20h18"/>
+                        <path d="M4 18c3-9 6-12 9-12 2 0 4 2 7 3"/>
+                        <path d="M4 18c3-5 6-7 9-7 2 0 4 1 7 1.5"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Amino Acid Lab</h1>
+                    <p class="tagline">// USDA SR LEGACY • DAY TOTALS • RAW AMINO ACID SCORE • REQUIREMENTS</p>
+                </div>
+            </div>
+        </header>
+
+        <details class="disclaimer-card" id="scopeDisclaimer" aria-label="Scope and liability disclaimer">
+            <summary>
+                <span class="disclaimer-icon" aria-hidden="true">&#9888;</span>
+                <span class="disclaimer-summary-text">
+                    <span class="disclaimer-title">Food composition averages, not a measurement of your food or a protein target for you.</span>
+                    <span class="disclaimer-lead">Every figure comes from USDA average values for a food category, which can differ from the food in your kitchen by a wide margin. This tool does not tell anyone how much protein to eat, and it is not safe to use for managing an inborn error of amino acid metabolism. Open for the full scope limits.</span>
+                </span>
+                <span class="disclaimer-chevron" aria-hidden="true">&#9662;</span>
+            </summary>
+
+            <div class="disclaimer-body">
+                <div class="disclaimer-section">
+                    <h3>What this tool actually does</h3>
+                    <p>It reports the amino acids in a list of foods from USDA SR Legacy, totals them for a day, and compares them against a published requirement pattern, naming which. The score is the raw amino acid score. Values are per 100 g of edible portion as USDA publishes them, and every displayed figure is derived from that one store.</p>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>Averages, not your food</h3>
+                    <p>SR Legacy values are averages over samples, and a given cut, brand, cultivar or preparation can differ widely. Cooking changes water content and therefore every figure per gram. Where a food's amino acid is missing, the tool says so rather than filling it.</p>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>Digestibility is not in this tool</h3>
+                    <p>The score here does not account for how much of the protein is absorbed. PDCAAS and DIAAS need digestibility data that is not vendored here, so neither is shown, and neither is estimated from a similar food. A raw score therefore reads higher than a digestibility-corrected one would, especially for plant proteins.</p>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>Never use this for</h3>
+                    <p>Managing phenylketonuria, maple syrup urine disease, homocystinuria, tyrosinemia or any other inborn error of amino acid metabolism; managing protein intake in kidney or liver disease; feeding an infant or a child on a restricted diet; or any clinical decision. People managing these count specific amino acids every day under care, against values for the exact product they use, and the margin for error is small.</p>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>The non-protein compounds are extrapolations</h3>
+                    <p>Taurine, creatine, carnosine, anserine and the collagen markers are not measured on the foods in this table. They are measurements from named published sources applied to a food because its tissue and species match, and the page labels each one.</p>
+                </div>
+
+                <div class="disclaimer-section">
+                    <h3>Before you rely on a result</h3>
+                    <p>Check the cited sources, and talk to a clinician or a registered dietitian who knows your history before changing what you eat.</p>
+                </div>
+
+                <div class="disclaimer-footer">
+                    <p><strong>No warranty. No liability. No suitability claim. You assume all risk.</strong> This page and everything it computes are provided as-is and as-available, without warranty of any kind, express or implied, including accuracy, completeness, merchantability, fitness for a particular purpose, medical suitability or non-infringement. To the maximum extent permitted by law, the author accepts no liability for any loss, injury, illness, death, damage, cost or claim arising from use of or reliance on this page, including dosing and supplement decisions.</p>
+                    <p><strong>No professional relationship.</strong> Using this page does not create any medical, clinical, nutritional or professional relationship, and nothing on it is medical, clinical, nutritional or professional advice. It is not a substitute for consultation with a qualified clinician who knows your history.</p>
+                    <p><strong>Independent verification required.</strong> Check every figure against the cited sources and a qualified clinician before acting on it. Where this page disagrees with them, this page is wrong.</p>
+                    <p><strong>Consequential damages excluded.</strong> To the maximum extent permitted by law, in no event will the author or maintainers be liable for any direct, indirect, incidental, special, exemplary, punitive or consequential damages, including injury, illness, adverse events, or loss of use, data, profits or business interruption, however caused and on any theory of liability, whether in contract, strict liability or tort including negligence, arising out of or in connection with this page, even if advised of the possibility of such damage.</p>
+                    <p><strong>Indemnity.</strong> By using this page you agree to indemnify and hold harmless the author and maintainers against any claim, demand, loss or expense arising out of your use of it or of anything derived from it.</p>
+                    <p><strong>Severability.</strong> If any part of this notice is held unenforceable, the remainder continues to apply, and the unenforceable part is limited to the least extent necessary rather than struck out.</p>
+                </div>
+            </div>
+        </details>
+
+        <main>
+            <section class="panel" aria-labelledby="settingsHeading">
+                <div class="panel-header">
+                    <h2 id="settingsHeading">Settings</h2>
+                    <p>Body weight and age group choose the published requirement row and scoring pattern. No protein target is set.</p>
+                </div>
+                <div class="settings-grid">
+                    <div class="input-group">
+                        <label for="bodyWeightInput">Body weight</label>
+                        <input type="number" id="bodyWeightInput" min="1" max="500" step="any" inputmode="decimal" value="70">
+                    </div>
+                    <div class="input-group">
+                        <label for="bodyWeightUnitSelect">Weight unit</label>
+                        <select id="bodyWeightUnitSelect">
+                            <option value="kg">kg</option>
+                            <option value="lb">lb</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label for="ageGroupSelect">Age group</label>
+                        <select id="ageGroupSelect"></select>
+                    </div>
+                    <div class="input-group">
+                        <label for="patternSelect">Scoring pattern</label>
+                        <select id="patternSelect"></select>
+                    </div>
+                </div>
+                <p id="activePatternInfo" class="pattern-banner" aria-live="polite"></p>
+                <p id="settingsError" class="status-error" role="alert" hidden></p>
+            </section>
+
+            <section class="panel" aria-labelledby="foodsHeading">
+                <div class="panel-header">
+                    <h2 id="foodsHeading">Food search and day list</h2>
+                    <p>Search 4,856 USDA SR Legacy foods by name. All terms must match; shorter names rank first.</p>
+                </div>
+                <div class="search-controls">
+                    <div class="input-group">
+                        <label for="foodSearchInput">Search USDA foods</label>
+                        <input type="search" id="foodSearchInput" placeholder="e.g. chicken breast raw, egg whole, gelatin" autocomplete="off">
+                    </div>
+                    <div class="input-group">
+                        <label for="foodGroupFilter">Food group</label>
+                        <select id="foodGroupFilter">
+                            <option value="">All food groups</option>
+                        </select>
+                    </div>
+                    <div class="search-action">
+                        <button type="button" class="tool-btn small" id="clearSearchBtn">Clear search</button>
+                    </div>
+                </div>
+                <p id="searchStatus" class="field-note" aria-live="polite">Type a food name or select a food group to search.</p>
+                <ul id="searchResults" class="search-results" aria-label="Food search results"></ul>
+
+                <div class="day-list-section">
+                    <div class="day-list-header">
+                        <h3 id="dayListHeading">Day list</h3>
+                        <div class="button-row">
+                            <button type="button" class="tool-btn small" id="exportCsvBtn">Export CSV</button>
+                            <button type="button" class="tool-btn small" id="exportJsonBtn">Export JSON</button>
+                            <button type="button" class="tool-btn small" id="importJsonBtn">Load JSON</button>
+                            <input type="file" id="importJsonInput" hidden aria-label="Load day JSON file" accept=".json,application/json">
+                            <button type="button" class="tool-btn small" id="clearDayBtn">Clear day</button>
+                        </div>
+                    </div>
+                    <div id="ioStatus" class="io-status" aria-live="polite" hidden></div>
+                    <div id="dayListContainer" class="day-list"></div>
+                </div>
+            </section>
+
+            <section class="panel" aria-labelledby="summaryHeading">
+                <div class="panel-header">
+                    <h2 id="summaryHeading">Day summary</h2>
+                    <p>Recomputed on every change from the foods in your day list.</p>
+                </div>
+                <div id="summaryCards" class="summary-cards" aria-live="polite"></div>
+                <div id="digestibilityNotice" class="info-banner">
+                    <strong>Raw amino acid score only:</strong> DIAAS and PDCAAS require per-amino-acid ileal or fecal digestibility data. No digestibility values are vendored yet, and this tool will not estimate them from a similar food.
+                </div>
+                <p class="disclaimer">These are USDA average values for a food category, not a measurement of your food, and the score does not account for digestibility. Not for managing phenylketonuria or any other inborn error of amino acid metabolism. Provided as-is, without warranty, and used at your own risk. <a href="../tools.html#siteDisclaimer">Site disclaimer</a>.</p>
+                <div class="requirements-section">
+                    <h3 id="requirementsHeading">Daily requirement check</h3>
+                    <p id="requirementsMeta" class="field-note"></p>
+                    <div class="table-scroll">
+                        <table id="requirementsTable" class="data-table" aria-labelledby="requirementsHeading"></table>
+                    </div>
+                </div>
+            </section>
+
+            <section class="panel" aria-labelledby="detailsHeading">
+                <div class="panel-header details-header">
+                    <div>
+                        <h2 id="detailsHeading">Detailed tables and sources</h2>
+                        <p>Every fold starts closed. The unit selector drives the whole day table, the per-food table, and the CSV export.</p>
+                    </div>
+                    <div class="unit-controls">
+                        <div class="input-group compact">
+                            <label for="basisSelect">Basis</label>
+                            <select id="basisSelect">
+                                <option value="perDay">Per day</option>
+                                <option value="perKg">Per kg body weight</option>
+                                <option value="perLb">Per lb body weight</option>
+                                <option value="perGramProtein">Per g protein</option>
+                                <option value="per1000Kcal">Per 1000 kcal</option>
+                                <option value="per100gFood">Per 100 g food</option>
+                            </select>
+                        </div>
+                        <div class="input-group compact-sm">
+                            <label for="massUnitSelect">Mass unit</label>
+                            <select id="massUnitSelect">
+                                <option value="g">g</option>
+                                <option value="mg">mg</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <p id="activeUnitReadout" class="field-note" aria-live="polite"></p>
+
+                <details class="fold" id="perFoodFold">
+                    <summary>Per food</summary>
+                    <div class="fold-body">
+                        <p id="perFoodNote" class="field-note"></p>
+                        <div class="table-scroll">
+                            <table id="perFoodTable" class="data-table" aria-label="Per-food amino acids"></table>
+                        </div>
+                    </div>
+                </details>
+
+                <details class="fold" id="wholeDayFold">
+                    <summary>The whole day table</summary>
+                    <div class="fold-body">
+                        <div class="table-scroll">
+                            <table id="wholeDayTable" class="data-table" aria-label="Whole day amino acids"></table>
+                        </div>
+                    </div>
+                </details>
+
+                <details class="fold" id="whereFromFold">
+                    <summary>Where it comes from</summary>
+                    <div class="fold-body">
+                        <p class="field-note">Each food's share of the day's total for every amino acid. Missing values are reported as no data, never 0.</p>
+                        <div class="table-scroll">
+                            <table id="whereFromTable" class="data-table" aria-label="Food shares of each amino acid"></table>
+                        </div>
+                    </div>
+                </details>
+
+                <details class="fold" id="otherCompoundsFold">
+                    <summary>Other compounds</summary>
+                    <div id="otherCompoundsContent" class="fold-body"></div>
+                </details>
+
+                <details class="fold" id="sourcesFold">
+                    <summary>Sources</summary>
+                    <div id="sourcesContent" class="fold-body"></div>
+                </details>
+            </section>
+        </main>
+
+        <footer data-footer></footer>
+    </div>
+
+    <script src="../js/shared.js"></script>
+    <script type="module" src="../js/footer.js"></script>
+    <script type="module" src="../js/amino_acid_lab/amino-acid-lab.js"></script>
+</body>
+</html>
