@@ -4,7 +4,7 @@ const KINDS = ['checkNode', 'tryEdge', 'alreadyUsed', 'wrongEdge', 'wrongNode', 
 const START = { auto: 0, first: 1, last: 2 };
 const WALK = { bfs: 0, dfs: 1, fewestHops: 2 };
 const FOLLOW = { out: 0, in: 1, both: 2 };
-const OP = { load: 0, query: 1, walk: 2, info: 3, sql: 4, export: 5 };
+const OP = { load: 0, query: 1, walk: 2, info: 3, sql: 4, export: 5, algorithms: 6 };
 const EXPORT = { tables: 0, sql: 1, cypher: 2 };
 
 const utf8 = new TextEncoder();

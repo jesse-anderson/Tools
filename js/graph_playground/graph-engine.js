@@ -51,6 +51,8 @@ export class GraphEngine {
     sql(text) { return this.#send('sql', { text }); }
     /** kind: 'tables' for the definitions, 'sql' or 'cypher' for the whole graph as a script. */
     export(kind) { return this.#send('export', { kind }); }
+    /** Catalog of graph algorithms supported by the engine. */
+    algorithms() { return this.#send('algorithms'); }
     info() { return this.#send('info'); }
 
     /** Stop whatever is running. The graph is loaded again on the next call. */
