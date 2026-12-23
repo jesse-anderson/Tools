@@ -1152,6 +1152,33 @@ function solveLeastEnergy(items, options) {
 // Mode 3: Fix the limiting one (fewest extra grams of one food alone).
 // ---------------------------------------------------------------------------
 
+// Formats a short, non-repeating summary of scored amino acids against the
+// 9-acid pattern, naming them directly when 3 or fewer and summarizing when long.
+function formatScoredSetSummary(aaKeys, total = SCORED_AMINO_ACIDS.length) {
+    if (aaKeys.length <= 3) {
+        return formatList(aaKeys.map((aa) => SCORED_READABLE_NAMES[aa]));
+    }
+    if (aaKeys.length === total) {
+        return `all ${total} scored amino acids`;
+    }
+    const others = SCORED_AMINO_ACIDS.filter((aa) => !aaKeys.includes(aa));
+    if (others.length <= 3) {
+        const exceptNames = others.map((aa) => SCORED_READABLE_NAMES[aa]);
+        return `${aaKeys.length} of ${total} scored amino acids (all except ${formatList(exceptNames)})`;
+    }
+    const names = aaKeys.map((aa) => SCORED_READABLE_NAMES[aa]);
+    return `${aaKeys.length} of ${total} scored amino acids (${formatList(names)})`;
+}
+
+// Explains why adding a food cannot reach 100% when it is at or below the
+// pattern for one or more currently short amino acids.
+function formatBlockedReason(blockedBy, belowPattern) {
+    const summary = blockedBy.length <= 3
+        ? formatScoredSetSummary(blockedBy)
+        : formatScoredSetSummary(belowPattern);
+    return `Cannot: this food is at or below the pattern for ${summary}.`;
+}
+
 function evaluateSingleFoodFix(items, foodIdx, currentTotals, patternValues) {
     const it = items[foodIdx];
     const P0 = currentTotals.totalProtein;
@@ -1160,6 +1187,7 @@ function evaluateSingleFoodFix(items, foodIdx, currentTotals, patternValues) {
     const deficit = {};
     const surplus = {};
     const blockedBy = [];
+    const belowPattern = [];
     let low = 0;
     let lowBy = null;
     let high = Infinity;
@@ -1180,6 +1208,7 @@ function evaluateSingleFoodFix(items, foodIdx, currentTotals, patternValues) {
                 }
             }
         } else if (s < -tol) {
+            belowPattern.push(aa);
             if (d > tol) {
                 blockedBy.push(aa);
             } else {
@@ -1189,8 +1218,11 @@ function evaluateSingleFoodFix(items, foodIdx, currentTotals, patternValues) {
                     highBy = aa;
                 }
             }
-        } else if (d > tol) {
-            blockedBy.push(aa);
+        } else {
+            belowPattern.push(aa);
+            if (d > tol) {
+                blockedBy.push(aa);
+            }
         }
     }
 
@@ -1253,8 +1285,7 @@ function evaluateSingleFoodFix(items, foodIdx, currentTotals, patternValues) {
         let reason;
         let requiredExtraGrams = null;
         if (blockedBy.length > 0) {
-            const names = blockedBy.map((aa) => SCORED_READABLE_NAMES[aa]);
-            reason = `${formatList(names)} cannot reach the pattern by adding this food because this food is at or below the pattern for ${formatList(names)}.`;
+            reason = formatBlockedReason(blockedBy, belowPattern);
         } else if (low > high + tol) {
             const lowName = SCORED_READABLE_NAMES[lowBy] || lowBy;
             const highName = SCORED_READABLE_NAMES[highBy] || highBy;
@@ -1368,9 +1399,9 @@ function solveFixLimiting(items, options) {
     const ranked = [...feasibleCandidates, ...infeasibleCandidates];
 
     if (feasibleCandidates.length === 0) {
-        const shortAas = SCORED_AMINO_ACIDS
-            .filter((aa) => currentScoreInfo.ratios[aa] < 1 - SOLVER_TOLERANCES.feasibility)
-            .map((aa) => SCORED_READABLE_NAMES[aa]);
+        const shortKeys = SCORED_AMINO_ACIDS
+            .filter((aa) => currentScoreInfo.ratios[aa] < 1 - SOLVER_TOLERANCES.feasibility);
+        const shortAas = shortKeys.map((aa) => SCORED_READABLE_NAMES[aa]);
         return {
             mode: 'fixLimiting',
             status: 'infeasible',
@@ -1386,7 +1417,7 @@ function solveFixLimiting(items, options) {
             candidates: ranked,
             best: null,
             failedConstraints: shortAas,
-            reason: `No single food in the list can bring ${formatList(shortAas)} to 100% of the pattern with these bounds.`,
+            reason: `No single food in the list can bring ${formatScoredSetSummary(shortKeys)} to 100% of the pattern with these bounds.`,
         };
     }
 

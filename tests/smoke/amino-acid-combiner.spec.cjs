@@ -13,6 +13,30 @@ const { attachDiagnostics } = require('./helpers.cjs');
 const PAGE_URL = '/tools/amino-acid-lab.html';
 const HARNESS_PATH = '/__amino-acid-combiner-harness__';
 
+const AMINO_ACID_TERMS = [
+  'histidine',
+  'isoleucine',
+  'leucine',
+  'lysine',
+  'methionine',
+  'cystine',
+  'phenylalanine',
+  'tyrosine',
+  'threonine',
+  'tryptophan',
+  'valine',
+  'sulfur amino acids',
+  'aromatic amino acids',
+];
+
+function assertNoRepeatedAminoAcid(reason) {
+  if (!reason) return;
+  for (const term of AMINO_ACID_TERMS) {
+    const matches = reason.match(new RegExp(`\\b${term}\\b`, 'gi')) || [];
+    expect(matches.length, `repeated "${term}" in: ${reason}`).toBeLessThanOrEqual(1);
+  }
+}
+
 async function loadCombinerHarness(page, baseURL) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
@@ -349,6 +373,7 @@ test.describe('brute-force grid search verification on real USDA foods', () => {
     expect(riceCand.canFix).toBe(false);
     expect(check.gridMode3[168878]).toBeNull();
     expect(riceCand.reason).toContain('lysine');
+    assertNoRepeatedAminoAcid(riceCand.reason);
   });
 
   test('matches brute-force grid search across all 3 modes on a 3-food list (wheat flour + black beans + sunflower seeds)', async ({ page, baseURL }) => {
@@ -510,6 +535,7 @@ test.describe('brute-force grid search verification on real USDA foods', () => {
       expect(cand.canFix).toBe(false);
       expect(check.gridMode3[cand.fdcId]).toBeNull();
       expect(cand.reason).toContain('lysine');
+      assertNoRepeatedAminoAcid(cand.reason);
     }
   });
 });
@@ -694,6 +720,111 @@ test.describe('null refusal, infeasibility wording, and locked foods', () => {
     expect(lockedLentils.reason).toMatch(/locked/i);
     expect(unlockedEgg.canFix).toBe(true);
     expect(unlockedEgg.extraGrams).toBeGreaterThan(0);
+  });
+
+  test('states fix-limiting reasons concisely without repeating any amino acid name', async ({ page, baseURL }) => {
+    await loadCombinerHarness(page, baseURL);
+
+    const out = await page.evaluate(async () => {
+      const { optimize, DEFAULT_PATTERN_KEY } = window.AminoAcidLab;
+      const { loadGroup, rowToFood } = window.AminoAcidFoods;
+
+      const sweets = await loadGroup('sweets');
+      const legumes = await loadGroup('legumes-and-legume-products');
+      const grains = await loadGroup('cereal-grains-and-pasta');
+      const native = await loadGroup('american-indian-alaska-native-foods');
+      const baked = await loadGroup('baked-products');
+      const baby = await loadGroup('baby-foods');
+
+      const gelatin = rowToFood(sweets.find((r) => r[0] === 169599));
+      const lentils = rowToFood(legumes.find((r) => r[0] === 172421));
+      const rice = rowToFood(grains.find((r) => r[0] === 168878));
+      const corn = rowToFood(native.find((r) => r[0] === 167653));
+      const bread = rowToFood(baked.find((r) => r[0] === 172687));
+      const carrots = rowToFood(baby.find((r) => r[0] === 173507));
+
+      return {
+        // 1 blocking AA (rice: Lys)
+        oneAa: optimize({
+          mode: 'fixLimiting',
+          dayList: [{ food: rice, amount: 300, unit: 'g' }, { food: lentils, amount: 20, unit: 'g' }],
+          patternKey: DEFAULT_PATTERN_KEY,
+        }),
+        // 2 blocking AAs (corn: Lys, Trp)
+        twoAa: optimize({
+          mode: 'fixLimiting',
+          dayList: [{ food: corn, amount: 100, unit: 'g' }],
+          patternKey: DEFAULT_PATTERN_KEY,
+        }),
+        // 3 blocking AAs (gelatin on 5 g gelatin + 100 g lentils: Leu, SAA, Trp)
+        threeAa: optimize({
+          mode: 'fixLimiting',
+          dayList: [{ food: gelatin, amount: 5, unit: 'g' }, { food: lentils, amount: 100, unit: 'g' }],
+          patternKey: DEFAULT_PATTERN_KEY,
+        }),
+        // 4 short AAs, 5 at or below pattern (carrots babyfood)
+        fiveBelow: optimize({
+          mode: 'fixLimiting',
+          dayList: [{ food: carrots, amount: 100, unit: 'g' }],
+          patternKey: DEFAULT_PATTERN_KEY,
+        }),
+        // 8 of 9 below pattern (toasted wheat bread: all except Trp)
+        eightBelow: optimize({
+          mode: 'fixLimiting',
+          dayList: [{ food: bread, amount: 100, unit: 'g' }],
+          patternKey: DEFAULT_PATTERN_KEY,
+        }),
+        // All 9 below pattern (gelatin alone)
+        allNine: optimize({
+          mode: 'fixLimiting',
+          dayList: [{ food: gelatin, amount: 50, unit: 'g' }],
+          patternKey: DEFAULT_PATTERN_KEY,
+        }),
+        // 8 short AAs in day while gelatin itself is below all 9
+        ricePlusGelatin: optimize({
+          mode: 'fixLimiting',
+          dayList: [{ food: rice, amount: 300, unit: 'g' }, { food: gelatin, amount: 20, unit: 'g' }],
+          patternKey: DEFAULT_PATTERN_KEY,
+        }),
+      };
+    });
+
+    for (const res of Object.values(out)) {
+      assertNoRepeatedAminoAcid(res.reason);
+      for (const cand of res.candidates) {
+        assertNoRepeatedAminoAcid(cand.reason);
+      }
+    }
+
+    const riceCand = out.oneAa.candidates.find((c) => c.fdcId === 168878);
+    expect(riceCand.reason).toBe('Cannot: this food is at or below the pattern for lysine.');
+
+    expect(out.twoAa.candidates[0].reason).toBe(
+      'Cannot: this food is at or below the pattern for lysine and tryptophan.'
+    );
+
+    const gelatin3 = out.threeAa.candidates.find((c) => c.fdcId === 169599);
+    expect(gelatin3.reason).toBe(
+      'Cannot: this food is at or below the pattern for leucine, sulfur amino acids (methionine + cystine), and tryptophan.'
+    );
+
+    expect(out.fiveBelow.candidates[0].reason).toContain('5 of 9 scored amino acids');
+    expect(out.fiveBelow.reason).toContain('4 of 9 scored amino acids');
+
+    expect(out.eightBelow.candidates[0].reason).toBe(
+      'Cannot: this food is at or below the pattern for 8 of 9 scored amino acids (all except tryptophan).'
+    );
+    expect(out.eightBelow.reason).toContain('8 of 9 scored amino acids (all except tryptophan)');
+
+    expect(out.allNine.candidates[0].reason).toBe(
+      'Cannot: this food is at or below the pattern for all 9 scored amino acids.'
+    );
+    expect(out.allNine.reason).toContain('all 9 scored amino acids');
+
+    const gelatinWithRice = out.ricePlusGelatin.candidates.find((c) => c.fdcId === 169599);
+    expect(gelatinWithRice.reason).toBe(
+      'Cannot: this food is at or below the pattern for all 9 scored amino acids.'
+    );
   });
 });
 
