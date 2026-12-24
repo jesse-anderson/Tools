@@ -183,9 +183,11 @@ test('SAT mode: verbatim SATLIB uf20/uuf50 with % trailer, PHP implication graph
 test('Coloring mode: Crown greedy=6 vs DSATUR/CP/SAT=2, Grotzsch=4, Petersen=3', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
   await page.locator('#tab-coloring').click();
+  await page.locator('#foldUnderHood > summary').click();
 
   // Crown 6+6 with interleaved greedy order.
   await page.locator('#colPresetSelect').selectOption('crown');
+  await page.locator('#colMethodSelect').selectOption('greedy');
   await page.locator('#colGreedyOrderSelect').selectOption('interleaved');
   await page.locator('#colRunAllBtn').click();
   await expect.poll(
