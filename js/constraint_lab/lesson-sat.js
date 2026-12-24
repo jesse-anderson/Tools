@@ -48,10 +48,23 @@ export function evaluateClauseStatus(clause, assignMap) {
     return { status: 'open', unitLit: null, unassignedCount };
 }
 
-function cloneTrail(trailByLevel) {
+function resolveSatVarName(lit, payloadVarName, varNames) {
+    const id = Math.abs(Number(lit));
+    const idx = id - 1;
+    if (Array.isArray(varNames) && idx >= 0 && varNames[idx]) {
+        return String(varNames[idx]);
+    }
+    if (payloadVarName) return String(payloadVarName);
+    return `x${id}`;
+}
+
+function cloneTrail(trailByLevel, varNames) {
     return trailByLevel.map((lvl) => ({
         level: lvl.level,
-        assignments: (lvl.assignments || []).map((a) => ({ ...a }))
+        assignments: (lvl.assignments || []).map((a) => ({
+            ...a,
+            varName: resolveSatVarName(a.lit, a.varName, varNames)
+        }))
     }));
 }
 
@@ -65,8 +78,8 @@ function trailToAssignMap(trailByLevel) {
     return map;
 }
 
-function appendToTrail(trailByLevel, decisionLevel, entry) {
-    const next = cloneTrail(trailByLevel);
+function appendToTrail(trailByLevel, decisionLevel, entry, varNames) {
+    const next = cloneTrail(trailByLevel, varNames);
     let col = next.find((c) => c.level === decisionLevel);
     if (!col) {
         col = { level: decisionLevel, assignments: [] };
@@ -159,7 +172,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
         sentence: `Start: ${cnfModel.numVars} Boolean variables and ${origCount} clauses.${unitInitNote} Step forward to watch unit propagation, guesses, and conflict learning.`,
         rawRange: [-1, -1],
         decisionLevel: 0,
-        trailByLevel: cloneTrail(initTrail),
+        trailByLevel: cloneTrail(initTrail, varNames),
         assignMap: startAssign,
         clauseCount: allClauses.length,
         clauseCounts: startCounts,
@@ -171,7 +184,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
         decisionPath: []
     });
 
-    let currentTrail = cloneTrail(initTrail);
+    let currentTrail = cloneTrail(initTrail, varNames);
     let currentAssign = new Map(startAssign);
     let lastImplication = null;
     let lastConflictLessonIdx = -1;
@@ -184,17 +197,17 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
         const dl = p.decisionLevel ?? 0;
 
         if (s.kind === 'branch') {
+            const vName = resolveSatVarName(p.lit, p.varName, varNames);
             if (Array.isArray(p.trailByLevel)) {
-                currentTrail = cloneTrail(p.trailByLevel);
+                currentTrail = cloneTrail(p.trailByLevel, varNames);
             } else if (p.lit !== undefined) {
                 currentTrail = appendToTrail(currentTrail, dl, {
                     lit: p.lit,
-                    varName: p.varName || satVarName(p.lit, varNames),
+                    varName: vName,
                     isDecision: true
-                });
+                }, varNames);
             }
             currentAssign = trailToAssignMap(currentTrail);
-            const vName = p.varName || satVarName(p.lit, varNames);
             const valWord = p.lit > 0 ? 'true' : 'false';
             const flippedAfterConflict = prevRawKind === 'conflict' && dl <= prevDecisionLevel;
             const sentence = flippedAfterConflict
@@ -209,7 +222,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                     decisionPath.push({
                         level: lvl.level,
                         lit: dec.lit,
-                        varName: dec.varName || satVarName(dec.lit, varNames)
+                        varName: resolveSatVarName(dec.lit, dec.varName, varNames)
                     });
                 }
             }
@@ -222,7 +235,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 decisionLevel: dl,
                 lit: p.lit,
                 varName: vName,
-                trailByLevel: cloneTrail(currentTrail),
+                trailByLevel: cloneTrail(currentTrail, varNames),
                 assignMap: new Map(currentAssign),
                 clauseCount: allClauses.length,
                 clauseCounts: summarizeClauseCounts(allClauses, currentAssign),
@@ -241,7 +254,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
         if (s.kind === 'propagate') {
             const ci = p.reasonClause;
             const reasonEntry = ci !== undefined && ci !== null ? allClauses[ci] : null;
-            const vName = p.varName || satVarName(p.lit, varNames);
+            const vName = resolveSatVarName(p.lit, p.varName, varNames);
             const valWord = p.lit > 0 ? 'true' : 'false';
 
             // Exactness check against the pre-step trail before adding p.lit.
@@ -266,7 +279,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 varName: vName,
                 isDecision: false,
                 reasonClause: ci
-            });
+            }, varNames);
             currentAssign = trailToAssignMap(currentTrail);
 
             const clauseLabel = reasonEntry
@@ -286,7 +299,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 lit: p.lit,
                 varName: vName,
                 reasonClause: ci,
-                trailByLevel: cloneTrail(currentTrail),
+                trailByLevel: cloneTrail(currentTrail, varNames),
                 assignMap: new Map(currentAssign),
                 clauseCount: allClauses.length,
                 clauseCounts: summarizeClauseCounts(allClauses, currentAssign),
@@ -304,7 +317,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
 
         if (s.kind === 'conflict') {
             if (Array.isArray(p.trailByLevel)) {
-                currentTrail = cloneTrail(p.trailByLevel);
+                currentTrail = cloneTrail(p.trailByLevel, varNames);
                 currentAssign = trailToAssignMap(currentTrail);
             }
             const ci = p.reasonClause;
@@ -349,7 +362,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 decisionLevel: dl,
                 reasonClause: ci,
                 backjumpLevel: p.backjumpLevel,
-                trailByLevel: cloneTrail(currentTrail),
+                trailByLevel: cloneTrail(currentTrail, varNames),
                 assignMap: new Map(currentAssign),
                 clauseCount: allClauses.length,
                 clauseCounts: summarizeClauseCounts(allClauses, currentAssign),
@@ -384,10 +397,10 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
             });
 
             if (Array.isArray(p.trailByLevel)) {
-                currentTrail = cloneTrail(p.trailByLevel);
+                currentTrail = cloneTrail(p.trailByLevel, varNames);
                 currentAssign = trailToAssignMap(currentTrail);
             }
-            const vName = p.varName || (p.lit !== undefined ? satVarName(p.lit, varNames) : '');
+            const vName = p.lit !== undefined ? resolveSatVarName(p.lit, p.varName, varNames) : '';
             const valWord = p.lit > 0 ? 'true' : 'false';
             const bj = p.backjumpLevel ?? dl;
             const learnedText = formatSatClausePlain(lits, varNames);
@@ -403,7 +416,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                     decisionPath.push({
                         level: lvl.level,
                         lit: dec.lit,
-                        varName: dec.varName || satVarName(dec.lit, varNames)
+                        varName: resolveSatVarName(dec.lit, dec.varName, varNames)
                     });
                 }
             }
@@ -419,7 +432,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 backjumpLevel: bj,
                 learnedClause: lits,
                 learnedClauseIndex: newClauseIdx,
-                trailByLevel: cloneTrail(currentTrail),
+                trailByLevel: cloneTrail(currentTrail, varNames),
                 assignMap: new Map(currentAssign),
                 clauseCount: allClauses.length,
                 clauseCounts: summarizeClauseCounts(allClauses, currentAssign),
@@ -437,7 +450,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
 
         if (s.kind === 'solution') {
             if (Array.isArray(p.trailByLevel)) {
-                currentTrail = cloneTrail(p.trailByLevel);
+                currentTrail = cloneTrail(p.trailByLevel, varNames);
                 currentAssign = trailToAssignMap(currentTrail);
             }
             const counts = summarizeClauseCounts(allClauses, currentAssign);
@@ -450,7 +463,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 sentence: `Satisfied! All ${origCount} clauses hold under this assignment with zero conflicts.`,
                 rawRange: [i, i],
                 decisionLevel: dl,
-                trailByLevel: cloneTrail(currentTrail),
+                trailByLevel: cloneTrail(currentTrail, varNames),
                 assignMap: new Map(currentAssign),
                 clauseCount: allClauses.length,
                 clauseCounts: counts,
@@ -481,7 +494,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 rawRange: [Math.max(-1, rawSteps.length - 1), Math.max(-1, rawSteps.length - 1)],
                 counterRawIndex: Math.max(0, rawSteps.length - 1),
                 decisionLevel: lastStep?.decisionLevel ?? 0,
-                trailByLevel: cloneTrail(currentTrail),
+                trailByLevel: cloneTrail(currentTrail, varNames),
                 assignMap: new Map(currentAssign),
                 clauseCount: allClauses.length,
                 clauseCounts: summarizeClauseCounts(allClauses, currentAssign),
@@ -503,7 +516,7 @@ export function buildSatLesson(cnfModel, result, { algorithm = 'cdcl' } = {}) {
                 rawRange: [Math.max(-1, rawSteps.length - 1), Math.max(-1, rawSteps.length - 1)],
                 counterRawIndex: Math.max(0, rawSteps.length - 1),
                 decisionLevel: 0,
-                trailByLevel: cloneTrail(currentTrail),
+                trailByLevel: cloneTrail(currentTrail, varNames),
                 assignMap: new Map(currentAssign),
                 clauseCount: allClauses.length,
                 clauseCounts: summarizeClauseCounts(allClauses, currentAssign),

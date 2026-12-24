@@ -409,6 +409,8 @@ Last Updated: December 2026
                                             <button type="button" class="cl-btn cl-btn-small" id="satLoadUf20Btn">Load uf20-01</button>
                                             <button type="button" class="cl-btn cl-btn-small" id="satLoadUuf50Btn">Load uuf50-01</button>
                                         </div>
+                                        <p class="cl-dimacs-summary" id="satDimacsFileSummary" hidden></p>
+                                        <div class="cl-dimacs-note" id="satDimacsNameNote" role="status" hidden></div>
                                     </div>
 
                                     <div class="cl-btn-row">
@@ -537,6 +539,7 @@ Last Updated: December 2026
                                 </div>
                                 <p class="cl-model-english" id="modelPlainEnglish"></p>
                                 <dl class="cl-model-spec" id="modelSpecList"></dl>
+                                <div class="cl-dimacs-note" id="modelSummaryNote" role="status" hidden></div>
                                 <h3 class="cl-h3">Live Solver Counters</h3>
                                 <div class="cl-counters" id="liveCounters" aria-label="Live solver counters"></div>
                             </section>

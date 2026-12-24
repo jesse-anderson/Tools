@@ -36,8 +36,16 @@ function renderImplicationGraph(graph, varNames) {
         return Number(a) - Number(b);
     });
 
-    const colW = 112;
-    const width = Math.max(420, colKeys.length * colW + 30);
+    const labelFor = (nd) => {
+        if (nd.isConflict) return 'CONFLICT';
+        const raw = nd.lit !== null && nd.lit !== undefined ? formatLit(nd.lit, varNames) : String(nd.id || '');
+        return raw.length > 16 ? `${raw.slice(0, 15)}...` : raw;
+    };
+    const boxWidthFor = (nd) => (nd.isConflict ? 68 : Math.max(54, Math.round(labelFor(nd).length * 6.2 + 14)));
+    const maxBoxW = Math.max(68, ...nodes.map(boxWidthFor));
+    const colW = Math.max(112, maxBoxW + 38);
+    const padX = Math.max(56, Math.round(maxBoxW / 2) + 18);
+    const width = Math.max(420, (colKeys.length - 1) * colW + padX * 2);
     const maxColLen = Math.max(...[...cols.values()].map((l) => l.length), 1);
     const height = Math.max(190, maxColLen * 44 + 46);
     const pos = new Map();
@@ -45,7 +53,7 @@ function renderImplicationGraph(graph, varNames) {
     colKeys.forEach((key, ci) => {
         const list = cols.get(key);
         list.sort((a, b) => Number(b.isDecision) - Number(a.isDecision));
-        const x = 56 + ci * colW;
+        const x = padX + ci * colW;
         list.forEach((nd, ri) => {
             const y = 38 + ((height - 56) * (ri + 0.5)) / Math.max(1, list.length);
             pos.set(nd.id, { x, y, node: nd });
@@ -83,7 +91,7 @@ function renderImplicationGraph(graph, varNames) {
 
     colKeys.forEach((key, ci) => {
         svg.appendChild(svgEl('text', {
-            x: 56 + ci * colW,
+            x: padX + ci * colW,
             y: 18,
             fill: 'var(--cl-svg-sub)',
             'font-size': '10',
@@ -101,8 +109,8 @@ function renderImplicationGraph(graph, varNames) {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.hypot(dx, dy) || 1;
-        const rStart = 22;
-        const rEnd = b.node.isConflict ? 34 : 24;
+        const rStart = Math.round(boxWidthFor(a.node) / 2) + 2;
+        const rEnd = Math.round(boxWidthFor(b.node) / 2) + 4;
         const x1 = a.x + (dx / dist) * rStart;
         const y1 = a.y + (dy / dist) * rStart;
         const x2 = b.x - (dx / dist) * rEnd;
@@ -127,7 +135,7 @@ function renderImplicationGraph(graph, varNames) {
     }
 
     for (const { x, y, node } of pos.values()) {
-        const w = node.isConflict ? 66 : 54;
+        const w = boxWidthFor(node);
         const h = 24;
         let fill = 'var(--cl-surface-alt)';
         let stroke = 'var(--cl-grid-bold)';
@@ -145,8 +153,6 @@ function renderImplicationGraph(graph, varNames) {
             x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 6,
             fill, stroke, 'stroke-width': node.isDecision || node.isConflict ? 2 : 1.2
         }));
-        const label = node.isConflict ? 'CONFLICT'
-            : (node.lit !== null ? formatLit(node.lit, varNames) : node.id);
         svg.appendChild(svgEl('text', {
             x, y: y + 4,
             fill: textFill,
@@ -154,7 +160,7 @@ function renderImplicationGraph(graph, varNames) {
             'font-weight': node.isDecision || node.isConflict ? '700' : '500',
             'font-family': 'JetBrains Mono, monospace',
             'text-anchor': 'middle',
-            text: label.length > 9 ? node.id : label
+            text: labelFor(node)
         }));
     }
 

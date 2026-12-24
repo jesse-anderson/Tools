@@ -3044,3 +3044,46 @@ details[open] > .cl-step-guide-summary::before {
         font-size: 0.72rem;
     }
 }
+
+.cl-dimacs-summary {
+    margin: 8px 0 0;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+.cl-dimacs-note {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--cl-warn-text);
+    background: var(--cl-warn-bg);
+    color: var(--cl-warn-text);
+    font-size: 0.76rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.cl-dimacs-note-title {
+    margin: 0 0 4px;
+    font-weight: 700;
+}
+
+.cl-dimacs-note-list {
+    margin: 0;
+    padding-left: 18px;
+}
+
+.cl-dimacs-note-list li {
+    margin: 2px 0;
+}
+
+.cl-inline-link {
+    color: var(--cl-info-text);
+    text-decoration: underline;
+    font-weight: 600;
+}
+
+.cl-inline-link:hover {
+    text-decoration-thickness: 2px;
+}

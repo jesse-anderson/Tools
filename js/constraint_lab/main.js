@@ -53,6 +53,7 @@ const state = {
     currentModel: null,
     currentCnf: null,
     currentDimacs: null,
+    customDimacsFilename: null,
     currentGraphKey: 'crown',
     currentGraphMeta: null,
     currentGreedyOrder: null,
@@ -170,7 +171,50 @@ function renderGlossary(filter = '') {
     }
 }
 
-function renderModelSummary({ english, variables, constraints, objective }) {
+function renderIgnoredNameNote(container, ignoredLines) {
+    if (!container) return;
+    clear(container);
+    if (!Array.isArray(ignoredLines) || ignoredLines.length === 0) {
+        container.hidden = true;
+        return;
+    }
+    container.hidden = false;
+    const count = ignoredLines.length;
+    container.appendChild(el('p', {
+        className: 'cl-dimacs-note-title',
+        text: `Ignored ${count} variable-name ${count === 1 ? 'comment' : 'comments'}:`
+    }));
+    const list = el('ul', { className: 'cl-dimacs-note-list' });
+    for (const item of ignoredLines) {
+        list.appendChild(el('li', { text: item.detail || item.text }));
+    }
+    container.appendChild(list);
+}
+
+function renderDimacsFileInfo(prepared) {
+    const summaryEl = $('satDimacsFileSummary');
+    const noteEl = $('satDimacsNameNote');
+    if (!summaryEl || !noteEl) return;
+    if (!prepared || prepared.dimacs === null) {
+        summaryEl.hidden = true;
+        summaryEl.textContent = '';
+        renderIgnoredNameNote(noteEl, []);
+        return;
+    }
+    const label = prepared.fileLabel || 'Custom DIMACS';
+    const totalVars = prepared.cnf?.numVars ?? 0;
+    const named = prepared.namedVarCount ?? 0;
+    const unnamed = Math.max(0, totalVars - named);
+    const clauseCount = prepared.cnf?.clauses?.length ?? 0;
+    const namePart = named > 0
+        ? ` (${named} named, ${unnamed} using x<n>)`
+        : ' (no variable-name comments; using x<n>)';
+    summaryEl.textContent = `${label}: ${totalVars} variables${namePart}, ${clauseCount} clauses.`;
+    summaryEl.hidden = false;
+    renderIgnoredNameNote(noteEl, prepared.ignoredNameLines || []);
+}
+
+function renderModelSummary({ english, variables, constraints, objective, ignoredNameLines = [] }) {
     $('modelPlainEnglish').textContent = english;
     const dl = $('modelSpecList');
     clear(dl);
@@ -183,6 +227,7 @@ function renderModelSummary({ english, variables, constraints, objective }) {
         dl.appendChild(el('dt', { text: k }));
         dl.appendChild(el('dd', { text: v }));
     }
+    renderIgnoredNameNote($('modelSummaryNote'), ignoredNameLines);
 }
 
 function renderCertificate(cert) {
@@ -1076,18 +1121,35 @@ async function prepareSatModel() {
         const dimacs = await loadSatlibFile(file);
         const parsed = summarizeDimacs(dimacs);
         return {
-            cnf: { name: `SATLIB ${file}`, numVars: parsed.numVars, clauses: parsed.clauses },
+            cnf: {
+                name: `SATLIB ${file}`,
+                numVars: parsed.numVars,
+                clauses: parsed.clauses,
+                ...(parsed.varNames ? { varNames: parsed.varNames } : {})
+            },
             dimacs,
+            fileLabel: file,
+            namedVarCount: parsed.namedVarCount,
+            ignoredNameLines: parsed.ignoredNameLines,
             english: `Verbatim SATLIB uniform random 3-SAT benchmark ${file} (${preset === 'satlib_uf20' ? 'known SAT' : 'known UNSAT'}), including its '%' trailer.`
         };
     }
     // Custom DIMACS
     const dimacs = $('satDimacsInput').value.trim() || 'p cnf 3 2\n1 -2 3 0\n-1 2 0\n';
     const parsed = summarizeDimacs(dimacs);
+    const fileLabel = state.customDimacsFilename || 'Custom DIMACS';
     return {
-        cnf: { name: 'Custom DIMACS CNF', numVars: parsed.numVars, clauses: parsed.clauses },
+        cnf: {
+            name: state.customDimacsFilename ? `DIMACS (${state.customDimacsFilename})` : 'Custom DIMACS CNF',
+            numVars: parsed.numVars,
+            clauses: parsed.clauses,
+            ...(parsed.varNames ? { varNames: parsed.varNames } : {})
+        },
         dimacs,
-        english: 'User-supplied DIMACS CNF Boolean formula (parser stops at % trailer if present).'
+        fileLabel,
+        namedVarCount: parsed.namedVarCount,
+        ignoredNameLines: parsed.ignoredNameLines,
+        english: 'User-supplied DIMACS CNF Boolean formula (parser stops at % trailer if present; reads optional c var <n> <name> or c <n> <name> comments).'
     };
 }
 
@@ -1115,11 +1177,16 @@ async function solveSatMode() {
     state.currentCnf = prepared.cnf;
     state.currentDimacs = prepared.dimacs;
 
+    const namedNote = prepared.namedVarCount > 0
+        ? ` (${prepared.namedVarCount} named from DIMACS comments)`
+        : '';
+    renderDimacsFileInfo(prepared);
     renderModelSummary({
         english: prepared.english,
-        variables: `${prepared.cnf.numVars} Boolean variables`,
+        variables: `${prepared.cnf.numVars} Boolean variables${namedNote}`,
         constraints: `${prepared.cnf.clauses.length} CNF clauses (algorithm: ${algorithm.toUpperCase()})`,
-        objective: 'None (Boolean satisfiability: SAT model or UNSAT RUP proof)'
+        objective: 'None (Boolean satisfiability: SAT model or UNSAT RUP proof)',
+        ignoredNameLines: prepared.ignoredNameLines || []
     });
 
     const opts = { algorithm, traceBudget: 400, maxConflicts: 5000 };
@@ -1159,6 +1226,7 @@ async function runSatComparison(kind) {
 
         state.currentCnf = prepared.cnf;
         state.currentDimacs = prepared.dimacs;
+        renderDimacsFileInfo(prepared);
         state.currentResult = cdcl;
         setStatusBadge($('solveStatusBadge'), cdcl.status === 'OPTIMAL' ? 'SAT (OPTIMAL)' : 'UNSAT (INFEASIBLE)', statusTone(cdcl.status));
         renderCertificate(cdcl.certificate);
@@ -1921,17 +1989,25 @@ function wireEvents() {
     $('satCompareAlgoBtn').addEventListener('click', () => runSatComparison('cdcl_dpll'));
     $('satCompareAmoBtn').addEventListener('click', () => runSatComparison('amo'));
     $('satLoadUf20Btn').addEventListener('click', async () => {
+        state.customDimacsFilename = 'uf20-01.cnf';
         $('satDimacsInput').value = await loadSatlibFile('uf20-01.cnf');
         await solveCurrentMode();
     });
     $('satLoadUuf50Btn').addEventListener('click', async () => {
+        state.customDimacsFilename = 'uuf50-01.cnf';
         $('satDimacsInput').value = await loadSatlibFile('uuf50-01.cnf');
         await solveCurrentMode();
+    });
+    $('satDimacsInput').addEventListener('input', () => {
+        state.customDimacsFilename = null;
     });
     $('satDimacsFile').addEventListener('change', async (ev) => {
         const file = ev.target.files?.[0];
         if (!file) return;
+        state.customDimacsFilename = file.name;
         $('satDimacsInput').value = await file.text();
+        $('satPresetSelect').value = 'custom_dimacs';
+        syncModeControlVisibility();
         await solveCurrentMode();
     });
 
@@ -2145,6 +2221,7 @@ window.ConstraintLab = {
     reconstructCpState,
     loadAnchors,
     loadSatlibFile,
+    summarizeDimacs,
     getState() {
         return {
             ready: state.ready,

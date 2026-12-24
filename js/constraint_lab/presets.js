@@ -23,17 +23,47 @@ export async function loadSatlibFile(filename) {
     return text;
 }
 
-// Parse basic DIMACS header and clause count, stopping at '%' trailer per SATLIB convention.
+const DIMACS_INT_RE = /^-?\d+$/;
+const DIMACS_NAME_RE = /^[A-Za-z0-9_:@.-]+$/;
+
+// Parse DIMACS header, clauses, and optional variable-name comments (`c var <n> <name>` or `c <n> <name>`).
+// Stops at SATLIB '%' trailer; duplicates and out-of-range indices are ignored and recorded in ignoredNameLines.
 export function summarizeDimacs(text) {
     const lines = String(text || '').split(/\r?\n/);
     let numVars = 0;
     let headerClauses = 0;
+    let maxClauseVar = 0;
     const clauses = [];
+    const nameCandidates = [];
     let current = [];
-    for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('c')) continue;
+
+    for (let idx = 0; idx < lines.length; idx++) {
+        const line = lines[idx].trim();
+        if (!line) continue;
         if (line.startsWith('%')) break;
+        if (line.startsWith('c')) {
+            const tokens = line.split(/\s+/);
+            if (tokens[0] === 'c') {
+                let rawIndex = null;
+                let rawName = null;
+                if (tokens.length === 4 && tokens[1] === 'var') {
+                    rawIndex = tokens[2];
+                    rawName = tokens[3];
+                } else if (tokens.length === 3) {
+                    rawIndex = tokens[1];
+                    rawName = tokens[2];
+                }
+                if (rawIndex !== null && DIMACS_INT_RE.test(rawIndex) && DIMACS_NAME_RE.test(rawName)) {
+                    nameCandidates.push({
+                        line: idx + 1,
+                        index: Number(rawIndex),
+                        name: rawName,
+                        text: line
+                    });
+                }
+            }
+            continue;
+        }
         if (line.startsWith('p')) {
             const parts = line.split(/\s+/);
             numVars = Number(parts[2]) || 0;
@@ -49,12 +79,71 @@ export function summarizeDimacs(text) {
                     current = [];
                 }
             } else {
+                const absVal = Math.abs(val);
+                if (absVal > maxClauseVar) maxClauseVar = absVal;
                 current.push(val);
             }
         }
     }
     if (current.length > 0) clauses.push(current);
-    return { numVars, headerClauses, clauses, clauseCount: clauses.length };
+
+    const effectiveNumVars = numVars > 0 ? numVars : maxClauseVar;
+    const byIndex = new Map();
+    const seenNames = new Map();
+    const ignoredNameLines = [];
+
+    for (const cand of nameCandidates) {
+        if (!Number.isInteger(cand.index) || cand.index < 1 || cand.index > effectiveNumVars) {
+            ignoredNameLines.push({
+                line: cand.line,
+                reason: 'out_of_range',
+                index: cand.index,
+                name: cand.name,
+                text: cand.text,
+                detail: `Line ${cand.line}: ignored "${cand.text}" (index ${cand.index} is outside 1..${effectiveNumVars})`
+            });
+            continue;
+        }
+        if (byIndex.has(cand.index)) {
+            ignoredNameLines.push({
+                line: cand.line,
+                reason: 'duplicate_index',
+                index: cand.index,
+                name: cand.name,
+                text: cand.text,
+                detail: `Line ${cand.line}: ignored "${cand.text}" (duplicate index ${cand.index}, keeping ${byIndex.get(cand.index)})`
+            });
+            continue;
+        }
+        if (seenNames.has(cand.name)) {
+            ignoredNameLines.push({
+                line: cand.line,
+                reason: 'duplicate_name',
+                index: cand.index,
+                name: cand.name,
+                text: cand.text,
+                detail: `Line ${cand.line}: ignored "${cand.text}" (duplicate name "${cand.name}", already assigned to x${seenNames.get(cand.name)})`
+            });
+            continue;
+        }
+        byIndex.set(cand.index, cand.name);
+        seenNames.set(cand.name, cand.index);
+    }
+
+    const varNames = byIndex.size > 0
+        ? Array.from({ length: effectiveNumVars }, (_, i) => byIndex.get(i + 1) || `x${i + 1}`)
+        : null;
+
+    return {
+        numVars: effectiveNumVars,
+        headerVars: numVars,
+        headerClauses,
+        clauses,
+        clauseCount: clauses.length,
+        varNames,
+        namedVarCount: byIndex.size,
+        ignoredNameLines
+    };
 }
 
 // Starter 9x9 Sudoku derived from the Wikipedia example by removing r0c0 and r2c1.
