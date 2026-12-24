@@ -616,3 +616,157 @@ test('loaded .cnf files read variable names from accepted comments, list ignored
     expect(overflow, `DIMACS note 390px overflow (${theme})`).toBeLessThanOrEqual(2);
   }
 });
+
+test('Mini 4x4 Sudoku SAT preset uses r1c2=3 names, links to the same CP puzzle, replays cleanly, and passes contrast/390px', async ({ page, baseURL }) => {
+  await openSatReady(page, baseURL);
+
+  await page.locator('#satLessonPicker button[data-sat-preset="sudoku_4x4"]').click();
+  await expect.poll(
+    () => page.evaluate(() => ({
+      heading: document.getElementById('lessonHeading')?.textContent ?? '',
+      firstVar: window.ConstraintLab.getState().lesson?.varNames?.[0] ?? null,
+      status: window.ConstraintLab.getState().status
+    })),
+    { timeout: 15_000 }
+  ).toEqual({
+    heading: 'How a SAT Solver Solves 4x4 Sudoku',
+    firstVar: 'r1c1=1',
+    status: 'OPTIMAL'
+  });
+
+  // Folds remain closed.
+  for (const id of ['foldUnderHood', 'foldOrTools', 'algoStepGuide', 'glossaryPanel']) {
+    await expect(page.locator(`#${id}`)).not.toHaveAttribute('open', '');
+  }
+
+  // Intro states it is the same puzzle as the CP tab and shows the cell-name convention.
+  await expect(page.locator('#lessonLead')).toContainText('same 4x4 Sudoku puzzle');
+  await expect(page.locator('#lessonLead')).toContainText('r1c2=3');
+  await expect(page.locator('#satToCpSudoku4x4Link')).toBeVisible();
+
+  // Step through a forced literal and end state: cell names appear, never raw x<n>.
+  await page.locator('#btnStepFwd').click();
+  const cap = await page.locator('#traceCaptionText').textContent();
+  expect(cap).toMatch(/r[1-4]c[1-4]=[1-4]/);
+  expect(cap).not.toMatch(/\bx\d+\b/);
+
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Solved');
+
+  // Independent replay for both CDCL and DPLL confirms exact counts and the exact same 4x4 solution as CP.
+  const replay = await page.evaluate(async () => {
+    const { engine, buildMini4x4SudokuSat, buildSatLesson, MINI_4X4_GIVENS, MINI_4X4_SOLUTION } = window.ConstraintLab;
+    const { cnf } = buildMini4x4SudokuSat(MINI_4X4_GIVENS, 'pairwise');
+
+    function evalCl(lits, assign) {
+      let open = 0;
+      for (const lit of lits) {
+        const v = Math.abs(lit);
+        if (!assign.has(v)) open += 1;
+        else if (assign.get(v) === (lit > 0)) return 'satisfied';
+      }
+      if (open === 0) return 'conflicting';
+      return open === 1 ? 'unit' : 'open';
+    }
+
+    const results = [];
+    for (const algo of ['cdcl', 'dpll']) {
+      const res = await engine.solveSat(cnf, { algorithm: algo, traceBudget: 400 });
+      const lesson = buildSatLesson(cnf, res, { algorithm: algo });
+      const all = cnf.clauses.map((c) => [...c]);
+      let assign = new Map();
+      if (algo === 'cdcl') {
+        for (const cl of all) {
+          if (cl.length === 1 && !assign.has(Math.abs(cl[0]))) assign.set(Math.abs(cl[0]), cl[0] > 0);
+        }
+      }
+      const snap = () => {
+        const c = { satisfied: 0, open: 0, unit: 0, conflicting: 0 };
+        for (const cl of all) c[evalCl(cl, assign)] += 1;
+        return { counts: c, n: all.length };
+      };
+      const byRaw = new Map([[-1, snap()]]);
+      for (let i = 0; i < res.trace.steps.length; i++) {
+        const st = res.trace.steps[i];
+        const p = st.payload || {};
+        if (Array.isArray(p.trailByLevel)) {
+          assign = new Map();
+          for (const lvl of p.trailByLevel) {
+            for (const a of lvl.assignments || []) assign.set(Math.abs(a.lit), a.lit > 0);
+          }
+        } else if (st.kind === 'branch' || st.kind === 'propagate') {
+          assign.set(Math.abs(p.lit), p.lit > 0);
+        }
+        if (st.kind === 'learned_clause') all.push([...(p.learnedClause || [])]);
+        byRaw.set(i, snap());
+      }
+      let mismatches = 0;
+      for (const st of lesson.steps) {
+        const exp = byRaw.get(st.rawRange[1]);
+        if (!exp || st.clauseCount !== exp.n
+          || st.clauseCounts.satisfied !== exp.counts.satisfied
+          || st.clauseCounts.open !== exp.counts.open
+          || st.clauseCounts.unit !== exp.counts.unit
+          || st.clauseCounts.conflicting !== exp.counts.conflicting) {
+          mismatches += 1;
+        }
+      }
+      const grid = Array(16).fill('.');
+      for (const [k, v] of Object.entries(res.solution?.namedAssignment || {})) {
+        const m = /^r(\d)c(\d)=(\d)$/.exec(k);
+        if (m && v === true) grid[(Number(m[1]) - 1) * 4 + (Number(m[2]) - 1)] = m[3];
+      }
+      results.push({
+        algo,
+        status: res.status,
+        truncated: res.trace.truncated,
+        steps: lesson.steps.length,
+        mismatches,
+        exactnessIssues: lesson.exactnessIssues,
+        decoded: grid.join(''),
+        expected: MINI_4X4_SOLUTION
+      });
+    }
+    return results;
+  });
+
+  for (const r of replay) {
+    expect(r.status, `${r.algo} status`).toBe('OPTIMAL');
+    expect(r.truncated, `${r.algo} truncated`).toBe(false);
+    expect(r.mismatches, `${r.algo} replay mismatches`).toBe(0);
+    expect(r.exactnessIssues, `${r.algo} exactnessIssues`).toEqual([]);
+    expect(r.decoded, `${r.algo} decoded 4x4 grid`).toBe(r.expected);
+  }
+
+  // Contrast check in both themes (including the CP cross-link in #lessonLead) and 390 px layout check.
+  const selectors = '#lessonHeading, #lessonLead, #satToCpSudoku4x4Link, #traceCaptionText, #visualStage .cl-sat-pill, #visualStage .cl-lit-chip';
+  for (const theme of ['light', 'dark']) {
+    const measured = await measureContrast(page, selectors, theme);
+    expect(measured.length).toBeGreaterThan(8);
+    for (const m of measured) {
+      expect(m.pass, `SAT 4x4 ${theme}: "${m.text}" (${m.cls}) ${m.ratio}:1 < ${m.need}:1`).toBe(true);
+    }
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.locator(`button[data-theme-toggle="${theme}"]`).click();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `SAT 4x4 390px overflow (${theme})`).toBeLessThanOrEqual(2);
+  }
+
+  // Clicking the intro link jumps directly to the same Mini 4x4 Sudoku puzzle in the CP tab.
+  await page.locator('#satToCpSudoku4x4Link').click();
+  await expect.poll(
+    () => page.evaluate(() => ({
+      mode: window.ConstraintLab.getState().mode,
+      cpPreset: document.getElementById('cpPresetSelect')?.value,
+      lessonKind: window.ConstraintLab.getState().lesson?.lessonKind
+    })),
+    { timeout: 15_000 }
+  ).toEqual({
+    mode: 'cp',
+    cpPreset: 'sudoku_4x4',
+    lessonKind: 'sudoku'
+  });
+});
