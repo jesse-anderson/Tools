@@ -406,3 +406,213 @@ test('SAT lesson passes WCAG AA contrast in both themes and has no overflow at 3
     expect(overflow, `${theme} 390px overflow`).toBeLessThanOrEqual(2);
   }
 });
+
+test('loaded .cnf files read variable names from accepted comments, list ignored duplicates/out-of-range, and replay cleanly', async ({ page, baseURL }) => {
+  await openSatReady(page, baseURL);
+
+  const sampleNamedCnf = [
+    'c Small bakery schedule CNF for comment-name parsing',
+    'c horn? no',
+    'c 1 too many tokens here',
+    'c var 1 bad!name',
+    'c var 1 Bread@8:00',
+    'c 2 Cookies_9:00',
+    'c var 3 Pie-10.5',
+    'c 4 Cake:11.0@oven_1',
+    'c 1 Bread_duplicate_idx',
+    'c var 5 Bread@8:00',
+    'c var 0 Zero_idx',
+    'c -2 Neg_idx',
+    'c 9 Out_of_range',
+    'p cnf 5 6',
+    '1 2 0',
+    '-1 -2 0',
+    '-1 3 0',
+    '-2 4 0',
+    '3 4 5 0',
+    '-3 -4 5 0',
+    '%',
+    'c 5 IgnoredAfterTrailer'
+  ].join('\n');
+
+  // Open Under the Hood, switch to Custom DIMACS, and upload the sample .cnf file.
+  await page.locator('#foldUnderHood > summary').click();
+  await page.locator('#satPresetSelect').selectOption('custom_dimacs');
+  await page.locator('#satDimacsFile').setInputFiles({
+    name: 'bakery-named.cnf',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(sampleNamedCnf, 'utf8')
+  });
+
+  await expect.poll(
+    () => page.evaluate(() => ({
+      name: window.ConstraintLab.getState().lesson?.varNames?.[0] ?? null,
+      status: window.ConstraintLab.getState().status
+    })),
+    { timeout: 15_000 }
+  ).toEqual({ name: 'Bread@8:00', status: 'OPTIMAL' });
+
+  // File summary and ignored-comment notes list only duplicates and out-of-range indices.
+  await expect(page.locator('#satDimacsFileSummary')).toBeVisible();
+  await expect(page.locator('#satDimacsFileSummary')).toContainText('bakery-named.cnf');
+  await expect(page.locator('#satDimacsFileSummary')).toContainText('5 variables (4 named, 1 using x<n>)');
+
+  for (const noteId of ['#satDimacsNameNote', '#modelSummaryNote']) {
+    const note = page.locator(noteId);
+    await expect(note).toBeVisible();
+    const items = note.locator('li');
+    await expect(items).toHaveCount(5);
+    const txt = await note.textContent();
+    expect(txt).toContain('Bread_duplicate_idx');
+    expect(txt).toContain('duplicate name "Bread@8:00"');
+    expect(txt).toContain('Zero_idx');
+    expect(txt).toContain('Neg_idx');
+    expect(txt).toContain('Out_of_range');
+    expect(txt).not.toContain('horn?');
+    expect(txt).not.toContain('bad!name');
+    expect(txt).not.toContain('too many tokens');
+    expect(txt).not.toContain('IgnoredAfterTrailer');
+  }
+
+  // Lesson captions, clause list, and assignment trail use the parsed names and x5 for the unnamed var.
+  const clauseListText = await page.locator('#visualStage .cl-sat-clause-list').textContent();
+  expect(clauseListText).toContain('Bread@8:00');
+  expect(clauseListText).toContain('Cookies_9:00');
+  expect(clauseListText).toContain('Pie-10.5');
+  expect(clauseListText).toContain('Cake:11.0@oven_1');
+  expect(clauseListText).toContain('x5');
+  expect(clauseListText).not.toMatch(/\bx[1-4]\b/);
+
+  await page.locator('#btnStepFwd').click();
+  const step1Caption = await page.locator('#traceCaptionText').textContent();
+  expect(step1Caption).toContain('Bread@8:00');
+  expect(step1Caption).not.toMatch(/\bx1\b/);
+
+  await page.locator('#btnStepEnd').click();
+  const trailText = await page.locator('#visualStage .cl-trail-levels').textContent();
+  expect(trailText).toContain('Bread@8:00');
+  expect(trailText).toContain('Cookies_9:00');
+  expect(trailText).not.toMatch(/[+-]x[1-4]\b/);
+
+  // Independently replay both the uploaded named CNF and Oven DIMACS round-trip (no lesson-sat.js imports).
+  const roundTrip = await page.evaluate(async (sampleText) => {
+    const {
+      engine,
+      summarizeDimacs,
+      buildSatLesson,
+      buildOvenSchedulingCp,
+      exportOvenDimacs
+    } = window.ConstraintLab;
+
+    function evalCl(lits, assign) {
+      let open = 0;
+      for (const lit of lits) {
+        const v = Math.abs(lit);
+        if (!assign.has(v)) open += 1;
+        else if (assign.get(v) === (lit > 0)) return 'satisfied';
+      }
+      if (open === 0) return 'conflicting';
+      return open === 1 ? 'unit' : 'open';
+    }
+
+    function replayCounts(clauses, rawSteps) {
+      const all = clauses.map((c) => [...c]);
+      let assign = new Map();
+      for (const cl of all) {
+        if (cl.length === 1 && !assign.has(Math.abs(cl[0]))) assign.set(Math.abs(cl[0]), cl[0] > 0);
+      }
+      const snap = () => {
+        const c = { satisfied: 0, open: 0, unit: 0, conflicting: 0 };
+        for (const cl of all) c[evalCl(cl, assign)] += 1;
+        return { counts: c, n: all.length };
+      };
+      const byRaw = new Map([[-1, snap()]]);
+      for (let i = 0; i < rawSteps.length; i++) {
+        const st = rawSteps[i];
+        const p = st.payload || {};
+        if (Array.isArray(p.trailByLevel)) {
+          assign = new Map();
+          for (const lvl of p.trailByLevel) {
+            for (const a of lvl.assignments || []) assign.set(Math.abs(a.lit), a.lit > 0);
+          }
+        } else if (st.kind === 'branch' || st.kind === 'propagate') {
+          assign.set(Math.abs(p.lit), p.lit > 0);
+        }
+        if (st.kind === 'learned_clause') all.push([...(p.learnedClause || [])]);
+        byRaw.set(i, snap());
+      }
+      return byRaw;
+    }
+
+    function checkReplay(parsed, res, lesson) {
+      const byRaw = replayCounts(parsed.clauses, res.trace.steps);
+      let mismatches = 0;
+      for (const st of lesson.steps) {
+        const exp = byRaw.get(st.rawRange[1]);
+        if (!exp || st.clauseCount !== exp.n
+          || st.clauseCounts.satisfied !== exp.counts.satisfied
+          || st.clauseCounts.open !== exp.counts.open
+          || st.clauseCounts.unit !== exp.counts.unit
+          || st.clauseCounts.conflicting !== exp.counts.conflicting) {
+          mismatches += 1;
+        }
+      }
+      return mismatches;
+    }
+
+    const sampleParsed = summarizeDimacs(sampleText);
+    const sampleRes = await engine.solveDimacs(sampleText, { algorithm: 'cdcl', traceBudget: 400 });
+    const sampleLesson = buildSatLesson(
+      { name: 'bakery-named.cnf', numVars: sampleParsed.numVars, clauses: sampleParsed.clauses, varNames: sampleParsed.varNames },
+      sampleRes,
+      { algorithm: 'cdcl' }
+    );
+
+    const oven = buildOvenSchedulingCp('bakery');
+    const ovenDimacs = exportOvenDimacs(oven.model, oven.preset);
+    const parsed = summarizeDimacs(ovenDimacs);
+    const res = await engine.solveDimacs(ovenDimacs, { algorithm: 'cdcl', traceBudget: 400 });
+    const lesson = buildSatLesson(
+      { name: 'Oven DIMACS', numVars: parsed.numVars, clauses: parsed.clauses, varNames: parsed.varNames },
+      res,
+      { algorithm: 'cdcl' }
+    );
+    const sentences = lesson.steps.map((s) => s.sentence).join('\n');
+    return {
+      sampleReplayMismatches: checkReplay(sampleParsed, sampleRes, sampleLesson),
+      ovenReplayMismatches: checkReplay(parsed, res, lesson),
+      status: res.status,
+      numVars: parsed.numVars,
+      namedVarCount: parsed.namedVarCount,
+      ignoredCount: parsed.ignoredNameLines.length,
+      exactnessIssues: lesson.exactnessIssues,
+      hasBread: sentences.includes('Bread@8:00'),
+      hasRawX1: /\bx1\b/.test(sentences)
+    };
+  }, sampleNamedCnf);
+
+  expect(roundTrip.sampleReplayMismatches).toBe(0);
+  expect(roundTrip.ovenReplayMismatches).toBe(0);
+  expect(roundTrip.status).toBe('OPTIMAL');
+  expect(roundTrip.namedVarCount).toBe(roundTrip.numVars);
+  expect(roundTrip.ignoredCount).toBe(0);
+  expect(roundTrip.exactnessIssues).toEqual([]);
+  expect(roundTrip.hasBread).toBe(true);
+  expect(roundTrip.hasRawX1).toBe(false);
+
+  // Contrast in both themes and 390 px overflow check with file summary and ignored-comment note visible.
+  const noteSelectors = '#satDimacsFileSummary, #satDimacsNameNote, #satDimacsNameNote li, #modelSummaryNote';
+  for (const theme of ['light', 'dark']) {
+    const measured = await measureContrast(page, noteSelectors, theme);
+    expect(measured.length).toBeGreaterThan(4);
+    for (const m of measured) {
+      expect(m.pass, `DIMACS note ${theme}: "${m.text}" (${m.cls}) ${m.ratio}:1 < ${m.need}:1`).toBe(true);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.locator(`button[data-theme-toggle="${theme}"]`).click();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `DIMACS note 390px overflow (${theme})`).toBeLessThanOrEqual(2);
+  }
+});
