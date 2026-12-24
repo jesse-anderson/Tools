@@ -521,6 +521,15 @@ test('cut-off traces never show finalAssignment early, and Inkala finishes under
       if (st.finalAssignment !== null) nqFinalSteps.push(i);
     }
 
+    const nqLessonCut = window.ConstraintLab.buildNQueensLesson(nqBuilt.model, nqCut);
+    const nqLessonMatchesFinal = nqLessonCut.steps.some((st) => {
+      for (let r = 0; r < 8; r++) {
+        const d = st.domains.get(`q_${r}`);
+        if (!d || d.size !== 1 || !d.has(nqCut.solution.assignment[`q_${r}`])) return false;
+      }
+      return true;
+    });
+
     const waBuilt = await window.ConstraintLab.engine.buildWorkerAssignmentCp();
     const waCut = await window.ConstraintLab.engine.solveCp(waBuilt.json, {
       allDifferentMode: 'pairwise',
@@ -540,6 +549,13 @@ test('cut-off traces never show finalAssignment early, and Inkala finishes under
       );
       if (st.finalAssignment !== null) waFinalSteps.push(i);
     }
+    const waLessonCut = window.ConstraintLab.buildWorkerLesson(waBuilt.model, waCut);
+    const waLessonMatchesFinal = waLessonCut.steps.some((st) =>
+      Object.entries(waCut.solution.assignment).every(([vn, val]) => {
+        const d = st.domains.get(vn);
+        return d && d.size === 1 && d.has(val);
+      })
+    );
 
     // Full Worker Assignment trace: earlier incumbents (26, 22, 20, 14) must not show optimal 13.
     const waFull = await window.ConstraintLab.engine.solveCp(waBuilt.json, {
@@ -572,10 +588,16 @@ test('cut-off traces never show finalAssignment early, and Inkala finishes under
       nqLastKind: nqDisplay.steps[nqDisplay.steps.length - 1]?.kind,
       nqLastNote: nqDisplay.steps[nqDisplay.steps.length - 1]?.note,
       nqFinalSteps,
+      nqLessonLastKind: nqLessonCut.steps[nqLessonCut.steps.length - 1]?.kind,
+      nqLessonLastSentence: nqLessonCut.steps[nqLessonCut.steps.length - 1]?.sentence,
+      nqLessonMatchesFinal,
       waTruncated: waCut.trace.truncated,
       waLastKind: waDisplay.steps[waDisplay.steps.length - 1]?.kind,
       waLastNote: waDisplay.steps[waDisplay.steps.length - 1]?.note,
       waFinalSteps,
+      waLessonLastKind: waLessonCut.steps[waLessonCut.steps.length - 1]?.kind,
+      waLessonLastSentence: waLessonCut.steps[waLessonCut.steps.length - 1]?.sentence,
+      waLessonMatchesFinal,
       waEarlyFinalOnIncumbent,
       waOptimalHit
     };
@@ -585,16 +607,22 @@ test('cut-off traces never show finalAssignment early, and Inkala finishes under
   expect(cutoffAudit.nqLastKind).toBe('truncated');
   expect(cutoffAudit.nqLastNote).toContain('Trace budget reached');
   expect(cutoffAudit.nqFinalSteps).toEqual([]);
+  expect(cutoffAudit.nqLessonLastKind).toBe('truncated');
+  expect(cutoffAudit.nqLessonLastSentence).toContain('Trace budget reached');
+  expect(cutoffAudit.nqLessonMatchesFinal).toBe(false);
 
   expect(cutoffAudit.waTruncated).toBe(true);
   expect(cutoffAudit.waLastKind).toBe('truncated');
   expect(cutoffAudit.waLastNote).toContain('Trace budget reached');
   expect(cutoffAudit.waFinalSteps).toEqual([]);
+  expect(cutoffAudit.waLessonLastKind).toBe('truncated');
+  expect(cutoffAudit.waLessonLastSentence).toContain('Trace budget reached');
+  expect(cutoffAudit.waLessonMatchesFinal).toBe(false);
   expect(cutoffAudit.waEarlyFinalOnIncumbent).toEqual([]);
   expect(cutoffAudit.waOptimalHit).toBe(true);
 
   // Live UI verification of a cut-off N-Queens trace (8-Queens Find All hits 150-step budget):
-  // ends on a Trace limit step and does not paint all 8 final queens onto the board.
+  // jumping to end lands on Trace limit and never shows the final solution assignment.
   await page.locator('#foldUnderHood > summary').click();
   await page.locator('#cpPresetSelect').selectOption('nqueens');
   await page.locator('#cpNQueensN').fill('8');
@@ -604,10 +632,16 @@ test('cut-off traces never show finalAssignment early, and Inkala finishes under
     () => page.evaluate(() => window.ConstraintLab.getState().result?.trace?.truncated ?? false),
     { timeout: 15_000 }
   ).toBe(true);
+  await page.locator('#btnStepEnd').click();
   await expect(page.locator('#traceStepKind')).toHaveText('Trace limit');
   await expect(page.locator('#traceCaptionText')).toContainText('Trace budget reached');
-  const placedOnCutoff = await page.locator('#visualStage svg text[data-queen-row]').count();
-  expect(placedOnCutoff).toBeLessThan(8);
+  const cutoffMatchesFinal = await page.evaluate(() => {
+    const finalSol = window.ConstraintLab.getState().result.solution.assignment;
+    const domQueens = Array.from(document.querySelectorAll('#visualStage .cl-nq-cell[data-queen-row]'));
+    if (domQueens.length !== 8) return false;
+    return domQueens.every((el) => Number(el.getAttribute('data-queen-col')) === finalSol[`q_${el.getAttribute('data-queen-row')}`]);
+  });
+  expect(cutoffMatchesFinal).toBe(false);
   await page.locator('#cpFindAll').uncheck();
 
   // Inkala 2012 under pairwise stays honestly cut off at Trace budget reached.
@@ -668,5 +702,427 @@ test('cut-off traces never show finalAssignment early, and Inkala finishes under
       }
       expect(box.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
+  }
+});
+
+test('N-Queens lesson matches engine domainSizes at every step, shades exact attacks, and solves cleanly', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  // Folds stay closed when switching to N-Queens via the top puzzle picker.
+  await page.locator('#cpLessonPicker button[data-cp-preset="nqueens"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.lessonKind),
+    { timeout: 15_000 }
+  ).toBe('nqueens');
+  for (const id of ['foldUnderHood', 'foldOrTools', 'algoStepGuide', 'glossaryPanel']) {
+    await expect(page.locator(`#${id}`)).not.toHaveAttribute('open', '');
+  }
+  await expect(page.locator('#lessonHeading')).toContainText('N-Queens');
+  await expect(page.locator('#cpDemoNote')).toBeHidden();
+
+  // Audit exactness across N=4, 6, 8 in both pairwise and globalRegin modes.
+  const audit = await page.evaluate(async () => {
+    const out = [];
+    for (const n of [4, 6, 8]) {
+      const built = await window.ConstraintLab.engine.buildNQueensCp(n);
+      const initSizes = Object.fromEntries(built.model.variables.map((v) => [v.name, v.max - v.min + 1]));
+      for (const mode of ['pairwise', 'globalRegin']) {
+        const res = await window.ConstraintLab.engine.solveCp(built.json, {
+          allDifferentMode: mode,
+          varOrdering: 'firstFail',
+          valOrdering: 'minValue',
+          traceBudget: 1200
+        });
+        const lesson = window.ConstraintLab.buildNQueensLesson(built.model, res);
+        const rawSteps = res.trace.steps;
+        const mismatches = [];
+        const badSentences = [];
+
+        for (let i = 0; i < lesson.steps.length; i++) {
+          const st = lesson.steps[i];
+          if (/\bq_\d+\b|diag_pos|diag_neg|constraint #/i.test(st.sentence)) {
+            badSentences.push({ i, sentence: st.sentence });
+          }
+          let exp;
+          if (st.kind === 'conflict' && !st.hasPrunedOnConflict) {
+            const prev = st.rawRange[0] - 1;
+            exp = prev >= 0 ? rawSteps[prev].payload.domainSizes : initSizes;
+          } else if (st.rawRange[1] === -1) {
+            exp = initSizes;
+          } else {
+            exp = rawSteps[st.rawRange[1]].payload.domainSizes;
+          }
+          for (let r = 0; r < n; r++) {
+            const got = st.domains.get(`q_${r}`).size;
+            if (got !== exp[`q_${r}`]) {
+              mismatches.push({ i, r, got, exp: exp[`q_${r}`] });
+            }
+          }
+        }
+        out.push({
+          name: `N=${n}-${mode}`,
+          steps: lesson.steps.length,
+          exactnessIssues: lesson.exactnessIssues.length,
+          mismatches,
+          badSentences
+        });
+      }
+    }
+    return out;
+  });
+
+  for (const r of audit) {
+    expect(r.steps, `${r.name} steps`).toBeGreaterThan(10);
+    expect(r.exactnessIssues, `${r.name} exactnessIssues`).toBe(0);
+    expect(r.mismatches, `${r.name} domainSize mismatches`).toEqual([]);
+    expect(r.badSentences, `${r.name} plain-English check`).toEqual([]);
+  }
+
+  // Verify 8-Queens final solution independently (8 non-attacking queens on distinct rows, cols, diagonals).
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Solved');
+  const q8 = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#visualStage .cl-nq-cell[data-queen-row]')).map((el) => ({
+      r: Number(el.getAttribute('data-queen-row')),
+      c: Number(el.getAttribute('data-queen-col'))
+    }))
+  );
+  expect(q8).toHaveLength(8);
+  expect(new Set(q8.map((q) => q.r)).size).toBe(8);
+  expect(new Set(q8.map((q) => q.c)).size).toBe(8);
+  expect(new Set(q8.map((q) => q.r + q.c)).size).toBe(8);
+  expect(new Set(q8.map((q) => q.r - q.c)).size).toBe(8);
+
+  // Switch to 4-Queens and walk through row, column, diagonal shading, dead end, undo, and solution.
+  await page.locator('#foldUnderHood > summary').click();
+  await page.locator('#cpNQueensN').fill('4');
+  await page.locator('#cpNQueensN').dispatchEvent('change');
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.nQueensGeom?.n),
+    { timeout: 10_000 }
+  ).toBe(4);
+
+  await expect(page.locator('#traceStepKind')).toHaveText('Start');
+  await expect(page.locator('#visualStage .cl-nq-cell[data-state="open"]')).toHaveCount(16);
+
+  // Step 2: place queen in row 1, column 1 -> row 1 other squares shaded as row-attacked.
+  await page.locator('#btnStepFwd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Guess');
+  await expect(page.locator('#traceCaptionText')).toContainText('row 1, column 1');
+  await expect(page.locator('#visualStage .cl-nq-cell[data-queen-row="0"][data-queen-col="0"]')).toHaveCount(1);
+  await expect(page.locator('#visualStage .cl-nq-cell[data-row="1"][data-attack-reason="row"]')).toHaveCount(3);
+
+  // Step 3: column 1 attacked by queen in row 1, column 1.
+  await page.locator('#btnStepFwd').click();
+  await expect(page.locator('#traceCaptionText')).toContainText('The queen in row 1, column 1 attacks column 1');
+  await expect(page.locator('#visualStage .cl-nq-cell[data-col="1"][data-attack-reason="col"]')).toHaveCount(3);
+
+  // Step 4: down-right diagonal attacked by queen in row 1, column 1 -> row 2 cannot use column 2.
+  await page.locator('#btnStepFwd').click();
+  await expect(page.locator('#traceCaptionText')).toContainText('The queen in row 1, column 1 attacks this down-right diagonal');
+  await expect(page.locator('#traceCaptionText')).toContainText('row 2 cannot use column 2');
+  await expect(page.locator('#visualStage .cl-nq-cell[data-row="2"][data-col="2"]')).toHaveAttribute('data-attack-reason', 'diag_neg');
+
+  // Verify DOM in-domain counts per row match both Open badges and engine domainSizes.
+  const domRowCheck = await page.evaluate(() => {
+    const idx = window.ConstraintLab.player.index;
+    const step = window.ConstraintLab.getState().lesson.steps[idx];
+    const diffs = [];
+    for (let r = 0; r < 4; r++) {
+      const domInDom = document.querySelectorAll(`#visualStage .cl-nq-cell[data-row="${r + 1}"][data-in-domain="true"]`).length;
+      const badge = Number(document.querySelector(`#visualStage .cl-nq-row-count[data-row-open="${r + 1}"]`).getAttribute('data-open-count'));
+      const exp = step.domains.get(`q_${r}`).size;
+      if (domInDom !== exp || badge !== exp) diffs.push({ r, domInDom, badge, exp });
+    }
+    return diffs;
+  });
+  expect(domRowCheck).toEqual([]);
+
+  // Jump buttons work: forced queen, dead end, undo, and final solution.
+  await page.locator('#btnJumpForced').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Forced');
+
+  await page.locator('#btnJumpConflict').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Dead end');
+  await expect(page.locator('#traceCaptionText')).toContainText('row 3 has no safe square left');
+
+  await page.locator('#btnJumpBacktrack').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Undo');
+  await expect(page.locator('#traceCaptionText')).toContainText('Undo the queen in row 2, column 3');
+  expect(await page.locator('#visualStage .cl-nq-cell.is-restored').count()).toBeGreaterThan(0);
+
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Solved');
+  const q4 = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#visualStage .cl-nq-cell[data-queen-row]')).map((el) => ({
+      r: Number(el.getAttribute('data-queen-row')),
+      c: Number(el.getAttribute('data-queen-col'))
+    }))
+  );
+  expect(q4).toHaveLength(4);
+  expect(new Set(q4.map((q) => q.r)).size).toBe(4);
+  expect(new Set(q4.map((q) => q.c)).size).toBe(4);
+  expect(new Set(q4.map((q) => q.r + q.c)).size).toBe(4);
+  expect(new Set(q4.map((q) => q.r - q.c)).size).toBe(4);
+});
+
+test('Worker Assignment lesson matches engine domainSizes, narrates bound tightening, and proves optimal cost 13', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  // Switch via top puzzle picker while folds stay closed.
+  await page.locator('#cpLessonPicker button[data-cp-preset="worker_assignment"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.lessonKind),
+    { timeout: 15_000 }
+  ).toBe('worker');
+  for (const id of ['foldUnderHood', 'foldOrTools', 'algoStepGuide', 'glossaryPanel']) {
+    await expect(page.locator(`#${id}`)).not.toHaveAttribute('open', '');
+  }
+  await expect(page.locator('#lessonHeading')).toContainText('Worker Assignment');
+  await expect(page.locator('#cpDemoNote')).toBeHidden();
+
+  // Audit exactness across both minValue and maxValue traces.
+  const audit = await page.evaluate(async () => {
+    const built = await window.ConstraintLab.engine.buildWorkerAssignmentCp();
+    const initSizes = Object.fromEntries(built.model.variables.map((v) => [v.name, v.max - v.min + 1]));
+    const out = [];
+    for (const valOrder of ['minValue', 'maxValue']) {
+      const res = await window.ConstraintLab.engine.solveCp(built.json, {
+        allDifferentMode: 'pairwise',
+        varOrdering: 'firstFail',
+        valOrdering: valOrder,
+        traceBudget: 1200
+      });
+      const lesson = window.ConstraintLab.buildWorkerLesson(built.model, res);
+      const rawSteps = res.trace.steps;
+      const mismatches = [];
+      const badSentences = [];
+      let boundSteps = 0;
+      let incumbentSteps = 0;
+
+      for (let i = 0; i < lesson.steps.length; i++) {
+        const st = lesson.steps[i];
+        if (/\bassign_[a-z]+_[a-z]+\b|constraint #/i.test(st.sentence)) {
+          badSentences.push({ i, sentence: st.sentence });
+        }
+        if (st.kind === 'bound') boundSteps += 1;
+        if (st.kind === 'incumbent') incumbentSteps += 1;
+
+        let exp;
+        if (st.kind === 'conflict') {
+          const prev = st.rawRange[0] - 1;
+          exp = prev >= 0 ? rawSteps[prev].payload.domainSizes : initSizes;
+        } else if (st.rawRange[1] === -1) {
+          exp = initSizes;
+        } else {
+          exp = rawSteps[st.rawRange[1]].payload.domainSizes;
+        }
+        for (const [vn, dom] of st.domains.entries()) {
+          if (dom.size !== exp[vn]) {
+            mismatches.push({ i, vn, got: dom.size, exp: exp[vn] });
+          }
+        }
+      }
+      out.push({
+        valOrder,
+        steps: lesson.steps.length,
+        boundSteps,
+        incumbentSteps,
+        exactnessIssues: lesson.exactnessIssues.length,
+        mismatches,
+        badSentences
+      });
+    }
+    return out;
+  });
+
+  for (const r of audit) {
+    expect(r.steps, `${r.valOrder} steps`).toBeGreaterThan(30);
+    expect(r.boundSteps, `${r.valOrder} cost-bound steps`).toBeGreaterThan(0);
+    expect(r.incumbentSteps, `${r.valOrder} incumbent steps`).toBeGreaterThanOrEqual(2);
+    expect(r.exactnessIssues, `${r.valOrder} exactnessIssues`).toBe(0);
+    expect(r.mismatches, `${r.valOrder} domainSize mismatches`).toEqual([]);
+    expect(r.badSentences, `${r.valOrder} plain-English check`).toEqual([]);
+  }
+
+  // Live UI walkthrough: start -> first incumbent -> bound cut -> dead end -> undo -> proved optimal.
+  await expect(page.locator('#traceStepKind')).toHaveText('Start');
+  await expect(page.locator('#visualStage .cl-wm-cell[data-state="open"]')).toHaveCount(16);
+  await expect(page.locator('#visualStage [data-incumbent-cost]')).toHaveText('None yet');
+
+  await page.locator('#btnJumpIncumbent').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('New best');
+  await expect(page.locator('#traceCaptionText')).toContainText('Found a plan costing 26');
+  await expect(page.locator('#traceCaptionText')).toContainText('cannot beat 26');
+  await expect(page.locator('#visualStage [data-incumbent-cost]')).toHaveText('26');
+  await expect(page.locator('#visualStage [data-cutoff-text]')).toHaveText('<= 25');
+
+  await page.locator('#btnJumpBound').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Cost bound');
+  await expect(page.locator('#traceCaptionText')).toContainText('Dave');
+  await expect(page.locator('#traceCaptionText')).toContainText('Testing');
+  await expect(page.locator('#visualStage .cl-wm-cell[data-var="assign_dave_testing"]')).toHaveAttribute('data-state', 'crossed');
+  await expect(page.locator('#visualStage .cl-wm-cell[data-var="assign_dave_testing"]')).toHaveAttribute('data-cross-reason', 'bound');
+
+  await page.locator('#btnJumpConflict').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Dead end');
+  await expect(page.locator('#traceCaptionText')).toContainText('Dave');
+
+  await page.locator('#btnJumpBacktrack').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Undo');
+
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Solved');
+  await expect(page.locator('#traceCaptionText')).toContainText('Proved optimal');
+  await expect(page.locator('#traceCaptionText')).toContainText('13');
+  await expect(page.locator('#visualStage [data-chosen-cost]')).toHaveText('13');
+
+  // Independently verify rendered DOM assignment against all 24 permutations + implication rule.
+  const matrixCheck = await page.evaluate(() => {
+    const cells = Array.from(document.querySelectorAll('#visualStage .cl-wm-cell'));
+    const chosen = cells.filter((c) => c.getAttribute('data-state') === 'chosen').map((c) => ({
+      worker: c.getAttribute('data-worker'),
+      task: c.getAttribute('data-task'),
+      cost: Number(c.getAttribute('data-cost'))
+    }));
+    const costTable = {};
+    for (const c of cells) {
+      costTable[`${c.getAttribute('data-worker')}:${c.getAttribute('data-task')}`] = Number(c.getAttribute('data-cost'));
+    }
+    return { chosen, costTable };
+  });
+
+  expect(matrixCheck.chosen).toHaveLength(4);
+  expect(new Set(matrixCheck.chosen.map((x) => x.worker)).size).toBe(4);
+  expect(new Set(matrixCheck.chosen.map((x) => x.task)).size).toBe(4);
+  const aliceChoice = matrixCheck.chosen.find((x) => x.worker === 'alice');
+  const daveChoice = matrixCheck.chosen.find((x) => x.worker === 'dave');
+  if (aliceChoice.task === 'backend') expect(daveChoice.task).toBe('docs');
+  const renderedSum = matrixCheck.chosen.reduce((acc, x) => acc + x.cost, 0);
+
+  // Brute-force all 4! = 24 permutations independently to confirm 13 is the exact optimum.
+  const workers = ['alice', 'bob', 'carol', 'dave'];
+  const tasks = ['design', 'backend', 'testing', 'docs'];
+  let bestBrute = Infinity;
+  const permute = (arr, k = 0) => {
+    if (k === arr.length) {
+      const impHolds = arr[0] !== 'backend' || arr[3] === 'docs';
+      if (impHolds) {
+        const sum = workers.reduce((acc, w, idx) => acc + matrixCheck.costTable[`${w}:${arr[idx]}`], 0);
+        if (sum < bestBrute) bestBrute = sum;
+      }
+      return;
+    }
+    for (let i = k; i < arr.length; i++) {
+      [arr[k], arr[i]] = [arr[i], arr[k]];
+      permute(arr, k + 1);
+      [arr[k], arr[i]] = [arr[i], arr[k]];
+    }
+  };
+  permute([...tasks]);
+  expect(renderedSum).toBe(bestBrute);
+  expect(renderedSum).toBe(13);
+});
+
+test('N-Queens and Worker Assignment lessons pass WCAG AA contrast in both themes and fit 390 px', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  const nqSelectors = [
+    '.cl-h2', '.cl-lead', '.cl-meta', '.cl-pick-btn', '.cl-btn',
+    '.cl-step-kind', '.cl-caption-text', '.cl-axis-lbl',
+    '.cl-nq-queen', '.cl-nq-open-mark', '.cl-nq-attack-mark',
+    '.cl-nq-row-count', '.cl-legend-item'
+  ].join(', ');
+
+  await page.locator('#cpLessonPicker button[data-cp-preset="nqueens"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.lessonKind),
+    { timeout: 15_000 }
+  ).toBe('nqueens');
+
+  const nqProbes = await page.evaluate(() => {
+    const steps = window.ConstraintLab.getState().lesson.steps;
+    return [
+      steps.findIndex((s) => s.kind === 'narrow'),
+      steps.findIndex((s) => s.kind === 'forced'),
+      steps.findIndex((s) => s.kind === 'conflict'),
+      steps.findIndex((s) => s.kind === 'backtrack')
+    ].filter((i) => i >= 0);
+  });
+  expect(nqProbes.length).toBe(4);
+
+  for (const idx of nqProbes) {
+    await page.evaluate((i) => window.ConstraintLab.player.seek(i), idx);
+    for (const theme of ['dark', 'light']) {
+      const measured = await measureContrast(page, nqSelectors, theme);
+      expect(measured.length).toBeGreaterThan(20);
+      for (const m of measured) {
+        expect(
+          m.pass,
+          `N-Queens step ${idx} ${theme}: "${m.text}" (${m.cls}) measures ${m.ratio}:1, needs ${m.need}:1`
+        ).toBe(true);
+      }
+    }
+  }
+
+  const waSelectors = [
+    '.cl-h2', '.cl-lead', '.cl-meta', '.cl-pick-btn', '.cl-btn',
+    '.cl-step-kind', '.cl-caption-text', '.cl-bound-label', '.cl-bound-val',
+    '.cl-worker-rule-note', '.cl-worker-matrix th', '.cl-wm-cost', '.cl-wm-tag',
+    '.cl-legend-item'
+  ].join(', ');
+
+  await page.locator('#cpLessonPicker button[data-cp-preset="worker_assignment"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.lessonKind),
+    { timeout: 15_000 }
+  ).toBe('worker');
+
+  const waProbes = await page.evaluate(() => {
+    const steps = window.ConstraintLab.getState().lesson.steps;
+    return [
+      steps.findIndex((s) => s.kind === 'incumbent'),
+      steps.findIndex((s) => s.kind === 'bound'),
+      steps.findIndex((s) => s.kind === 'conflict'),
+      steps.findIndex((s) => s.kind === 'backtrack')
+    ].filter((i) => i >= 0);
+  });
+  expect(waProbes.length).toBe(4);
+
+  for (const idx of waProbes) {
+    await page.evaluate((i) => window.ConstraintLab.player.seek(i), idx);
+    for (const theme of ['dark', 'light']) {
+      const measured = await measureContrast(page, waSelectors, theme);
+      expect(measured.length).toBeGreaterThan(20);
+      for (const m of measured) {
+        expect(
+          m.pass,
+          `Worker step ${idx} ${theme}: "${m.text}" (${m.cls}) measures ${m.ratio}:1, needs ${m.need}:1`
+        ).toBe(true);
+      }
+    }
+  }
+
+  // 390 px mobile layout check for both Worker Assignment and 8-Queens in both themes.
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const preset of ['worker_assignment', 'nqueens']) {
+    await page.locator(`#cpLessonPicker button[data-cp-preset="${preset}"]`).click();
+    await expect.poll(
+      () => page.evaluate((p) => window.ConstraintLab.getState().lesson?.lessonKind === (p === 'nqueens' ? 'nqueens' : 'worker'), preset),
+      { timeout: 15_000 }
+    ).toBe(true);
+
+    for (const theme of ['light', 'dark']) {
+      await page.locator(`button[data-theme-toggle="${theme}"]`).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `390px overflow (${preset}, ${theme})`).toBeLessThanOrEqual(2);
+    }
+
+    const boxSel = preset === 'nqueens' ? '#visualStage .cl-nq-grid' : '#visualStage .cl-worker-matrix';
+    const box = await page.locator(boxSel).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(391);
   }
 });

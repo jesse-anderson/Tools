@@ -149,8 +149,7 @@ test('step player controls scrub, step, play, and update caption and counters', 
     { timeout: 10_000 }
   ).toBe('4-Queens (CP)');
 
-  // Jump to start and step forward.
-  await page.locator('#btnStepStart').click();
+  // N-Queens lesson starts at Step 1; step forward, step back, play/pause, then jump end and start.
   await expect(page.locator('#traceStepMeta')).toContainText('Step 1 /');
   const firstCaption = await page.locator('#traceCaptionText').textContent();
   expect(firstCaption.length).toBeGreaterThan(10);
@@ -169,10 +168,12 @@ test('step player controls scrub, step, play, and update caption and counters', 
   await page.locator('#btnPlayPause').click();
   await expect(page.locator('#btnPlayPause')).toHaveText('Play');
 
-  // Jump to end restores final status and verified certificate.
+  // Jump to end restores final status and verified certificate, then jump back to start.
   await page.locator('#btnStepEnd').click();
   await expect(page.locator('#certBadge')).toHaveText('VERIFIED');
   await expect(page.locator('#exportCode')).toContainText('from ortools.sat.python import cp_model');
+  await page.locator('#btnStepStart').click();
+  await expect(page.locator('#traceStepMeta')).toContainText('Step 1 /');
 
   // Guided exercise button executes the Inkala Regin vs Pairwise comparison.
   await page.locator('#exerciseList button[data-exercise-id="cp-inkala-regin"]').click();

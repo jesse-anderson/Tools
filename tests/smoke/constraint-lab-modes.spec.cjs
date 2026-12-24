@@ -97,12 +97,13 @@ test('CP mode: N-Queens counts, Wikipedia Sudoku DOM solution, Inkala Regin vs P
   await expect(page.locator('#secondaryContent')).toContainText('fewest nodes');
   await expect(page.locator('#secondaryContent')).toContainText('not fastest wall time');
 
-  // Worker Assignment optimization reaches OPTIMAL objective 13.
+  // Worker Assignment optimization reaches OPTIMAL objective 13 (jump to final lesson step for end counters).
   await page.locator('#cpPresetSelect').selectOption('worker_assignment');
   await expect.poll(
     () => page.evaluate(() => window.ConstraintLab.getState().result?.solution?.objective),
     { timeout: 10_000 }
   ).toBe(13);
+  await page.locator('#btnStepEnd').click();
   await expect(page.locator('#solveStatusBadge')).toHaveText('OPTIMAL');
   await expect(page.locator('#liveCounters')).toContainText('13');
 });
