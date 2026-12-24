@@ -43,9 +43,8 @@ test('opens lesson-first on Starter 9x9 with folds closed, pairwise default, and
   expect(initial.preset).toBe('sudoku_guided');
   expect(initial.allDiff).toBe('pairwise');
   expect(initial.index).toBe(0);
-  expect(initial.stepCount).toBeLessThan(initial.rawCount);
-  expect(initial.stepCount).toBeGreaterThanOrEqual(15);
-  expect(initial.stepCount).toBeLessThanOrEqual(60);
+  expect(initial.stepCount).toBeGreaterThanOrEqual(60);
+  expect(initial.stepCount).toBeLessThanOrEqual(100);
 
   // Start step renders 28 clue values and 53 empty cells with full 1..9 pencil marks.
   await expect(page.locator('#visualStage .cl-sudoku-cell.is-given')).toHaveCount(28);
@@ -76,6 +75,21 @@ test('opens lesson-first on Starter 9x9 with folds closed, pairwise default, and
   });
   expect(row1DomMatches.count).toBe(81);
   expect(row1DomMatches.diffs).toEqual([]);
+
+  // Jump to next forced cell advances from Row 1 to the first forced cell step, then to the second.
+  await page.locator('#btnJumpForced').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Forced');
+  const firstForcedStep = await page.evaluate(() => ({
+    index: window.ConstraintLab.player.index,
+    caption: document.getElementById('traceCaptionText').textContent
+  }));
+  expect(firstForcedStep.caption).toContain('Column 5');
+  expect(firstForcedStep.caption).toContain('row 5, column 5 to 5');
+
+  await page.locator('#btnJumpForced').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Forced');
+  const secondForcedIdx = await page.evaluate(() => window.ConstraintLab.player.index);
+  expect(secondForcedIdx).toBeGreaterThan(firstForcedStep.index);
 
   // Jump to guess: caption explains stuck state and names row 1, column 7.
   await page.locator('#btnJumpGuess').click();
@@ -234,6 +248,101 @@ test('pairwise traces with conflicts keep every step exact against engine domain
     expect(r.badBacktracks, `${r.name} backtrack rawRange must precede next branch`).toEqual([]);
     expect(r.badSentences, `${r.name} sentences must stay plain English`).toEqual([]);
   }
+});
+
+test('every propagate step names exactly one group, names every changed cell, and skips no-op repeats', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  const audit = await page.evaluate(async () => {
+    const extractGroups = (sentence) => {
+      const withoutCells = sentence.replace(/\brow \d+,\s*col(?:umn)? \d+\b/gi, '');
+      const matches = withoutCells.match(/\b(?:row|column|box)\s+\d+\b/gi) || [];
+      return [...new Set(matches.map((m) => m.toLowerCase()))];
+    };
+    const cellLabel = (vn) => {
+      const m = /^r(\d+)c(\d+)$/.exec(vn);
+      return m ? `row ${Number(m[1]) + 1}, column ${Number(m[2]) + 1}` : vn;
+    };
+
+    const guidedModel = window.ConstraintLab.getState().model;
+    const inkalaBuilt = await window.ConstraintLab.engine.buildInkala2012SudokuCp();
+    const cases = [
+      { name: 'guided-pairwise', model: guidedModel, mode: 'pairwise' },
+      { name: 'guided-regin', model: guidedModel, mode: 'globalRegin' },
+      { name: 'inkala-pairwise', model: inkalaBuilt.model, mode: 'pairwise' },
+      { name: 'inkala-regin', model: inkalaBuilt.model, mode: 'globalRegin' }
+    ];
+
+    const results = [];
+    for (const tc of cases) {
+      const res = await window.ConstraintLab.engine.solveCp(tc.model, {
+        allDifferentMode: tc.mode,
+        varOrdering: 'firstFail',
+        valOrdering: 'minValue',
+        traceBudget: 400
+      });
+      const lesson = window.ConstraintLab.buildSudokuLesson(tc.model, res);
+      let propagateCount = 0;
+      const groupViolations = [];
+      const missingCells = [];
+      const bundledPhrases = [];
+      const missingRegions = [];
+
+      for (let i = 0; i < lesson.steps.length; i++) {
+        const st = lesson.steps[i];
+        if (st.kind !== 'narrow' && st.kind !== 'forced') continue;
+        propagateCount += 1;
+
+        const groups = extractGroups(st.sentence);
+        if (groups.length !== 1 || (st.regionLabel && groups[0] !== st.regionLabel)) {
+          groupViolations.push({ i, groups, regionLabel: st.regionLabel, sentence: st.sentence });
+        }
+        if (/plus \d+ more|and \d+ more|other groups|\b(?:rows|columns|boxes)\s+\d+/i.test(st.sentence)) {
+          bundledPhrases.push({ i, sentence: st.sentence });
+        }
+        for (const vn of st.prunedByCell.keys()) {
+          const name = cellLabel(vn);
+          if (!st.sentence.includes(name)) {
+            missingCells.push({ i, cell: name, sentence: st.sentence });
+          }
+        }
+        if (!st.regionCells || st.regionCells.length === 0) {
+          missingRegions.push(i);
+        }
+      }
+
+      results.push({
+        name: tc.name,
+        propagateCount,
+        groupViolations,
+        missingCells,
+        bundledPhrases,
+        missingRegions
+      });
+    }
+
+    // Verify duplicate and empty-pruned propagate events are skipped in the lesson.
+    const guidedRes = window.ConstraintLab.getState().result;
+    const baseLen = window.ConstraintLab.buildSudokuLesson(guidedModel, guidedRes).steps.length;
+    const dupSteps = guidedRes.trace.steps.map((s) => ({ ...s, payload: { ...s.payload } }));
+    dupSteps.splice(1, 0, JSON.parse(JSON.stringify(dupSteps[0])));
+    dupSteps.splice(3, 0, { ...JSON.parse(JSON.stringify(dupSteps[2])), payload: { ...dupSteps[2].payload, pruned: [] } });
+    const withNoOpsLen = window.ConstraintLab.buildSudokuLesson(guidedModel, {
+      ...guidedRes,
+      trace: { ...guidedRes.trace, steps: dupSteps }
+    }).steps.length;
+
+    return { results, baseLen, withNoOpsLen };
+  });
+
+  for (const r of audit.results) {
+    expect(r.propagateCount, `${r.name} propagateCount`).toBeGreaterThan(20);
+    expect(r.groupViolations, `${r.name} single-group violations`).toEqual([]);
+    expect(r.missingCells, `${r.name} unnamed changed cells`).toEqual([]);
+    expect(r.bundledPhrases, `${r.name} bundled phrases`).toEqual([]);
+    expect(r.missingRegions, `${r.name} missing region highlight`).toEqual([]);
+  }
+  expect(audit.withNoOpsLen).toBe(audit.baseLen);
 });
 
 test('Mini 4x4 warm-up, folded raw trace log, Regin callout, and external demo link notice work', async ({ page, baseURL }) => {
