@@ -1966,6 +1966,10 @@
 }
 
 /* Simplex Tableau */
+.cl-lp-pivot-strip {
+    margin-bottom: 10px;
+}
+
 .cl-tableau-table {
     width: 100%;
     border-collapse: collapse;

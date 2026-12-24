@@ -1,21 +1,11 @@
-// Renders 2D LP feasible polygons with sliding objective lines, simplex tableaus,
-// dual prices, Knapsack LP-vs-rounding-vs-MIP comparisons, and MIP branch-and-bound trees.
+// Renders LP Simplex lessons (2D feasible polygons with vertex path and sliding objective line,
+// pivot-highlighted tableaus, optimal dual prices) and MIP Branch-and-Bound lessons (bound strip,
+// clickable tree with closure reasons, and Knapsack LP-vs-rounding-vs-MIP comparisons).
 
 import { el, svgEl, clear, fmtNum } from './dom.js';
+import { isTwoVarXYModel, pointFromTableau } from './lesson-lpmip.js';
 
-// Extract (x, y) basic values from a simplex tableau snapshot.
-function pointFromTableau(tableau, varX = 'x', varY = 'y') {
-    if (!tableau) return { x: 0, y: 0, z: 0 };
-    const vals = { [varX]: 0, [varY]: 0 };
-    (tableau.basis || []).forEach((bName, i) => {
-        if (bName === varX || bName === varY) {
-            vals[bName] = tableau.rhs?.[i] ?? 0;
-        }
-    });
-    return { x: vals[varX], y: vals[varY], z: tableau.objectiveValue ?? 0 };
-}
-
-// Compute the 2D feasible polygon of a 2-variable LP with x >= 0, y >= 0 and ax + by <= rhs.
+// Compute the 2D feasible polygon of a 2-variable LP with x >= 0, y >= 0 and linear bounds.
 function computeFeasiblePolygon(lpModel) {
     const halfPlanes = [
         { a: -1, b: 0, c: 0, label: 'x >= 0' },
@@ -62,7 +52,7 @@ function computeFeasiblePolygon(lpModel) {
     return { vertices: candidates, halfPlanes };
 }
 
-function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
+function renderTwoVarLpPolygon(lpModel, vertexPath) {
     const { vertices, halfPlanes } = computeFeasiblePolygon(lpModel);
     const width = 440;
     const height = 310;
@@ -71,8 +61,8 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
     const padT = 22;
     const padB = 34;
 
-    const maxX = Math.max(8, ...vertices.map((v) => v.x * 1.25));
-    const maxY = Math.max(8, ...vertices.map((v) => v.y * 1.25));
+    const maxX = Math.max(8, ...vertices.map((v) => v.x * 1.25), ...(vertexPath || []).map((v) => v.x * 1.25));
+    const maxY = Math.max(8, ...vertices.map((v) => v.y * 1.25), ...(vertexPath || []).map((v) => v.y * 1.25));
     const sx = (x) => padL + (x / maxX) * (width - padL - padR);
     const sy = (y) => height - padB - (y / maxY) * (height - padT - padB);
 
@@ -80,7 +70,7 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
         className: 'cl-svg',
         viewBox: `0 0 ${width} ${height}`,
         role: 'img',
-        'aria-label': '2D LP feasible region polygon and sliding objective line'
+        'aria-label': '2D LP feasible region polygon and visited simplex vertices'
     });
 
     // Axes
@@ -89,7 +79,6 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
     svg.appendChild(svgEl('text', { x: width - padR, y: height - 10, fill: 'var(--cl-svg-sub)', 'font-size': '11', 'text-anchor': 'end', text: `x (0..${fmtNum(maxX, 1)})` }));
     svg.appendChild(svgEl('text', { x: 12, y: padT + 6, fill: 'var(--cl-svg-sub)', 'font-size': '11', text: 'y' }));
 
-    // Feasible polygon
     if (vertices.length >= 3) {
         const ptsAttr = vertices.map((v) => `${sx(v.x).toFixed(1)},${sy(v.y).toFixed(1)}`).join(' ');
         svg.appendChild(svgEl('polygon', {
@@ -100,7 +89,6 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
         }));
     }
 
-    // Constraint boundary lines
     for (const h of halfPlanes.slice(2)) {
         let p1 = null;
         let p2 = null;
@@ -126,7 +114,6 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
         }
     }
 
-    // Corner labels
     for (const v of vertices) {
         svg.appendChild(svgEl('circle', { cx: sx(v.x), cy: sy(v.y), r: 3.5, fill: 'var(--cl-svg-sub)' }));
         svg.appendChild(svgEl('text', {
@@ -138,24 +125,26 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
         }));
     }
 
-    // Simplex path across visited corners up to stepIdx
-    const pathPts = [];
-    for (let i = 0; i <= Math.min(stepIdx, steps.length - 1); i++) {
-        const tab = steps[i].payload?.tableau;
-        if (tab) pathPts.push(pointFromTableau(tab));
-    }
-
+    const pathPts = vertexPath || [];
     for (let i = 1; i < pathPts.length; i++) {
         const a = pathPts[i - 1];
         const b = pathPts[i];
         svg.appendChild(svgEl('line', {
+            className: 'cl-lp-path-seg',
             x1: sx(a.x), y1: sy(a.y), x2: sx(b.x), y2: sy(b.y),
             stroke: 'var(--cl-ok-text)',
             'stroke-width': 2.6
         }));
     }
+    for (let i = 0; i < pathPts.length - 1; i++) {
+        const p = pathPts[i];
+        svg.appendChild(svgEl('circle', {
+            className: 'cl-lp-visited-vertex',
+            cx: sx(p.x), cy: sy(p.y), r: 4.5,
+            fill: 'var(--cl-ok-text)'
+        }));
+    }
 
-    // Current corner and sliding objective iso-profit line
     const curPt = pathPts.at(-1);
     if (curPt) {
         let cx = 0;
@@ -176,6 +165,8 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
             }));
         }
         svg.appendChild(svgEl('circle', {
+            className: 'cl-lp-current-vertex',
+            'data-vertex': `${fmtNum(curPt.x, 2)},${fmtNum(curPt.y, 2)}`,
             cx: sx(curPt.x), cy: sy(curPt.y), r: 6.5,
             fill: 'var(--cl-ok-text)',
             stroke: 'var(--cl-canvas-bg)',
@@ -194,9 +185,7 @@ function renderTwoVarLpPolygon(lpModel, steps, stepIdx) {
     return svg;
 }
 
-function renderSimplexTableau(step) {
-    const p = step?.payload || {};
-    const tab = p.tableau;
+function renderSimplexTableau(tab, pivotRow, pivotCol) {
     if (!tab) {
         return el('p', { className: 'cl-hint', text: 'No simplex tableau recorded for this step.' });
     }
@@ -206,8 +195,6 @@ function renderSimplexTableau(step) {
     const rows = tab.rows || [];
     const rhs = tab.rhs || [];
     const rc = tab.reducedCosts || [];
-    const pivotRow = p.pivotRow;
-    const pivotCol = p.pivotCol;
 
     const table = el('table', { className: 'cl-tableau-table', 'aria-label': 'Simplex tableau' });
     const headRow = el('tr', {}, [
@@ -231,7 +218,6 @@ function renderSimplexTableau(step) {
         tbody.appendChild(tr);
     });
 
-    // Reduced costs / objective row
     const objTr = el('tr', { className: 'is-obj-row' });
     objTr.appendChild(el('td', { text: 'Reduced' }));
     rc.forEach((val, ci) => {
@@ -244,11 +230,18 @@ function renderSimplexTableau(step) {
     return el('div', { className: 'cl-table-wrap' }, [table]);
 }
 
-function renderMipTree(step) {
-    const tree = step?.payload?.tree || [];
-    const activeId = step?.payload?.nodeId;
-    if (tree.length === 0) {
-        return el('p', { className: 'cl-hint', text: 'No branch-and-bound nodes in this step.' });
+function mipNodeStateLabel(state) {
+    if (state === 'incumbent' || state === 'integer') return 'best plan';
+    if (state === 'pruned_bound' || state === 'pruned') return 'cut: bound';
+    if (state === 'pruned_infeasible' || state === 'infeasible') return 'cut: infeasible';
+    if (state === 'branched') return 'branched';
+    if (state === 'unbounded') return 'unbounded';
+    return 'open';
+}
+
+function renderMipTree(tree, activeId, nodeToLessonStep, onSeek) {
+    if (!Array.isArray(tree) || tree.length === 0) {
+        return el('p', { className: 'cl-hint', text: 'Step forward to solve the root LP relaxation and watch the branch-and-bound tree grow.' });
     }
 
     const byDepth = new Map();
@@ -261,13 +254,13 @@ function renderMipTree(step) {
     }
 
     const maxRow = Math.max(...[...byDepth.values()].map((l) => l.length), 1);
-    const width = Math.max(540, maxRow * 108 + 40);
-    const rowH = 74;
+    const width = Math.max(580, maxRow * 124 + 40);
+    const rowH = 78;
     const height = Math.max(190, (maxDepth + 1) * rowH + 36);
     const pos = new Map();
 
     for (const [d, list] of byDepth.entries()) {
-        const y = 34 + d * rowH;
+        const y = 36 + d * rowH;
         const stepX = width / (list.length + 1);
         list.forEach((nd, idx) => pos.set(nd.id, { x: stepX * (idx + 1), y, node: nd }));
     }
@@ -284,7 +277,7 @@ function renderMipTree(step) {
         const a = pos.get(nd.parentId);
         const b = pos.get(nd.id);
         svg.appendChild(svgEl('line', {
-            x1: a.x, y1: a.y + 18, x2: b.x, y2: b.y - 18,
+            x1: a.x, y1: a.y + 20, x2: b.x, y2: b.y - 20,
             stroke: 'var(--cl-grid-bold)',
             'stroke-width': 1.4
         }));
@@ -301,7 +294,7 @@ function renderMipTree(step) {
         } else if (nd.state === 'pruned' || nd.state === 'pruned_bound') {
             fill = 'var(--cl-warn-bg)';
             stroke = 'var(--cl-warn-text)';
-        } else if (nd.state === 'infeasible') {
+        } else if (nd.state === 'infeasible' || nd.state === 'pruned_infeasible' || nd.state === 'unbounded') {
             fill = 'var(--cl-bad-bg)';
             stroke = 'var(--cl-bad-text)';
         } else if (nd.state === 'branched') {
@@ -309,9 +302,16 @@ function renderMipTree(step) {
             stroke = 'var(--cl-info-text)';
         }
 
-        const w = 96;
-        const h = 38;
-        const g = svgEl('g');
+        const w = 114;
+        const h = 40;
+        const targetStep = nodeToLessonStep?.get(nd.id);
+        const canSeek = typeof onSeek === 'function' && targetStep !== undefined;
+        const g = svgEl('g', {
+            className: canSeek ? 'cl-tree-node' : '',
+            'data-mip-node': String(nd.id),
+            'data-mip-state': String(nd.state || 'open'),
+            onClick: canSeek ? () => onSeek(targetStep) : null
+        });
         g.appendChild(svgEl('rect', {
             x: pt.x - w / 2, y: pt.y - h / 2, width: w, height: h, rx: 7,
             fill,
@@ -327,13 +327,14 @@ function renderMipTree(step) {
             'text-anchor': 'middle',
             text: `#${nd.id} ${nd.branchNote || ''}`
         }));
+        const stateLabel = mipNodeStateLabel(nd.state);
         const bndText = nd.lpBound !== undefined && nd.lpBound !== null
-            ? `LP=${fmtNum(nd.lpBound, 2)} (${nd.state})`
-            : String(nd.state);
+            ? `LP=${fmtNum(nd.lpBound, 2)} (${stateLabel})`
+            : stateLabel;
         g.appendChild(svgEl('text', {
             x: pt.x, y: pt.y + 11,
             fill: 'var(--cl-svg-sub)',
-            'font-size': '8.5',
+            'font-size': '8.2',
             'font-family': 'JetBrains Mono, monospace',
             'text-anchor': 'middle',
             text: bndText
@@ -344,45 +345,86 @@ function renderMipTree(step) {
     return svg;
 }
 
-export function renderLpMipStage(container, { presetKey, model, result, stepIdx }) {
+export function renderLpMipStage(container, { presetKey, model, result, lesson, stepIdx, onSeek }) {
     clear(container);
     if (!model || !result) return;
-    const steps = result.trace?.steps || [];
-    const curStep = stepIdx >= 0 && stepIdx < steps.length ? steps[stepIdx] : null;
+
+    const isLesson = Boolean(lesson && lesson.isLesson);
+    const steps = isLesson ? (lesson.steps || []) : (result.trace?.steps || []);
+    const clampedIdx = steps.length > 0 ? Math.max(0, Math.min(steps.length - 1, stepIdx)) : -1;
+    const step = clampedIdx >= 0 ? steps[clampedIdx] : null;
 
     if (result.mode === 'lp') {
-        const isTwoVar = (model.variables || []).length === 2
-            && model.variables[0].name === 'x'
-            && model.variables[1].name === 'y';
+        const twoVar = isTwoVarXYModel(model);
+        const tab = isLesson ? step?.tableau : step?.payload?.tableau;
+        const pivotRow = isLesson ? step?.pivotRow : step?.payload?.pivotRow;
+        const pivotCol = isLesson ? step?.pivotCol : step?.payload?.pivotCol;
+        const entering = isLesson ? step?.entering : step?.payload?.entering;
+        const leaving = isLesson ? step?.leaving : step?.payload?.leaving;
+        const isOptimalNow = isLesson ? Boolean(step?.isSolution) : step?.kind === 'optimal';
 
-        const split = el('div', { className: isTwoVar ? 'cl-split-2' : '' });
-        if (isTwoVar) {
+        let vertexPath = [];
+        if (twoVar) {
+            if (isLesson && Array.isArray(step?.vertexPath)) {
+                vertexPath = step.vertexPath;
+            } else {
+                for (let i = 0; i <= clampedIdx; i++) {
+                    const t = steps[i]?.payload?.tableau;
+                    if (t) vertexPath.push(pointFromTableau(t));
+                }
+            }
+        }
+
+        const split = el('div', { className: twoVar ? 'cl-split-2' : '' });
+        if (twoVar) {
             const polyBox = el('div', { className: 'cl-subbox' });
             polyBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
-                'Feasible Region & Sliding Objective',
+                'Feasible Region & Visited Vertices',
                 el('span', { className: 'cl-meta', text: 'Dashed amber = iso-profit line' })
             ]));
-            polyBox.appendChild(renderTwoVarLpPolygon(model, steps, stepIdx));
+            polyBox.appendChild(renderTwoVarLpPolygon(model, vertexPath));
             split.appendChild(polyBox);
         }
 
         const tabBox = el('div', { className: 'cl-subbox' });
+        const metaText = entering && leaving
+            ? `enter ${entering}, leave ${leaving}`
+            : (entering ? `unbounded column ${entering}` : `Phase ${step?.phase ?? step?.payload?.phase ?? '--'}`);
         tabBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
             'Simplex Tableau',
-            el('span', { className: 'cl-meta', text: curStep?.payload?.entering ? `enter ${curStep.payload.entering}, leave ${curStep.payload.leaving}` : `Status: ${result.status}` })
+            el('span', { className: 'cl-meta', text: metaText })
         ]));
-        tabBox.appendChild(renderSimplexTableau(curStep));
 
-        // Duals panel if optimal
-        if (result.status === 'OPTIMAL' && result.solution) {
+        if (isLesson && step?.pivotSummary) {
+            const ps = step.pivotSummary;
+            tabBox.appendChild(el('div', { className: 'cl-bound-strip cl-lp-pivot-strip' }, [
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: 'Entering' }),
+                    el('span', { className: 'cl-bound-val', text: ps.reducedCost !== null ? `${ps.entering} (+${fmtNum(ps.reducedCost, 3)})` : ps.entering })
+                ]),
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: 'Leaving (Ratio)' }),
+                    el('span', { className: 'cl-bound-val', text: ps.ratio !== null ? `${ps.leaving} (${fmtNum(ps.ratio, 3)})` : ps.leaving })
+                ]),
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: step.phase === 1 ? 'Artificial Sum' : 'Objective' }),
+                    el('span', { className: 'cl-bound-val', text: fmtNum(step.phase === 1 ? Math.abs(tab?.objectiveValue ?? 0) : tab?.objectiveValue, 3) })
+                ])
+            ]));
+        }
+
+        tabBox.appendChild(renderSimplexTableau(tab, pivotRow, pivotCol));
+
+        // Only reveal optimal primal and dual prices once the trace actually reaches the optimal step.
+        if (isOptimalNow && result.status === 'OPTIMAL' && result.solution) {
             const duals = result.solution.duals || [];
             const dualText = (model.constraints || []).map((c, i) => `${c.name}: ${fmtNum(duals[i], 4)}`).join(' | ');
             tabBox.appendChild(el('p', {
-                className: 'cl-hint',
+                className: 'cl-hint cl-lp-opt-summary',
                 text: `Optimal primal: ${Object.entries(result.solution.values || {}).map(([k, v]) => `${k}=${fmtNum(v, 4)}`).join(', ')} | Objective = ${fmtNum(result.solution.objective, 4)}`
             }));
             tabBox.appendChild(el('p', {
-                className: 'cl-hint',
+                className: 'cl-hint cl-lp-dual-summary',
                 text: `Dual shadow prices: ${dualText}`
             }));
         }
@@ -392,18 +434,43 @@ export function renderLpMipStage(container, { presetKey, model, result, stepIdx 
     }
 
     // MIP mode
+    const tree = isLesson ? (step?.tree || []) : (step?.payload?.tree || []);
+    const activeId = isLesson ? step?.nodeId : step?.payload?.nodeId;
+    const bestBound = isLesson ? step?.bestBound : step?.payload?.bestBound;
+    const incumbent = isLesson ? step?.incumbentObjective : step?.payload?.incumbentObjective;
+    const openNodes = isLesson ? step?.openNodes : step?.payload?.openNodes;
+    const showIouCallout = isLesson
+        ? Boolean(step?.isUnboundedRelaxation)
+        : result.status === 'INFEASIBLE_OR_UNBOUNDED';
+
     const treeBox = el('div', { className: 'cl-subbox' });
     treeBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
         'Branch-and-Bound Tree',
-        el('span', { className: 'cl-meta', text: `Status: ${result.status}` })
+        el('span', { className: 'cl-meta', text: `${tree.length} ${tree.length === 1 ? 'node' : 'nodes'} in tree` })
     ]));
-    if (result.status === 'INFEASIBLE_OR_UNBOUNDED') {
+
+    treeBox.appendChild(el('div', { className: 'cl-bound-strip' }, [
+        el('div', { className: 'cl-bound-card' }, [
+            el('span', { className: 'cl-bound-label', text: 'Best LP Bound' }),
+            el('span', { className: 'cl-bound-val', dataset: { mipMetric: 'bestBound' }, text: bestBound !== null && bestBound !== undefined ? fmtNum(bestBound, 3) : '--' })
+        ]),
+        el('div', { className: 'cl-bound-card' }, [
+            el('span', { className: 'cl-bound-label', text: 'Best Whole-Number Plan' }),
+            el('span', { className: 'cl-bound-val', dataset: { mipMetric: 'incumbent' }, text: incumbent !== null && incumbent !== undefined ? fmtNum(incumbent, 3) : 'None yet' })
+        ]),
+        el('div', { className: 'cl-bound-card' }, [
+            el('span', { className: 'cl-bound-label', text: 'Open Branches' }),
+            el('span', { className: 'cl-bound-val', dataset: { mipMetric: 'openNodes' }, text: openNodes !== null && openNodes !== undefined ? String(openNodes) : '--' })
+        ])
+    ]));
+
+    if (showIouCallout) {
         treeBox.appendChild(el('div', { className: 'cl-callout cl-callout-info' }, [
             el('strong', { text: 'Status: INFEASIBLE_OR_UNBOUNDED. ' }),
-            'The LP relaxation is unbounded along a ray, so the integer program cannot have a finite optimum (it is either integer-infeasible or unbounded). Inspect the certificate below for the verified recession ray.'
+            'The LP relaxation is unbounded along a ray, so the integer program cannot have a finite optimum (it is either integer-infeasible or unbounded). Inspect the certificate in the OR-Tools fold for the verified recession ray.'
         ]));
     }
-    treeBox.appendChild(renderMipTree(curStep));
+    treeBox.appendChild(renderMipTree(tree, activeId, isLesson ? lesson.nodeToLessonStep : null, onSeek));
     container.appendChild(treeBox);
 }
 
