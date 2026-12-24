@@ -5,6 +5,7 @@ import { el, svgEl, clear } from './dom.js';
 import { extractPrunedEntries } from './lesson.js';
 import { formatCellCompact, formatCellName, parseAssignVar } from './lesson-cp.js';
 import { renderNurseLessonBoard } from './render-nurse.js';
+import { renderOvenLessonBoard } from './render-oven.js';
 
 // Reconstruct candidate domains and branch assignments up to stepIdx for non-Sudoku CP presets.
 // Never substitutes finalAssignment unless this exact step reached that solution or optimal incumbent.
@@ -1059,6 +1060,12 @@ export function renderCpStage(container, { presetKey, model, result, lesson, tra
                 el('span', { className: 'cl-meta', text: hint })
             ]));
             boardBox.appendChild(renderNurseLessonBoard(lesson, lessonStep));
+        } else if (lesson.lessonKind === 'oven' && lesson.ovenGeom) {
+            boardBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+                'Oven Timeline & Start Choices',
+                el('span', { className: 'cl-meta', text: 'Solid = placed | Dashed = still possible' })
+            ]));
+            boardBox.appendChild(renderOvenLessonBoard(lesson, lessonStep));
         } else if (lesson.geom) {
             boardBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
                 `${lesson.geom.gridSize}x${lesson.geom.gridSize} Sudoku Board`,

@@ -2738,4 +2738,302 @@ details[open] > .cl-step-guide-summary::before {
     .cl-wm-tag {
         font-size: 0.58rem;
     }
+
+    .cl-oven-row {
+        grid-template-columns: 92px minmax(230px, 1fr);
+    }
+
+    .cl-oven-job-name {
+        font-size: 0.76rem;
+    }
+
+    .cl-oven-job-meta {
+        font-size: 0.64rem;
+    }
+
+    .cl-oven-hour-head,
+    .cl-oven-opt-block,
+    .cl-oven-solid-time {
+        font-size: 0.66rem;
+    }
+
+    .cl-oven-solid-name {
+        font-size: 0.72rem;
+    }
+}
+
+/* Oven Scheduling One-Row Timeline & Start Choices */
+.cl-oven-frame {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+
+.cl-oven-timeline {
+    display: grid;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--cl-canvas-bg);
+    min-width: 340px;
+}
+
+.cl-oven-row {
+    display: grid;
+    grid-template-columns: 126px minmax(0, 1fr);
+    border-bottom: 1px solid var(--border-color);
+    align-items: stretch;
+}
+
+.cl-oven-row:last-child {
+    border-bottom: 0;
+}
+
+.cl-oven-ruler-row {
+    background: var(--cl-surface-alt);
+}
+
+.cl-oven-track-row {
+    background: var(--cl-canvas-bg);
+    border-bottom: 2px solid var(--cl-grid-bold);
+}
+
+.cl-oven-job-row.is-conflict {
+    background: var(--cl-cell-conflict);
+}
+
+.cl-oven-row-label {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 8px 10px;
+    border-right: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+    min-width: 0;
+}
+
+.cl-oven-ruler-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+}
+
+.cl-oven-job-row.is-conflict .cl-oven-row-label {
+    background: var(--cl-bad-bg);
+}
+
+.cl-oven-job-name {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.2;
+}
+
+.cl-oven-job-meta {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    line-height: 1.2;
+}
+
+.cl-oven-conflict-tag {
+    display: inline-block;
+    margin-top: 2px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--cl-bad-text);
+}
+
+.cl-oven-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    min-width: 0;
+}
+
+.cl-oven-hour-head {
+    padding: 7px 4px;
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    border-left: 1px solid var(--cl-grid-line);
+}
+
+.cl-oven-hour-head:first-child {
+    border-left: 0;
+}
+
+.cl-oven-hour-head.is-active-hour {
+    background: var(--cl-info-bg);
+    color: var(--cl-info-text);
+}
+
+.cl-oven-hour-head.is-conflict {
+    background: var(--cl-bad-bg);
+    color: var(--cl-bad-text);
+}
+
+.cl-oven-track-grid {
+    position: relative;
+    grid-auto-rows: minmax(46px, auto);
+    padding: 6px 0;
+    row-gap: 4px;
+}
+
+.cl-oven-track-slot {
+    border-left: 1px dashed var(--cl-grid-line);
+    min-height: 46px;
+}
+
+.cl-oven-track-slot:first-child {
+    border-left: 0;
+}
+
+.cl-oven-track-slot.is-conflict {
+    background: var(--cl-bad-bg);
+}
+
+/* Explicit CSS grid placement classes for strict CSP (no inline styles) */
+.cl-oven-start-0 { grid-column-start: 1; }
+.cl-oven-start-1 { grid-column-start: 2; }
+.cl-oven-start-2 { grid-column-start: 3; }
+.cl-oven-start-3 { grid-column-start: 4; }
+.cl-oven-start-4 { grid-column-start: 5; }
+.cl-oven-start-5 { grid-column-start: 6; }
+
+.cl-oven-span-1 { grid-column-end: span 1; }
+.cl-oven-span-2 { grid-column-end: span 2; }
+.cl-oven-span-3 { grid-column-end: span 3; }
+
+.cl-oven-row-1 { grid-row: 1; }
+.cl-oven-row-2 { grid-row: 2; }
+
+.cl-oven-solid-block {
+    z-index: 1;
+    margin: 2px 4px;
+    padding: 5px 6px;
+    border-radius: 7px;
+    border: 2px solid var(--cl-grid-bold);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-width: 0;
+}
+
+.cl-oven-solid-name {
+    font-size: 0.82rem;
+    font-weight: 700;
+    line-height: 1.15;
+}
+
+.cl-oven-solid-time {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1.15;
+}
+
+.cl-oven-solid-block.is-job-info,
+.cl-oven-opt-block.is-chosen.is-job-info {
+    background: var(--cl-info-bg);
+    border-color: var(--cl-info-text);
+    color: var(--cl-info-text);
+}
+
+.cl-oven-solid-block.is-job-warn,
+.cl-oven-opt-block.is-chosen.is-job-warn {
+    background: var(--cl-warn-bg);
+    border-color: var(--cl-warn-text);
+    color: var(--cl-warn-text);
+}
+
+.cl-oven-solid-block.is-job-purple,
+.cl-oven-opt-block.is-chosen.is-job-purple {
+    background: var(--cl-purple-bg);
+    border-color: var(--cl-purple-text);
+    color: var(--cl-purple-text);
+}
+
+.cl-oven-solid-block.is-job-ok,
+.cl-oven-opt-block.is-chosen.is-job-ok {
+    background: var(--cl-ok-bg);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+}
+
+.cl-oven-solid-block.is-cause,
+.cl-oven-opt-block.is-cause {
+    box-shadow: 0 0 0 2px var(--cl-focus);
+}
+
+.cl-oven-solid-block.is-conflict,
+.cl-oven-opt-block.is-conflict {
+    background: var(--cl-bad-bg);
+    border-color: var(--cl-bad-text);
+    color: var(--cl-bad-text);
+}
+
+.cl-oven-opt-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 3px;
+    border-left: 1px solid var(--cl-grid-line);
+    min-height: 38px;
+    min-width: 0;
+}
+
+.cl-oven-opt-cell:first-child {
+    border-left: 0;
+}
+
+.cl-oven-opt-cell.is-unavailable {
+    background: var(--cl-cell-attacked);
+}
+
+.cl-oven-opt-block {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 6px;
+    border-radius: 6px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.2;
+    max-width: 100%;
+}
+
+.cl-oven-opt-block.is-open {
+    background: var(--cl-surface-alt);
+    border: 1.5px dashed var(--cl-grid-bold);
+    color: var(--text-secondary);
+}
+
+.cl-oven-opt-block.is-open.is-restored {
+    background: var(--cl-cell-restored);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+}
+
+.cl-oven-opt-block.is-chosen {
+    border: 2px solid var(--cl-ok-text);
+    font-weight: 700;
+}
+
+.cl-oven-opt-block.is-pruned {
+    background: var(--cl-cell-pruned);
+    border: 1.5px solid var(--cl-warn-text);
+    color: var(--cl-pm-removed);
+    text-decoration: line-through;
+}
+
+.cl-oven-swatch-open {
+    background: var(--cl-surface-alt);
+    border: 1.5px dashed var(--cl-grid-bold);
 }
