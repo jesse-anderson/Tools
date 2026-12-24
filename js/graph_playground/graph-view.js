@@ -115,11 +115,21 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         placeLabels();
     }
 
+    function sizeBadgeBg(g) {
+        const bg = g?.querySelector('.gp-badge-bg');
+        const t = g?.querySelector('.gp-badge');
+        if (!bg || !t) return;
+        const raw = t.getComputedTextLength();
+        const w = (raw > 0 ? Math.ceil(raw) : t.textContent.length * 5.5) + 6;
+        bg.setAttribute('x', (-w / 2).toFixed(1));
+        bg.setAttribute('width', w.toFixed(1));
+    }
+
     /**
-     * Hide a relationship's type label when it would sit on a node name or on a
-     * label already placed, so a crowded drawing stays readable. Node names and
-     * the labels of highlighted relationships are always kept; the type is still
-     * on the tooltip and in the line below the drawing.
+     * Hide a relationship's type label when it would sit on a node name, a wide
+     * badge, or a label already placed, so a crowded drawing stays readable. Node
+     * names and actively highlighted relationships are always kept; the type is
+     * still on the tooltip and in the line below the drawing.
      */
     function placeLabels() {
         if (!labeled) return;
@@ -128,10 +138,19 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const boxOf = (cx, cy, w, h) => [cx - w / 2 - pad, cy - h / 2, cx + w / 2 + pad, cy + h / 2];
         const clash = (a) => boxes.some((b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]);
         // A very large drawing skips the node-name test; there the edges carry no labels anyway.
-        if (drawnNodes.length <= 500) for (const i of drawnNodes) boxes.push(boxOf(at[i][0], at[i][1] + (R + 14) * scale, (nodeW[i] || 0) * scale, 13 * scale));
+        if (drawnNodes.length <= 500) {
+            for (const i of drawnNodes) {
+                const ns = scale * (nodeScales.get(i) ?? 1);
+                boxes.push(boxOf(at[i][0], at[i][1] + (R + 14) * ns, (nodeW[i] || 0) * ns, 13 * ns));
+                const bg = nodeEls[i]?.querySelector('.gp-badge-bg');
+                if (bg) {
+                    boxes.push(boxOf(at[i][0], at[i][1], Number(bg.getAttribute('width')) * ns, Number(bg.getAttribute('height')) * ns));
+                }
+            }
+        }
         const withText = drawnEdges.filter((i) => edgeEls[i]?.text);
         const boxFor = (i) => { const t = edgeEls[i].text; return boxOf(Number(t.getAttribute('x')), Number(t.getAttribute('y')), edgeW[i] || 0, 9); };
-        const lit = (i) => edgeEls[i].g.hasAttribute('data-state');
+        const lit = (i) => { const st = edgeEls[i].g.getAttribute('data-state'); return Boolean(st && st !== 'wait'); };
         for (const i of withText) if (lit(i)) { edgeEls[i].text.style.visibility = ''; boxes.push(boxFor(i)); }
         for (const i of withText) {
             if (lit(i)) continue;
@@ -247,7 +266,9 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         placeLabels();
         // The web font arrives after the first measure, so measure again once it is ready.
         document.fonts?.ready.then(() => {
-            if (!labeled || !edgeEls.length) return;
+            if (!edgeEls.length && !nodeEls.length) return;
+            for (const i of drawnNodes) sizeBadgeBg(nodeEls[i]);
+            if (!labeled) return;
             for (const i of drawnEdges) if (edgeEls[i]?.text) edgeW[i] = edgeEls[i].text.getComputedTextLength();
             for (const i of drawnNodes) { const t = nodeEls[i]?.querySelector('.gp-node-text'); if (t) nodeW[i] = t.getComputedTextLength(); }
             placeLabels();
@@ -278,6 +299,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         for (const e of marked) {
             e.removeAttribute('data-state');
             e.removeAttribute('data-ring');
+            e.querySelector('.gp-badge-bg')?.remove();
             e.querySelector('.gp-badge')?.remove();
             e.querySelector('.gp-ring')?.remove();
         }
@@ -299,7 +321,20 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
                 marked.add(g);
             }
         }
-        for (const [i, n] of badges) if (nodeEls[i]) { el('text', { class: 'gp-badge', y: 5 }, nodeEls[i]).textContent = n; marked.add(nodeEls[i]); }
+        for (const [i, n] of badges) {
+            const g = nodeEls[i];
+            if (!g) continue;
+            const text = String(n);
+            const isPair = text.includes('/');
+            const t = el('text', { class: isPair ? 'gp-badge gp-badge-pair' : 'gp-badge', y: isPair ? 4 : 5 }, g);
+            t.textContent = text;
+            if (isPair) {
+                const bg = el('rect', { class: 'gp-badge-bg', x: -15, y: -7.5, width: 30, height: 15, rx: 6.5 });
+                g.insertBefore(bg, t);
+                sizeBadgeBg(g);
+            }
+            marked.add(g);
+        }
         svg.classList.toggle('gp-dim', dim);
         if (scalesChanged) {
             drawnNodes.forEach(place);

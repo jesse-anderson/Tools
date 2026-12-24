@@ -110,6 +110,15 @@ function legend() {
     }));
 }
 
+function renderLegendItem(item) {
+    if (item.badge) {
+        return make('span', {}, make('span', { className: 'gp-swatch-pill', textContent: item.badge }), item.label);
+    }
+    const sw = make('span', { className: 'gp-swatch' });
+    if (item.state && item.state !== 'plain') sw.dataset.state = item.state;
+    return make('span', {}, sw, item.label);
+}
+
 /** Replace the legend with an algorithm key, or restore the node-label legend when null. */
 function setLegend(spec) {
     if (!spec) { legend(); return; }
@@ -127,11 +136,7 @@ function setLegend(spec) {
         );
         return;
     }
-    $('legend').replaceChildren(...spec.items.map((item) => {
-        const sw = make('span', { className: 'gp-swatch' });
-        if (item.state && item.state !== 'plain') sw.dataset.state = item.state;
-        return make('span', {}, sw, item.label);
-    }));
+    $('legend').replaceChildren(...spec.items.map(renderLegendItem));
 }
 
 /** Names the query can use, as buttons that type them. */

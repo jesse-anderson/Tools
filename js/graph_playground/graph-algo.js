@@ -340,6 +340,15 @@ function groupColorIndex(groupIds, id) {
     return groupIds.get(id);
 }
 
+function tarjanBadges(discOf, lowOf) {
+    const badges = new Map();
+    for (const [n, d] of discOf) {
+        const l = lowOf.get(n);
+        badges.set(n, l !== undefined ? `${d}/${l}` : String(d));
+    }
+    return badges;
+}
+
 /** Build the final result drawing highlight and legend directly from engine rows and trace. */
 export function buildAlgoOverview(result, graph, name) {
     const trace = result.trace;
@@ -644,7 +653,8 @@ export function readAlgoSteps(result, graph, name) {
                 { state: 'ret', label: 'DFS return' },
                 { state: 'path', label: 'Cycle bypass' },
                 { state: 'keep', label: 'No change' },
-                { state: 'no', label: 'Bridge' }
+                { state: 'no', label: 'Bridge' },
+                { badge: 'd/l', label: 'Discovery / low-link' }
             ]
         }
         : algo === 'articulation_points'
@@ -655,10 +665,23 @@ export function readAlgoSteps(result, graph, name) {
                     { state: 'ret', label: 'DFS return' },
                     { state: 'path', label: 'Cycle bypass' },
                     { state: 'keep', label: 'No change' },
-                    { state: 'cut-ring', label: 'Cut node (outer ring)' }
+                    { state: 'cut-ring', label: 'Cut node (outer ring)' },
+                    { badge: 'd/l', label: 'Discovery / low-link' }
                 ]
             }
-            : overview.legend;
+            : algo === 'scc'
+                ? {
+                    kind: 'tarjan',
+                    items: [
+                        { state: 'try', label: 'Current' },
+                        { state: 'ret', label: 'DFS return' },
+                        { state: 'path', label: 'Lowers low-link' },
+                        { state: 'keep', label: 'No change' },
+                        { state: 'g0', label: 'Closed SCC' },
+                        { badge: 'd/l', label: 'Discovery / low-link' }
+                    ]
+                }
+                : overview.legend;
 
     for (let stepIdx = 0; stepIdx < trace.steps.length; stepIdx++) {
         const s = trace.steps[stepIdx];
@@ -721,12 +744,12 @@ export function readAlgoSteps(result, graph, name) {
                 nodes.set(s.node, 'try');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 if (s.via !== undefined) edges.set(s.via, 'try');
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 steps.push({
                     text: `Visit ${who(s.node)} (discovery ${s.value}, low-link ${s.secondary})${s.via !== undefined ? ` via ${graph.edges[s.via]?.type ?? 'relationship'}` : ''}.`,
                     focus: [s.node],
                     mark: { nodes, edges, badges, dim: true },
-                    legend: overview.legend
+                    legend: tarjanStepLegend
                 });
             } else if (s.kind === 'relax') {
                 const lowered = s.lowered !== false;
@@ -739,14 +762,14 @@ export function readAlgoSteps(result, graph, name) {
                 else if (!fixedGroupOf.has(s.to)) nodes.set(s.to, 'keep');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 edges.set(s.edge, lowered ? 'try' : 'keep');
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 steps.push({
                     text: lowered
                         ? `Link from ${who(s.from)} to ${who(s.to)} lowers ${who(s.from)}'s low-link to ${s.value}.`
                         : tarjanNoChangeText(s),
                     focus: [s.from, s.to],
                     mark: { nodes, edges, badges, dim: true },
-                    legend: overview.legend
+                    legend: tarjanStepLegend
                 });
             } else if (s.kind === 'return') {
                 const prevLow = lowOf.get(s.parent);
@@ -761,12 +784,12 @@ export function readAlgoSteps(result, graph, name) {
                 nodes.set(s.parent, 'try');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 edges.set(s.edge, 'ret');
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 steps.push({
                     text: `Back at ${pName} from ${cName}: ${pName}'s low-link ${lowVerb} ${s.parentLow}.`,
                     focus: [s.parent, s.child],
                     mark: { nodes, edges, badges, dim: true },
-                    legend: overview.legend
+                    legend: tarjanStepLegend
                 });
             } else if (s.kind === 'mark') {
                 const idx = groupColorIndex(groupIds, s.group ?? groupIds.size);
@@ -775,14 +798,14 @@ export function readAlgoSteps(result, graph, name) {
                 for (const n of discOf.keys()) if (!fixedGroupOf.has(n)) nodes.set(n, 'wait');
                 for (const [n, g] of fixedGroupOf) nodes.set(n, GROUP_STATES[g % GROUP_STATES.length]);
                 const edges = intraGroupEdges(graph, fixedGroupOf, trace.meta);
-                const badges = new Map([...fixedGroupOf].map(([n, g]) => [n, String(g + 1)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 const names = (s.nodes ?? []).slice(0, 4).map(who).join(', ');
                 const extra = (s.nodes ?? []).length > 4 ? ` and ${(s.nodes ?? []).length - 4} more` : '';
                 steps.push({
                     text: `Strongly connected component ${idx + 1} closes with ${plural((s.nodes ?? []).length, 'node')}: ${names}${extra}.`,
                     focus: (s.nodes ?? []).slice(0, 12),
                     mark: { nodes, edges, badges, dim: true },
-                    legend: overview.legend
+                    legend: tarjanStepLegend
                 });
             }
             continue;
@@ -840,7 +863,7 @@ export function readAlgoSteps(result, graph, name) {
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 for (const b of foundBridges) edges.set(b, 'no');
                 if (s.via !== undefined && !foundBridges.has(s.via)) edges.set(s.via, 'try');
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 steps.push({
                     text: `Visit ${who(s.node)} (discovery ${s.value}, low-link ${s.secondary})${s.via !== undefined ? ` along ${graph.edges[s.via]?.type ?? 'relationship'}` : ''}.`,
                     focus: [s.node],
@@ -856,7 +879,7 @@ export function readAlgoSteps(result, graph, name) {
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 for (const b of foundBridges) edges.set(b, 'no');
                 edges.set(s.edge, lowered ? 'path' : 'keep');
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 steps.push({
                     text: lowered
                         ? `Alternate route from ${who(s.from)} to ${who(s.to)} lowers ${who(s.from)}'s low-link to ${s.value} (cycle bypass found).`
@@ -904,7 +927,7 @@ export function readAlgoSteps(result, graph, name) {
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 for (const b of foundBridges) edges.set(b, 'no');
                 if (!isBridgeReturn) edges.set(s.edge, 'ret');
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
 
                 let text;
                 if (s.verdict === 'bridge') {
@@ -942,7 +965,7 @@ export function readAlgoSteps(result, graph, name) {
                 for (const n of s.nodes ?? []) nodes.set(n, 'try');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 for (const b of foundBridges) edges.set(b, 'no');
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 steps.push({
                     text: `Bridge found: removing ${edgePair((s.edges ?? [])[0])} splits its component in two.`,
                     focus: s.nodes ?? [],
@@ -953,7 +976,7 @@ export function readAlgoSteps(result, graph, name) {
                 for (const n of s.nodes ?? []) foundAPs.add(n);
                 const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
-                const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
+                const badges = tarjanBadges(discOf, lowOf);
                 steps.push({
                     text: `Cut node found: removing ${who((s.nodes ?? [])[0])} splits its component.`,
                     focus: s.nodes ?? [],
