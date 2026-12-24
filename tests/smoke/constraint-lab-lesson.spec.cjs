@@ -83,8 +83,9 @@ test('opens lesson-first on Starter 9x9 with folds closed, pairwise default, and
     index: window.ConstraintLab.player.index,
     caption: document.getElementById('traceCaptionText').textContent
   }));
-  expect(firstForcedStep.caption).toContain('Column 5');
-  expect(firstForcedStep.caption).toContain('row 5, column 5 to 5');
+  expect(firstForcedStep.caption).toContain('Column 5 already has 1, 2, 6, 7, 8, and 9');
+  expect(firstForcedStep.caption).toContain('3 and 4 were already ruled out');
+  expect(firstForcedStep.caption).toContain('row 5, column 5 must be 5');
 
   await page.locator('#btnJumpForced').click();
   await expect(page.locator('#traceStepKind')).toHaveText('Forced');
@@ -287,6 +288,7 @@ test('every propagate step names exactly one group, names every changed cell, an
       const missingCells = [];
       const bundledPhrases = [];
       const missingRegions = [];
+      const missingEarlierAck = [];
 
       for (let i = 0; i < lesson.steps.length; i++) {
         const st = lesson.steps[i];
@@ -309,6 +311,24 @@ test('every propagate step names exactly one group, names every changed cell, an
         if (!st.regionCells || st.regionCells.length === 0) {
           missingRegions.push(i);
         }
+        if (st.kind === 'forced') {
+          const prev = lesson.steps[i - 1];
+          const fixedSet = new Set();
+          for (const vn of st.regionCells) {
+            const d = prev.domains.get(vn);
+            if (d && d.size === 1) fixedSet.add([...d][0]);
+          }
+          const needsAck = st.newlyForced.some((nf) => {
+            const prunedNow = st.prunedByCell.get(nf.cell) || [];
+            for (let d = 1; d <= lesson.geom.gridSize; d++) {
+              if (d !== nf.value && !fixedSet.has(d) && !prunedNow.includes(d)) return true;
+            }
+            return false;
+          });
+          if (needsAck && !st.sentence.includes('already ruled out')) {
+            missingEarlierAck.push({ i, sentence: st.sentence });
+          }
+        }
       }
 
       results.push({
@@ -317,7 +337,8 @@ test('every propagate step names exactly one group, names every changed cell, an
         groupViolations,
         missingCells,
         bundledPhrases,
-        missingRegions
+        missingRegions,
+        missingEarlierAck
       });
     }
 
@@ -341,6 +362,7 @@ test('every propagate step names exactly one group, names every changed cell, an
     expect(r.missingCells, `${r.name} unnamed changed cells`).toEqual([]);
     expect(r.bundledPhrases, `${r.name} bundled phrases`).toEqual([]);
     expect(r.missingRegions, `${r.name} missing region highlight`).toEqual([]);
+    expect(r.missingEarlierAck, `${r.name} missing earlier-eliminated wording`).toEqual([]);
   }
   expect(audit.withNoOpsLen).toBe(audit.baseLen);
 });
@@ -471,4 +493,180 @@ test('CP lesson clears WCAG AA contrast in both themes and fits 390 px with no o
   expect(gridBox).not.toBeNull();
   expect(gridBox.x).toBeGreaterThanOrEqual(0);
   expect(gridBox.x + gridBox.width).toBeLessThanOrEqual(391);
+});
+
+test('cut-off traces never show finalAssignment early, and Inkala finishes under Regin while pairwise cuts off honestly', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  // Small traceBudget check across N-Queens, Worker Assignment, and Sudoku:
+  // no recorded step or terminal trace-limit step may substitute finalAssignment.
+  const cutoffAudit = await page.evaluate(async () => {
+    const nqBuilt = await window.ConstraintLab.engine.buildNQueensCp(8);
+    const nqCut = await window.ConstraintLab.engine.solveCp(nqBuilt.json, {
+      allDifferentMode: 'pairwise',
+      varOrdering: 'firstFail',
+      valOrdering: 'minValue',
+      traceBudget: 25
+    });
+    const nqDisplay = window.ConstraintLab.buildCpTraceForPlayer(nqCut);
+    const nqFinalSteps = [];
+    for (let i = 0; i < nqDisplay.steps.length; i++) {
+      const st = window.ConstraintLab.reconstructCpState(
+        nqBuilt.model,
+        nqDisplay.steps,
+        i,
+        nqCut.solution?.assignment || null,
+        nqCut.solution?.objective ?? null
+      );
+      if (st.finalAssignment !== null) nqFinalSteps.push(i);
+    }
+
+    const waBuilt = await window.ConstraintLab.engine.buildWorkerAssignmentCp();
+    const waCut = await window.ConstraintLab.engine.solveCp(waBuilt.json, {
+      allDifferentMode: 'pairwise',
+      varOrdering: 'firstFail',
+      valOrdering: 'minValue',
+      traceBudget: 20
+    });
+    const waDisplay = window.ConstraintLab.buildCpTraceForPlayer(waCut);
+    const waFinalSteps = [];
+    for (let i = 0; i < waDisplay.steps.length; i++) {
+      const st = window.ConstraintLab.reconstructCpState(
+        waBuilt.model,
+        waDisplay.steps,
+        i,
+        waCut.solution?.assignment || null,
+        waCut.solution?.objective ?? null
+      );
+      if (st.finalAssignment !== null) waFinalSteps.push(i);
+    }
+
+    // Full Worker Assignment trace: earlier incumbents (26, 22, 20, 14) must not show optimal 13.
+    const waFull = await window.ConstraintLab.engine.solveCp(waBuilt.json, {
+      allDifferentMode: 'pairwise',
+      varOrdering: 'firstFail',
+      valOrdering: 'minValue',
+      traceBudget: 1200
+    });
+    const waEarlyFinalOnIncumbent = [];
+    let waOptimalHit = false;
+    for (let i = 0; i < waFull.trace.steps.length; i++) {
+      const raw = waFull.trace.steps[i];
+      const st = window.ConstraintLab.reconstructCpState(
+        waBuilt.model,
+        waFull.trace.steps,
+        i,
+        waFull.solution?.assignment || null,
+        waFull.solution?.objective ?? null
+      );
+      if (raw.kind === 'incumbent' && raw.payload.value !== waFull.solution.objective && st.finalAssignment !== null) {
+        waEarlyFinalOnIncumbent.push({ i, value: raw.payload.value });
+      }
+      if (raw.kind === 'incumbent' && raw.payload.value === waFull.solution.objective && st.finalAssignment !== null) {
+        waOptimalHit = true;
+      }
+    }
+
+    return {
+      nqTruncated: nqCut.trace.truncated,
+      nqLastKind: nqDisplay.steps[nqDisplay.steps.length - 1]?.kind,
+      nqLastNote: nqDisplay.steps[nqDisplay.steps.length - 1]?.note,
+      nqFinalSteps,
+      waTruncated: waCut.trace.truncated,
+      waLastKind: waDisplay.steps[waDisplay.steps.length - 1]?.kind,
+      waLastNote: waDisplay.steps[waDisplay.steps.length - 1]?.note,
+      waFinalSteps,
+      waEarlyFinalOnIncumbent,
+      waOptimalHit
+    };
+  });
+
+  expect(cutoffAudit.nqTruncated).toBe(true);
+  expect(cutoffAudit.nqLastKind).toBe('truncated');
+  expect(cutoffAudit.nqLastNote).toContain('Trace budget reached');
+  expect(cutoffAudit.nqFinalSteps).toEqual([]);
+
+  expect(cutoffAudit.waTruncated).toBe(true);
+  expect(cutoffAudit.waLastKind).toBe('truncated');
+  expect(cutoffAudit.waLastNote).toContain('Trace budget reached');
+  expect(cutoffAudit.waFinalSteps).toEqual([]);
+  expect(cutoffAudit.waEarlyFinalOnIncumbent).toEqual([]);
+  expect(cutoffAudit.waOptimalHit).toBe(true);
+
+  // Live UI verification of a cut-off N-Queens trace (8-Queens Find All hits 150-step budget):
+  // ends on a Trace limit step and does not paint all 8 final queens onto the board.
+  await page.locator('#foldUnderHood > summary').click();
+  await page.locator('#cpPresetSelect').selectOption('nqueens');
+  await page.locator('#cpNQueensN').fill('8');
+  await page.locator('#cpNQueensN').dispatchEvent('change');
+  await page.locator('#cpFindAll').check();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().result?.trace?.truncated ?? false),
+    { timeout: 15_000 }
+  ).toBe(true);
+  await expect(page.locator('#traceStepKind')).toHaveText('Trace limit');
+  await expect(page.locator('#traceCaptionText')).toContainText('Trace budget reached');
+  const placedOnCutoff = await page.locator('#visualStage svg text[data-queen-row]').count();
+  expect(placedOnCutoff).toBeLessThan(8);
+  await page.locator('#cpFindAll').uncheck();
+
+  // Inkala 2012 under pairwise stays honestly cut off at Trace budget reached.
+  await page.locator('#cpAllDiffMode').selectOption('pairwise');
+  await page.locator('#cpLessonPicker button[data-cp-preset="sudoku_inkala"]').click();
+  await expect.poll(
+    () => page.evaluate(() => ({
+      name: window.ConstraintLab.getState().model?.name,
+      truncated: window.ConstraintLab.getState().result?.trace?.truncated
+    })),
+    { timeout: 20_000 }
+  ).toEqual({ name: '9x9 Sudoku - Inkala 2012 (CP)', truncated: true });
+
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Trace limit');
+  await expect(page.locator('#traceCaptionText')).toContainText('Trace budget reached');
+  const pairwiseFilled = await page.locator('#visualStage .cl-sudoku-cell .cl-sudoku-val').count();
+  expect(pairwiseFilled).toBeLessThan(81);
+
+  // Switching Inkala 2012 to Regin's rule finishes the full trace without truncation.
+  await page.locator('#cpAllDiffMode').selectOption('globalRegin');
+  await expect.poll(
+    () => page.evaluate(() => ({
+      truncated: window.ConstraintLab.getState().result?.trace?.truncated,
+      lastKind: window.ConstraintLab.getState().lesson?.steps?.at(-1)?.kind
+    })),
+    { timeout: 20_000 }
+  ).toEqual({ truncated: false, lastKind: 'solution' });
+
+  await page.locator('#btnStepEnd').click();
+  await expect(page.locator('#traceStepKind')).toHaveText('Solved');
+  const inkalaAudit = await page.evaluate(async () => {
+    const givens = await window.ConstraintLab.engine.inkala2012SudokuGivens();
+    const digits = Array.from(document.querySelectorAll('#visualStage .cl-sudoku-cell .cl-sudoku-val'))
+      .map((el) => Number(el.textContent.trim()));
+    return { givens, digits };
+  });
+  expect(inkalaAudit.digits).toHaveLength(81);
+  for (let i = 0; i < 81; i++) {
+    const ch = inkalaAudit.givens[i];
+    if (ch >= '1' && ch <= '9') {
+      expect(inkalaAudit.digits[i]).toBe(Number(ch));
+    }
+  }
+  for (let i = 0; i < 9; i++) {
+    const row = inkalaAudit.digits.slice(i * 9, i * 9 + 9).sort((a, b) => a - b);
+    const col = Array.from({ length: 9 }, (_, r) => inkalaAudit.digits[r * 9 + i]).sort((a, b) => a - b);
+    expect(row).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(col).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  }
+  for (let br = 0; br < 3; br++) {
+    for (let bc = 0; bc < 3; bc++) {
+      const box = [];
+      for (let dr = 0; dr < 3; dr++) {
+        for (let dc = 0; dc < 3; dc++) {
+          box.push(inkalaAudit.digits[(br * 3 + dr) * 9 + (bc * 3 + dc)]);
+        }
+      }
+      expect(box.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    }
+  }
 });
