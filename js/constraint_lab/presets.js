@@ -104,6 +104,257 @@ export function buildMini4x4SudokuCp(givens = MINI_4X4_GIVENS) {
     return { model, json: JSON.stringify(model) };
 }
 
+// Fixed shift request table for the 7-day Week with Requests preset (20 requests, 3 conflict pairs).
+// Two nurses also request two shifts on the same day, creating trade-offs between 15, 16, and 17 met.
+export const NURSE_WEEK_REQUESTS = [
+    ['ana', 'mon', 'morning'],
+    ['ben', 'mon', 'morning'],
+    ['ana', 'mon', 'evening'],
+    ['chen', 'mon', 'night'],
+    ['dana', 'tue', 'morning'],
+    ['eli', 'tue', 'morning'],
+    ['dana', 'tue', 'evening'],
+    ['ben', 'tue', 'night'],
+    ['chen', 'wed', 'morning'],
+    ['eli', 'wed', 'evening'],
+    ['ana', 'wed', 'night'],
+    ['dana', 'thu', 'morning'],
+    ['ben', 'thu', 'evening'],
+    ['chen', 'thu', 'night'],
+    ['eli', 'fri', 'morning'],
+    ['ana', 'fri', 'evening'],
+    ['ben', 'fri', 'evening'],
+    ['dana', 'sat', 'morning'],
+    ['chen', 'sat', 'evening'],
+    ['eli', 'sun', 'morning']
+];
+
+export const NURSE_PRESETS = {
+    basic: {
+        key: 'basic',
+        label: 'Basic roster (4 nurses, 3 days)',
+        defaultValOrdering: 'minValue'
+    },
+    requests: {
+        key: 'requests',
+        label: 'Week with requests (5 nurses, 7 days)',
+        defaultValOrdering: 'maxValue'
+    },
+    float: {
+        key: 'float',
+        label: 'Float nurse (ICU + ER)',
+        defaultValOrdering: 'minValue'
+    },
+    sick_call: {
+        key: 'sick_call',
+        label: 'Sick call (Raj out)',
+        defaultValOrdering: 'minValue'
+    }
+};
+
+// Build a Nurse Scheduling CP model JSON compatible with solveCpJson and exportCpOrtools.
+export function buildNurseSchedulingCp(scenarioKey = 'basic', { floatAvailable = false } = {}) {
+    if (scenarioKey === 'requests') {
+        const nurses = ['ana', 'ben', 'chen', 'dana', 'eli'];
+        const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+        const shifts = ['morning', 'evening', 'night'];
+        const reqSet = new Set(NURSE_WEEK_REQUESTS.map(([n, d, s]) => `work_${n}_${d}_${s}`));
+
+        // Place requested variables first so First-Fail tie-breaking explores request trade-offs directly.
+        const allVars = [];
+        for (const d of days) {
+            for (const s of shifts) {
+                for (const n of nurses) {
+                    allVars.push({ name: `work_${n}_${d}_${s}`, min: 0, max: 1, isBool: true });
+                }
+            }
+        }
+        const variables = [
+            ...allVars.filter((v) => reqSet.has(v.name)),
+            ...allVars.filter((v) => !reqSet.has(v.name))
+        ];
+
+        const constraints = [];
+        for (const d of days) {
+            for (const s of shifts) {
+                constraints.push({
+                    type: 'exactlyOne',
+                    literals: nurses.map((n) => ({ var: `work_${n}_${d}_${s}`, negated: false }))
+                });
+            }
+        }
+        for (const n of nurses) {
+            for (const d of days) {
+                constraints.push({
+                    type: 'atMostOne',
+                    literals: shifts.map((s) => ({ var: `work_${n}_${d}_${s}`, negated: false }))
+                });
+            }
+        }
+        for (const n of nurses) {
+            const terms = [];
+            for (const d of days) {
+                for (const s of shifts) {
+                    terms.push({ var: `work_${n}_${d}_${s}`, coeff: 1 });
+                }
+            }
+            constraints.push({ type: 'linear', terms, lb: 4, ub: 5 });
+        }
+
+        const objective = {
+            sense: 'maximize',
+            terms: NURSE_WEEK_REQUESTS.map(([n, d, s]) => ({ var: `work_${n}_${d}_${s}`, coeff: 1 })),
+            constant: 0
+        };
+        const model = {
+            name: 'Nurse Scheduling: Week with Requests',
+            variables,
+            constraints,
+            objective
+        };
+        return {
+            model,
+            json: JSON.stringify(model),
+            english: 'Schedule 5 nurses (Ana, Ben, Chen, Dana, Eli) across 7 days and 3 shifts (morning, evening, night) with one nurse per shift, at most one shift per day, 4 to 5 shifts per nurse, maximizing 20 shift requests.'
+        };
+    }
+
+    if (scenarioKey === 'float' || scenarioKey === 'sick_call') {
+        const isSickCall = scenarioKey === 'sick_call';
+        const useFloat = isSickCall ? Boolean(floatAvailable) : true;
+        const days = ['day1', 'day2', 'day3'];
+        const shifts = ['day', 'night'];
+        const deptNurses = {
+            icu: useFloat ? ['ana', 'raj', 'dana'] : ['ana', 'raj'],
+            er: useFloat ? ['ben', 'kim', 'dana'] : ['ben', 'kim']
+        };
+        const allNurses = useFloat ? ['ana', 'raj', 'ben', 'kim', 'dana'] : ['ana', 'raj', 'ben', 'kim'];
+
+        const variables = [];
+        for (const dept of ['icu', 'er']) {
+            for (const n of deptNurses[dept]) {
+                for (const d of days) {
+                    for (const s of shifts) {
+                        const isOut = isSickCall && n === 'raj';
+                        variables.push({
+                            name: `work_${n}_${dept}_${d}_${s}`,
+                            min: 0,
+                            max: isOut ? 0 : 1,
+                            isBool: true
+                        });
+                    }
+                }
+            }
+        }
+
+        // Order day-by-day (day shifts, daily at-most-one, night shifts) so sick-call propagation
+        // detects an uncovered night shift immediately after forcing the sole nurse onto the day shift.
+        const constraints = [];
+        for (const d of days) {
+            for (const dept of ['icu', 'er']) {
+                constraints.push({
+                    type: 'exactlyOne',
+                    literals: deptNurses[dept].map((n) => ({ var: `work_${n}_${dept}_${d}_day`, negated: false }))
+                });
+            }
+            for (const n of allNurses) {
+                const lits = [];
+                for (const dept of ['icu', 'er']) {
+                    if (!deptNurses[dept].includes(n)) continue;
+                    for (const s of shifts) {
+                        lits.push({ var: `work_${n}_${dept}_${d}_${s}`, negated: false });
+                    }
+                }
+                constraints.push({ type: 'atMostOne', literals: lits });
+            }
+            for (const dept of ['icu', 'er']) {
+                constraints.push({
+                    type: 'exactlyOne',
+                    literals: deptNurses[dept].map((n) => ({ var: `work_${n}_${dept}_${d}_night`, negated: false }))
+                });
+            }
+        }
+        if (useFloat) {
+            const erTerms = [];
+            for (const d of days) {
+                for (const s of shifts) {
+                    erTerms.push({ var: `work_dana_er_${d}_${s}`, coeff: 1 });
+                }
+            }
+            constraints.push({ type: 'linear', terms: erTerms, lb: 0, ub: 2 });
+        }
+        for (const n of allNurses) {
+            if (isSickCall && n === 'raj') continue;
+            const terms = [];
+            for (const dept of ['icu', 'er']) {
+                if (!deptNurses[dept].includes(n)) continue;
+                for (const d of days) {
+                    for (const s of shifts) {
+                        terms.push({ var: `work_${n}_${dept}_${d}_${s}`, coeff: 1 });
+                    }
+                }
+            }
+            constraints.push({ type: 'linear', terms, lb: 2, ub: 3 });
+        }
+
+        const name = isSickCall
+            ? (useFloat ? 'Nurse Scheduling: Sick Call (Float On)' : 'Nurse Scheduling: Sick Call (Float Off)')
+            : 'Nurse Scheduling: Float Nurse (ICU & ER)';
+        const english = isSickCall
+            ? (useFloat
+                ? 'Raj is out sick from ICU across all 3 days, with float nurse Dana available to cover ICU or ER (at most 2 ER shifts). Each department needs 1 nurse per day and night shift, and every active nurse works 2 to 3 shifts with at most one shift a day.'
+                : 'Raj is out sick from ICU across all 3 days, and float nurse Dana is unavailable. Each department needs 1 nurse per day and night shift with at most one shift a day, leaving ICU short-staffed.')
+            : 'Schedule ICU nurses (Ana, Raj), ER nurses (Ben, Kim), and float nurse Dana across 3 days (day and night shifts). Each department needs 1 nurse per shift, every nurse works 2 to 3 shifts and at most one shift a day, and Dana takes at most 2 ER shifts.';
+        const model = { name, variables, constraints };
+        return { model, json: JSON.stringify(model), english };
+    }
+
+    // Default: Basic roster (OR-Tools docs example: 4 nurses, 3 days, 3 shifts, 2 to 3 shifts each).
+    const nurses = ['ana', 'ben', 'chen', 'dana'];
+    const days = ['day1', 'day2', 'day3'];
+    const shifts = ['morning', 'evening', 'night'];
+    const variables = [];
+    for (const n of nurses) {
+        for (const d of days) {
+            for (const s of shifts) {
+                variables.push({ name: `work_${n}_${d}_${s}`, min: 0, max: 1, isBool: true });
+            }
+        }
+    }
+    const constraints = [];
+    for (const d of days) {
+        for (const s of shifts) {
+            constraints.push({
+                type: 'exactlyOne',
+                literals: nurses.map((n) => ({ var: `work_${n}_${d}_${s}`, negated: false }))
+            });
+        }
+    }
+    for (const n of nurses) {
+        for (const d of days) {
+            constraints.push({
+                type: 'atMostOne',
+                literals: shifts.map((s) => ({ var: `work_${n}_${d}_${s}`, negated: false }))
+            });
+        }
+    }
+    for (const n of nurses) {
+        const terms = [];
+        for (const d of days) {
+            for (const s of shifts) {
+                terms.push({ var: `work_${n}_${d}_${s}`, coeff: 1 });
+            }
+        }
+        constraints.push({ type: 'linear', terms, lb: 2, ub: 3 });
+    }
+    const model = { name: 'Nurse Scheduling: Basic Roster', variables, constraints };
+    return {
+        model,
+        json: JSON.stringify(model),
+        english: 'Schedule 4 nurses (Ana, Ben, Chen, Dana) across 3 days and 3 shifts (morning, evening, night): one nurse per shift, at most one shift a day, and 2 or 3 shifts per nurse.'
+    };
+}
+
 export const PROBLEM_MAP = [
     {
         mode: 'cp',
@@ -111,6 +362,14 @@ export const PROBLEM_MAP = [
         paradigm: 'Constraint Programming (CP)',
         example: 'Sudoku, N-Queens, assigning workers to tasks',
         output: 'A valid answer plus a check that every rule holds (or the cheapest valid answer)'
+    },
+    {
+        mode: 'cp',
+        cpPreset: 'nurse_scheduling',
+        shape: 'Scheduling people onto shifts under coverage, fairness, and preference rules',
+        paradigm: 'Scheduling (CP)',
+        example: 'Nurse rostering, shift requests, float-nurse coverage, sick calls',
+        output: 'A valid roster meeting every rule (or maximizing requests met), or proof a shift cannot be covered'
     },
     {
         mode: 'sat',
@@ -164,6 +423,13 @@ export const MODE_EXERCISES = {
             change: 'Load Worker Task Assignment and step through incumbent updates.',
             watch: 'Watch the incumbent cost tighten from the first feasible assignment down to the optimal cost of 13.',
             action: { mode: 'cp', preset: 'worker_assignment' }
+        },
+        {
+            id: 'cp-nurse-sickcall',
+            title: 'Float coverage during an ICU sick call',
+            change: 'Load Nurse Scheduling (Sick call) and toggle Float nurse available off vs on.',
+            watch: 'Watch propagation prove ICU night on Day 1 impossible without a float nurse, then solve when Dana covers ICU.',
+            action: { mode: 'cp', preset: 'nurse_scheduling', nurseScenario: 'sick_call', floatAvailable: false }
         }
     ],
     sat: [
