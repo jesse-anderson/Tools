@@ -150,6 +150,13 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-lp-preset="lp_unbounded" aria-pressed="false">Unbounded LP (Ray)</button>
                         <button type="button" class="cl-pick-btn" data-lp-preset="mip_iou" aria-pressed="false">MIP Unbounded Relaxation</button>
                     </div>
+
+                    <div class="cl-puzzle-picker" id="flowsLessonPicker" role="group" aria-label="Choose a network flow problem" hidden>
+                        <button type="button" class="cl-pick-btn active" data-flow-preset="maxflow_clrs" aria-pressed="true">Max Flow &amp; Min Cut (CLRS, flow = 23)</button>
+                        <button type="button" class="cl-pick-btn" data-flow-preset="bipartite" aria-pressed="false">Bipartite Matching (5x5, Konig = 4)</button>
+                        <button type="button" class="cl-pick-btn" data-flow-preset="min_cost_flow" aria-pressed="false">Min-Cost Flow (5-node, cost = 150)</button>
+                        <button type="button" class="cl-pick-btn" data-flow-preset="linear_assignment" aria-pressed="false">Worker Assignment Flow (cost = 265)</button>
+                    </div>
                 </section>
 
                 <!-- Step Player & Plain-English Deduction Bar -->

@@ -19,6 +19,7 @@ import { buildCpLesson, buildSudokuLesson, buildNQueensLesson, buildWorkerLesson
 import { buildSatLesson } from './lesson-sat.js';
 import { buildColoringLesson } from './lesson-coloring.js';
 import { buildLpMipLesson, buildLpLesson, buildMipLesson } from './lesson-lpmip.js';
+import { buildFlowsLesson } from './lesson-flows.js';
 import { renderCpStage, renderCpComparison, reconstructCpState } from './render-cp.js';
 import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
@@ -353,12 +354,15 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     else if (lesson.lessonKind === 'sat') forcedBtn.textContent = 'Jump to next forced literal';
     else if (lesson.lessonKind === 'coloring') forcedBtn.textContent = 'Jump to next new color';
     else if (lesson.lessonKind === 'lp') forcedBtn.textContent = 'Jump to next pivot';
+    else if (lesson.lessonKind === 'flows') forcedBtn.textContent = 'Jump to next path';
     else forcedBtn.textContent = 'Jump to next forced cell';
 
     $('btnJumpBound').textContent = lesson.lessonKind === 'mip' ? 'Jump to next cut branch' : 'Jump to cost bound';
     guessBtn.textContent = lesson.lessonKind === 'coloring'
         ? 'Jump to valid k'
-        : (lesson.lessonKind === 'mip' ? 'Jump to branch' : 'Jump to guess');
+        : (lesson.lessonKind === 'mip'
+            ? 'Jump to branch'
+            : (lesson.lessonKind === 'flows' ? 'Jump to min cut' : 'Jump to guess'));
     conflictBtn.textContent = lesson.lessonKind === 'sat'
         ? 'Jump to conflict'
         : (lesson.lessonKind === 'coloring' ? 'Jump to failed k' : 'Jump to dead end');
@@ -366,7 +370,9 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
 
     const forcedMatch = lesson.lessonKind === 'coloring'
         ? (s) => Boolean(s.opensNewColor)
-        : (lesson.lessonKind === 'lp' ? (s) => s.kind === 'pivot' : (s) => s.kind === 'forced');
+        : (lesson.lessonKind === 'lp'
+            ? (s) => s.kind === 'pivot'
+            : (lesson.lessonKind === 'flows' ? (s) => s.kind === 'augment' : (s) => s.kind === 'forced'));
     const hasForced = lesson.steps.some(forcedMatch);
     const nextForcedIdx = lesson.steps.findIndex((s, i) => i > currentIdx && forcedMatch(s));
     let anyVisible = false;
@@ -401,7 +407,7 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     }
 
     const targets = [
-        { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess' || s.kind === 'try_k') },
+        { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess' || s.kind === 'try_k' || s.kind === 'min_cut') },
         { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict') },
         { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn') }
     ];
@@ -463,6 +469,26 @@ function syncLpMipLessonPicker(presetKey) {
         } else {
             $('lessonHeading').textContent = 'How the Simplex Method Walks Corner to Corner';
             $('lessonLead').textContent = 'Every basic feasible solution is a corner of the feasible region. Step forward to watch each pivot bring in a variable with positive reduced cost, run the ratio test to see which constraint runs out first, and slide the objective line toward the optimum.';
+        }
+    }
+}
+
+function syncFlowsLessonPicker(presetKey) {
+    document.querySelectorAll('#flowsLessonPicker .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.flowPreset === presetKey;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (state.mode === 'flows') {
+        if (presetKey === 'min_cost_flow' || presetKey === 'linear_assignment') {
+            $('lessonHeading').textContent = 'How Successive Shortest Paths Minimize Flow Cost';
+            $('lessonLead').textContent = 'Each round finds the cheapest residual path from supply to demand and pushes as much flow as the tightest arc or remaining demand allows. Node potentials stay in sync to certify optimality when all supply is shipped.';
+        } else if (presetKey === 'bipartite') {
+            $('lessonHeading').textContent = 'How Augmenting Paths Find a Maximum Matching';
+            $('lessonLead').textContent = 'Bipartite matching reduces to unit-capacity max flow from S to T. Step forward to watch augmenting paths pair nodes and reroute earlier pairs until no path remains, exposing a matching-size vertex cover.';
+        } else {
+            $('lessonHeading').textContent = 'How Augmenting Paths Reach Max Flow and Min Cut';
+            $('lessonLead').textContent = 'Each step finds a path with spare residual capacity from source to sink, pushes flow up to the tightest arc, and saturates bottlenecks. When no residual path remains, the reachable nodes form the minimum cut.';
         }
     }
 }
@@ -594,6 +620,10 @@ function renderActiveStage(stepIdx) {
         visualTitle = state.currentLesson.lessonKind === 'mip'
             ? 'Branch-and-Bound Tree & Bounds'
             : (state.currentLesson.isTwoVar ? 'Feasible Region & Simplex Tableau' : 'Simplex Tableau');
+    } else if (state.mode === 'flows' && state.currentLesson?.isLesson) {
+        visualTitle = state.flowViewMode === 'residual' && $('flowPresetSelect').value !== 'linear_assignment'
+            ? 'Residual Network & Augmenting Paths'
+            : 'Flow Network, Bottlenecks & Cut';
     }
     $('visualHeading').textContent = visualTitle;
 
@@ -648,8 +678,16 @@ function renderActiveStage(stepIdx) {
             presetKey: $('flowPresetSelect').value,
             model: state.currentModel,
             result: res,
+            lesson: state.currentLesson,
             stepIdx,
-            flowViewMode: state.flowViewMode
+            flowViewMode: state.flowViewMode,
+            onToggleFlowView: (mode) => {
+                state.flowViewMode = mode;
+                document.querySelectorAll('[data-flow-view]').forEach((b) => {
+                    b.classList.toggle('active', b.dataset.flowView === mode);
+                });
+                renderActiveStage(player.index);
+            }
         });
     }
 }
@@ -1323,9 +1361,23 @@ async function solveLpMipMode() {
     loadLpMipResultIntoPlayer(model, res);
 }
 
+function loadFlowsResultIntoPlayer(model, res, presetKey) {
+    const lesson = buildFlowsLesson(model, res, { presetKey });
+    if (lesson) {
+        state.currentLesson = lesson;
+        updateLessonJumpButtons(lesson, 0);
+        player.load(lesson, false);
+        return;
+    }
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
+    player.load(res.trace, true);
+}
+
 async function solveFlowsMode() {
     const seq = ++state.solveSeq;
     const preset = $('flowPresetSelect').value;
+    syncFlowsLessonPicker(preset);
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
     setSecondary(null);
 
@@ -1391,14 +1443,12 @@ async function solveFlowsMode() {
     if (seq !== state.solveSeq) return;
     state.currentModel = model;
     state.currentResult = res;
-    state.currentLesson = null;
-    updateLessonJumpButtons(null);
 
     renderModelSummary({ english, variables: varsDesc, constraints: consDesc, objective: objDesc });
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
-    player.load(res.trace, true);
+    loadFlowsResultIntoPlayer(model, res, preset);
 }
 
 // ---------- MODE SWITCHING & UI SYNC ----------
@@ -1455,12 +1505,12 @@ async function switchMode(mode, autoSolve = true) {
         box.hidden = box.dataset.controls !== mode;
     });
     $('cpSatBridgePanel').hidden = mode !== 'sat';
-    const hasLessonHeader = mode === 'cp' || mode === 'sat' || mode === 'coloring' || mode === 'lpmip';
-    $('cpLessonHeader').hidden = !hasLessonHeader;
+    $('cpLessonHeader').hidden = false;
     $('cpLessonPicker').hidden = mode !== 'cp';
     $('satLessonPicker').hidden = mode !== 'sat';
     $('coloringLessonPicker').hidden = mode !== 'coloring';
     $('lpmipLessonPicker').hidden = mode !== 'lpmip';
+    $('flowsLessonPicker').hidden = mode !== 'flows';
     if (mode === 'cp') syncCpLessonCopy($('cpPresetSelect').value);
     else if (mode === 'sat') {
         $('cpDemoNote').hidden = true;
@@ -1474,19 +1524,13 @@ async function switchMode(mode, autoSolve = true) {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
         syncLpMipLessonPicker($('lpPresetSelect').value);
-    } else {
+    } else if (mode === 'flows') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        syncFlowsLessonPicker($('flowPresetSelect').value);
     }
     $('modeHowToLink').setAttribute('href', `#guide-${mode}`);
-    if (!hasLessonHeader) {
-        state.currentLesson = null;
-        updateLessonJumpButtons(null);
-        // Untouched modes still use the setup controls inside this fold until their lesson rounds.
-        $('foldUnderHood').open = true;
-    } else {
-        $('foldUnderHood').open = false;
-    }
+    $('foldUnderHood').open = false;
     setSecondary(null);
     renderProblemMap();
     renderExercises();
@@ -1596,6 +1640,16 @@ function wireEvents() {
         btn.addEventListener('click', () => {
             $('lpPresetSelect').value = btn.dataset.lpPreset;
             syncLpMipLessonPicker(btn.dataset.lpPreset);
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+
+    // Flows lesson picker
+    document.querySelectorAll('#flowsLessonPicker .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            $('flowPresetSelect').value = btn.dataset.flowPreset;
+            syncFlowsLessonPicker(btn.dataset.flowPreset);
             setSecondary(null);
             solveCurrentMode();
         });
@@ -1850,6 +1904,7 @@ window.ConstraintLab = {
     buildLpMipLesson,
     buildLpLesson,
     buildMipLesson,
+    buildFlowsLesson,
     buildCpTraceForPlayer,
     reconstructCpState,
     loadAnchors,
