@@ -27,6 +27,14 @@ const SHAPES = [
     (g) => el('path', { d: `M${-R} ${-R / 2}L0 ${-R - 2}L${R} ${-R / 2}V${R / 2}L0 ${R + 2}L${-R} ${R / 2}Z`, class: 'gp-shape' }, g)
 ];
 
+// Outer outline matching each node shape, used to mark cut nodes without hiding badges.
+const RING_SHAPES = [
+    () => el('circle', { r: R + 6, class: 'gp-ring' }),
+    () => el('rect', { x: -R - 6, y: -R - 5, width: 2 * (R + 6), height: 2 * (R + 5), rx: 8, class: 'gp-ring' }),
+    () => el('path', { d: `M0 ${-R - 10}L${R + 10} 0L0 ${R + 10}L${-R - 10} 0Z`, class: 'gp-ring' }),
+    () => el('path', { d: `M${-R - 6} ${-(R + 6) / 2}L0 ${-R - 8}L${R + 6} ${-(R + 6) / 2}V${(R + 6) / 2}L0 ${R + 8}L${-R - 6} ${(R + 6) / 2}Z`, class: 'gp-ring' })
+];
+
 /** A name short enough to draw. A long cell name keeps its address, not its sheet. */
 function brief(full) {
     if (full.length <= 18) return full;
@@ -42,6 +50,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let graph = { nodes: [], edges: [] };
     let at = [];
     let nodeEls = [];
+    let nodeShapeIdx = [];
     let edgeEls = [];
     let bends = [];
     let touching = [];   // Per node, its relationships.
@@ -53,7 +62,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let nodeW = [];   // Measured label widths, so collision tests need no reflow.
     let edgeW = [];
     let labeled = false;
-    let marked = [];
+    let marked = new Set();
     let nodeScales = new Map();
     let rubber = null;
     const mode = { connect: false, follow: true };
@@ -213,18 +222,21 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             edgeEls[i] = { g, line, hit, text };
         }
         nodeEls = [];
+        nodeShapeIdx = [];
         for (const i of drawnNodes) {
             const n = graph.nodes[i];
             const k = labels.indexOf(n.label);
             const g = el('g', { class: `gp-node gp-c${k % 6}`, 'data-node': i }, nodeLayer);
             el('title', {}, g).textContent = describe(n);
-            SHAPES[k % SHAPES.length](g);
+            const shapeIdx = k % SHAPES.length;
+            SHAPES[shapeIdx](g);
             const text = el('text', { y: R + 14, class: 'gp-node-text' }, g);
             text.textContent = brief(name(n));
             if (labeled) nodeW[i] = text.getComputedTextLength();
             nodeEls[i] = g;
+            nodeShapeIdx[i] = shapeIdx;
         }
-        marked = [];
+        marked = new Set();
         nodeScales = new Map();
         svg.classList.remove('gp-dim');
         drawnNodes.forEach(place);
@@ -258,20 +270,36 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
 
     /**
      * nodes and edges map an id to a visual state ('path', 'try', 'no', 'wait',
-     * 'ret', 'keep', 'g0'..'g5', 'r0'..'r4'). badges map a node to text inside it. scales map
+     * 'ret', 'keep', 'g0'..'g5', 'r0'..'r4'). badges map a node to text inside it.
+     * rings is a Set of node ids outlined with an outer cut-node ring. scales map
      * a node to a relative size factor. dim fades everything else.
      */
-    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), scales = null, dim = false } = {}) {
-        for (const e of marked) { e.removeAttribute('data-state'); e.querySelector('.gp-badge')?.remove(); }
-        marked = [];
+    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), rings = null, scales = null, dim = false } = {}) {
+        for (const e of marked) {
+            e.removeAttribute('data-state');
+            e.removeAttribute('data-ring');
+            e.querySelector('.gp-badge')?.remove();
+            e.querySelector('.gp-ring')?.remove();
+        }
+        marked = new Set();
         const hadScales = nodeScales.size > 0;
         const nextScales = scales && scales.size ? new Map(scales) : new Map();
         const scalesChanged = hadScales || nextScales.size > 0;
         nodeScales = nextScales;
-        const set = (e, state) => { if (!e) return; e.setAttribute('data-state', state); marked.push(e); };
+        const set = (e, state) => { if (!e) return; e.setAttribute('data-state', state); marked.add(e); };
         for (const [i, state] of nodes) set(nodeEls[i], state);
         for (const [i, state] of edges) set(edgeEls[i]?.g, state);
-        for (const [i, n] of badges) if (nodeEls[i]) { el('text', { class: 'gp-badge', y: 5 }, nodeEls[i]).textContent = n; marked.push(nodeEls[i]); }
+        if (rings) {
+            for (const i of rings) {
+                const g = nodeEls[i];
+                if (!g) continue;
+                g.setAttribute('data-ring', 'cut');
+                const ring = RING_SHAPES[nodeShapeIdx[i] ?? 0]();
+                g.insertBefore(ring, g.querySelector('.gp-shape'));
+                marked.add(g);
+            }
+        }
+        for (const [i, n] of badges) if (nodeEls[i]) { el('text', { class: 'gp-badge', y: 5 }, nodeEls[i]).textContent = n; marked.add(nodeEls[i]); }
         svg.classList.toggle('gp-dim', dim);
         if (scalesChanged) {
             drawnNodes.forEach(place);

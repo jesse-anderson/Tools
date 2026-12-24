@@ -189,6 +189,7 @@
 .gp-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
 .gp-rubber { stroke: var(--gp-try); stroke-width: 3; stroke-dasharray: 5 4; pointer-events: none; }
 .gp-badge { font: 700 14px 'Space Grotesk', system-ui, sans-serif; text-anchor: middle; fill: var(--text-primary); pointer-events: none; }
+.gp-ring { fill: none; stroke: var(--gp-no); stroke-width: 3; pointer-events: none; }
 
 /* States differ by line as well as color: solid for the path, short dashes
    for the one being tried, long dashes for a rejected one. */
@@ -230,7 +231,7 @@
 .gp-node[data-state="r4"] .gp-badge { fill: #0a0a0b; }
 [data-theme="light"] .gp-node[data-state="r4"] .gp-badge { fill: #ffffff; }
 
-.gp-dim .gp-node:not([data-state]),
+.gp-dim .gp-node:not([data-state]):not([data-ring]),
 .gp-dim .gp-edge:not([data-state]) { opacity: 0.35; }
 
 .gp-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.875rem; color: var(--text-secondary); }
@@ -246,6 +247,7 @@
 .gp-swatch[data-state="path"] { background: color-mix(in srgb, var(--gp-path) 35%, var(--bg-card)); border-color: var(--gp-path); }
 .gp-swatch[data-state="try"] { background: color-mix(in srgb, var(--gp-try) 35%, var(--bg-card)); border-color: var(--gp-try); }
 .gp-swatch[data-state="no"] { background: color-mix(in srgb, var(--gp-no) 35%, var(--bg-card)); border-color: var(--gp-no); }
+.gp-swatch[data-state="cut-ring"] { background: var(--bg-card); border-color: var(--gp-edge); box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4.5px var(--gp-no); margin: 0 3px; }
 .gp-swatch[data-state="ret"] { background: color-mix(in srgb, var(--gp-ret) 35%, var(--bg-card)); border-color: var(--gp-ret); }
 .gp-swatch[data-state="keep"] { background: color-mix(in srgb, var(--gp-keep) 35%, var(--bg-card)); border-color: var(--gp-keep); }
 .gp-swatch[data-state="r0"] { background: var(--gp-r0); border-color: var(--gp-edge); }
