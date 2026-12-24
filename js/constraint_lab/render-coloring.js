@@ -1,37 +1,121 @@
-// Renders Graph Coloring on a shared SVG graph layout across Greedy, DSATUR, CP, and SAT,
-// plus a four-way comparison table distinguishing heuristic upper bounds from exact proofs.
+// Renders Graph Coloring teaching lessons on a shared SVG layout with active-node rings,
+// neighbor color lists, exact-k search logs, and a four-way heuristic-vs-exact comparison table.
 
 import { el, svgEl, clear } from './dom.js';
 import { getColoringGraphLayout } from './presets.js';
+import { COLORING_PALETTE, colorInfo } from './lesson-coloring.js';
 
-const PALETTE = [
-    { fill: '#0284c7', text: '#ffffff' },
-    { fill: '#d97706', text: '#ffffff' },
-    { fill: '#16a34a', text: '#ffffff' },
-    { fill: '#dc2626', text: '#ffffff' },
-    { fill: '#7c3aed', text: '#ffffff' },
-    { fill: '#0d9488', text: '#ffffff' },
-    { fill: '#db2777', text: '#ffffff' },
-    { fill: '#4f46e5', text: '#ffffff' }
-];
-
-function colorStyle(colorIdx) {
-    if (colorIdx === null || colorIdx === undefined || colorIdx < 0) {
-        return { fill: 'var(--cl-surface-alt)', text: 'var(--cl-svg-label)' };
-    }
-    return PALETTE[colorIdx % PALETTE.length];
+function capitalize(str) {
+    const s = String(str || '');
+    return s ? s[0].toUpperCase() + s.slice(1) : '';
 }
 
-export function renderColoringStage(container, { graphKey, graphMeta, method, greedyOrder, result, stepIdx }) {
+function colorChipClass(colorIdx) {
+    if (colorIdx === null || colorIdx === undefined || colorIdx < 0) {
+        return 'cl-col-chip is-uncolored';
+    }
+    return `cl-col-chip is-c${colorIdx % COLORING_PALETTE.length}`;
+}
+
+function renderColoringSidebar(lesson, step, graphMeta) {
+    const method = lesson.method;
+    const isExact = method === 'cp' || method === 'sat';
+    const box = el('div', { className: 'cl-subbox cl-col-sidebar' });
+
+    if (isExact) {
+        box.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+            'Exact-k Search Progress',
+            el('span', { className: 'cl-meta', text: method.toUpperCase() })
+        ]));
+        const attempts = step.kAttempts || [];
+        if (attempts.length === 0) {
+            box.appendChild(el('p', {
+                className: 'cl-hint',
+                text: 'Step forward to watch the solver test k = 1, 2, ... until the smallest valid coloring succeeds.'
+            }));
+        } else {
+            const list = el('ul', { className: 'cl-col-k-list' });
+            for (const att of attempts) {
+                const isFail = att.outcome === 'infeasible';
+                list.appendChild(el('li', {
+                    className: `cl-col-k-row ${isFail ? 'is-fail' : 'is-ok'}`,
+                    dataset: { candidateK: att.k, outcome: att.outcome }
+                }, [
+                    el('span', { className: 'cl-col-k-label', text: `k = ${att.k}` }),
+                    el('span', { className: `cl-status-pill ${isFail ? 'is-bad' : 'is-ok'}`, text: isFail ? 'failed' : 'valid' }),
+                    el('span', { className: 'cl-col-k-detail', text: att.detail })
+                ]));
+            }
+            box.appendChild(list);
+        }
+        return box;
+    }
+
+    // Greedy / DSATUR: show the active node and its neighbors' colors.
+    const activeNode = step.activeNode;
+    box.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+        activeNode !== null && activeNode !== undefined ? `Node v${activeNode} & Neighbors` : 'Neighbors & Colors',
+        el('span', { className: 'cl-meta', text: method === 'dsatur' ? 'DSATUR' : 'Greedy' })
+    ]));
+
+    if (activeNode === null || activeNode === undefined) {
+        const coloredCount = (step.colorsSoFar || []).filter((c) => c !== null && c !== undefined).length;
+        box.appendChild(el('p', {
+            className: 'cl-hint',
+            text: coloredCount === 0
+                ? 'Step forward to see each node picked, its neighbors listed with their current colors, and the smallest free color chosen.'
+                : `${coloredCount} of ${graphMeta.nodes} nodes colored.`
+        }));
+        return box;
+    }
+
+    const chosen = colorInfo(step.assignedColor);
+    const headerRow = el('div', { className: 'cl-col-decision-card', dataset: { activeNode } }, [
+        el('div', { className: 'cl-col-decision-line' }, [
+            el('strong', { text: `Deciding v${activeNode}` }),
+            el('span', { className: colorChipClass(step.assignedColor), text: capitalize(chosen.name) })
+        ]),
+        el('p', {
+            className: 'cl-meta',
+            text: method === 'dsatur'
+                ? `Saturation degree: ${step.saturationDegree} distinct neighbor ${step.saturationDegree === 1 ? 'color' : 'colors'}`
+                : `Distinct neighbor colors: ${(step.blockedColors || []).length}`
+        })
+    ]);
+    box.appendChild(headerRow);
+
+    const neighbors = step.neighborDetails || [];
+    const list = el('ul', { className: 'cl-col-neighbor-list', 'aria-label': `Neighbors of node v${activeNode}` });
+    for (const nb of neighbors) {
+        const info = colorInfo(nb.color);
+        list.appendChild(el('li', {
+            className: 'cl-col-neighbor-row',
+            dataset: { neighborNode: nb.node, neighborColor: info.name }
+        }, [
+            el('span', { className: 'cl-col-nb-name', text: `v${nb.node}` }),
+            el('span', { className: colorChipClass(nb.color), text: capitalize(info.name) })
+        ]));
+    }
+    box.appendChild(list);
+    return box;
+}
+
+export function renderColoringStage(container, { graphKey, graphMeta, method, greedyOrder, result, lesson, stepIdx }) {
     clear(container);
     if (!graphMeta) return;
 
-    const steps = result?.trace?.steps || [];
-    const curStep = stepIdx >= 0 && stepIdx < steps.length ? steps[stepIdx] : null;
-    const p = curStep?.payload || {};
-    const colorsSoFar = Array.isArray(p.colorsSoFar)
-        ? p.colorsSoFar
-        : (stepIdx >= steps.length - 1 && result?.solution?.colors ? result.solution.colors : new Array(graphMeta.nodes).fill(null));
+    const isLesson = Boolean(lesson && lesson.isLesson);
+    const steps = isLesson ? (lesson.steps || []) : (result?.trace?.steps || []);
+    const clampedIdx = steps.length > 0 ? Math.max(0, Math.min(steps.length - 1, stepIdx)) : -1;
+    const curStep = clampedIdx >= 0 ? steps[clampedIdx] : null;
+    const colorsSoFar = isLesson
+        ? (curStep?.colorsSoFar || new Array(graphMeta.nodes).fill(null))
+        : (Array.isArray(curStep?.payload?.colorsSoFar)
+            ? curStep.payload.colorsSoFar
+            : new Array(graphMeta.nodes).fill(null));
+    const activeNode = isLesson ? curStep?.activeNode : curStep?.payload?.node;
+    const activeSat = isLesson ? curStep?.saturationDegree : curStep?.payload?.saturationDegree;
+    const activeK = isLesson ? curStep?.candidateK : curStep?.payload?.candidateK;
 
     const pts = getColoringGraphLayout(graphKey, graphMeta.nodes);
     const width = 560;
@@ -51,18 +135,17 @@ export function renderColoringStage(container, { graphKey, graphMeta, method, gr
         'aria-label': `${graphMeta.name} colored by ${method}`
     });
 
-    // Edges first, checking for any conflict (should be zero on valid colorings)
     for (const [u, v] of graphMeta.edges) {
         const a = mapPt(pts[u]);
         const b = mapPt(pts[v]);
         const cu = colorsSoFar[u];
         const cv = colorsSoFar[v];
         const conflict = cu !== null && cu !== undefined && cu === cv;
-        const touchingActive = p.node === u || p.node === v;
+        const touchingActive = activeNode === u || activeNode === v;
         svg.appendChild(svgEl('line', {
             x1: a.x, y1: a.y, x2: b.x, y2: b.y,
             stroke: conflict ? 'var(--cl-bad-text)' : (touchingActive ? 'var(--cl-focus)' : 'var(--cl-edge-muted)'),
-            'stroke-width': conflict ? 2.6 : (touchingActive ? 2 : 1.1),
+            'stroke-width': conflict ? 2.6 : (touchingActive ? 2.4 : 1.1),
             opacity: graphMeta.nodes > 15 && !touchingActive ? 0.55 : 0.9
         }));
     }
@@ -76,14 +159,27 @@ export function renderColoringStage(container, { graphKey, graphMeta, method, gr
     for (let i = 0; i < graphMeta.nodes; i++) {
         const pt = mapPt(pts[i]);
         const c = colorsSoFar[i];
-        const st = colorStyle(c);
-        const isActive = p.node === i;
-        const g = svgEl('g');
+        const st = colorInfo(c);
+        const isActive = activeNode === i;
+        const g = svgEl('g', {
+            className: isActive ? 'cl-col-node is-active' : 'cl-col-node',
+            'data-node': String(i),
+            'data-color': st.name
+        });
         g.appendChild(svgEl('title', {
-            text: `Node v${i}: ${c === null || c === undefined ? 'uncolored' : `color ${c}`}`
+            text: `Node v${i}: ${st.name}`
         }));
+        if (isActive) {
+            g.appendChild(svgEl('circle', {
+                cx: pt.x, cy: pt.y, r: r + 7,
+                fill: 'none',
+                stroke: 'var(--cl-focus)',
+                'stroke-width': 2.5,
+                'stroke-dasharray': '4 3'
+            }));
+        }
         g.appendChild(svgEl('circle', {
-            cx: pt.x, cy: pt.y, r: isActive ? r + 3 : r,
+            cx: pt.x, cy: pt.y, r: isActive ? r + 2 : r,
             fill: st.fill,
             stroke: isActive ? 'var(--cl-focus)' : 'var(--cl-grid-bold)',
             'stroke-width': isActive ? 3 : 1.4
@@ -100,8 +196,8 @@ export function renderColoringStage(container, { graphKey, graphMeta, method, gr
 
         if (orderRank.has(i)) {
             g.appendChild(svgEl('text', {
-                x: pt.x + (graphKey === 'crown' ? (i < 6 ? -24 : 24) : 0),
-                y: graphKey === 'crown' ? pt.y + 4 : pt.y - r - 5,
+                x: pt.x + (graphKey === 'crown' ? (i < 6 ? -26 : 26) : 0),
+                y: graphKey === 'crown' ? pt.y + 4 : pt.y - r - 6,
                 fill: 'var(--cl-svg-sub)',
                 'font-size': '9',
                 'font-family': 'JetBrains Mono, monospace',
@@ -112,26 +208,34 @@ export function renderColoringStage(container, { graphKey, graphMeta, method, gr
         svg.appendChild(g);
     }
 
-    const box = el('div', { className: 'cl-subbox' });
+    const graphBox = el('div', { className: 'cl-subbox' });
     const badgeText = method === 'cp' || method === 'sat'
-        ? `Exact search (testing k = ${p.candidateK ?? result?.solution?.numColors ?? '?'})`
+        ? (activeK !== null && activeK !== undefined ? `Exact search (testing k = ${activeK})` : 'Exact chromatic search')
         : (method === 'dsatur'
-            ? `Heuristic upper bound (saturation degree${p.saturationDegree !== undefined ? ` = ${p.saturationDegree}` : ''})`
-            : 'Heuristic upper bound (fixed vertex order)');
-    box.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+            ? (activeSat !== null && activeSat !== undefined ? `Saturation degree = ${activeSat}` : 'DSATUR heuristic')
+            : 'Greedy heuristic (fixed order)');
+    graphBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
         `${graphMeta.name} (${graphMeta.nodes} nodes, ${graphMeta.edges.length} edges, ${graphMeta.triangles} triangles)`,
         el('span', { className: 'cl-meta', text: badgeText })
     ]));
-    box.appendChild(svg);
+    graphBox.appendChild(svg);
 
-    // Legend strip for colors used
     const used = [...new Set(colorsSoFar.filter((c) => c !== null && c !== undefined))].sort((a, b) => a - b);
     const legend = el('div', { className: 'cl-row cl-row-tight' }, [
         el('span', { className: 'cl-meta', text: `Colors in view: ${used.length}` }),
-        ...used.map((c) => el('span', { className: 'cl-status-pill', text: `C${c}` }))
+        ...used.map((c) => el('span', { className: colorChipClass(c), text: capitalize(colorInfo(c).name) }))
     ]);
-    box.appendChild(legend);
-    container.appendChild(box);
+    graphBox.appendChild(legend);
+
+    if (isLesson && curStep) {
+        const split = el('div', { className: 'cl-lesson-split' }, [
+            graphBox,
+            renderColoringSidebar(lesson, curStep, graphMeta)
+        ]);
+        container.appendChild(split);
+    } else {
+        container.appendChild(graphBox);
+    }
 }
 
 export function renderColoringComparison(container, rows, onSelectMethod) {

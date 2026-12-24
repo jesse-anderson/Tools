@@ -1874,6 +1874,97 @@
     text-transform: lowercase;
 }
 
+/* Coloring Lesson Sidebar & Chips */
+.cl-col-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #ffffff;
+    border: 1px solid transparent;
+}
+
+.cl-col-chip.is-uncolored {
+    background: var(--cl-surface-alt);
+    color: var(--text-secondary);
+    border-color: var(--border-color);
+}
+
+.cl-col-chip.is-c0 { background: #0369a1; }
+.cl-col-chip.is-c1 { background: #b45309; }
+.cl-col-chip.is-c2 { background: #15803d; }
+.cl-col-chip.is-c3 { background: #b91c1c; }
+.cl-col-chip.is-c4 { background: #6d28d9; }
+.cl-col-chip.is-c5 { background: #0f766e; }
+.cl-col-chip.is-c6 { background: #be185d; }
+.cl-col-chip.is-c7 { background: #4338ca; }
+
+.cl-col-decision-card {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--cl-focus);
+    background: var(--cl-focus-dim);
+    margin-bottom: 10px;
+}
+
+.cl-col-decision-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--text-primary);
+    font-size: 0.86rem;
+    margin-bottom: 4px;
+}
+
+.cl-col-neighbor-list,
+.cl-col-k-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+}
+
+.cl-col-neighbor-row,
+.cl-col-k-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    color: var(--text-primary);
+}
+
+.cl-col-k-row.is-fail {
+    border-color: var(--cl-bad-text);
+}
+
+.cl-col-k-row.is-ok {
+    border-color: var(--cl-ok-text);
+    background: var(--cl-ok-bg);
+}
+
+.cl-col-k-label {
+    font-weight: 700;
+}
+
+.cl-col-k-detail {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    flex: 1 1 140px;
+    text-align: right;
+}
+
 /* Simplex Tableau */
 .cl-tableau-table {
     width: 100%;
