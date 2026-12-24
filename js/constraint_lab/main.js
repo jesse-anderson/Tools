@@ -18,6 +18,7 @@ import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
 import { buildCpLesson, buildSudokuLesson, buildNQueensLesson, buildWorkerLesson } from './lesson-cp.js';
 import { buildSatLesson } from './lesson-sat.js';
 import { buildColoringLesson } from './lesson-coloring.js';
+import { buildLpMipLesson, buildLpLesson, buildMipLesson } from './lesson-lpmip.js';
 import { renderCpStage, renderCpComparison, reconstructCpState } from './render-cp.js';
 import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
@@ -351,9 +352,13 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     else if (lesson.lessonKind === 'worker') forcedBtn.textContent = 'Jump to next forced pick';
     else if (lesson.lessonKind === 'sat') forcedBtn.textContent = 'Jump to next forced literal';
     else if (lesson.lessonKind === 'coloring') forcedBtn.textContent = 'Jump to next new color';
+    else if (lesson.lessonKind === 'lp') forcedBtn.textContent = 'Jump to next pivot';
     else forcedBtn.textContent = 'Jump to next forced cell';
 
-    guessBtn.textContent = lesson.lessonKind === 'coloring' ? 'Jump to valid k' : 'Jump to guess';
+    $('btnJumpBound').textContent = lesson.lessonKind === 'mip' ? 'Jump to next cut branch' : 'Jump to cost bound';
+    guessBtn.textContent = lesson.lessonKind === 'coloring'
+        ? 'Jump to valid k'
+        : (lesson.lessonKind === 'mip' ? 'Jump to branch' : 'Jump to guess');
     conflictBtn.textContent = lesson.lessonKind === 'sat'
         ? 'Jump to conflict'
         : (lesson.lessonKind === 'coloring' ? 'Jump to failed k' : 'Jump to dead end');
@@ -361,7 +366,7 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
 
     const forcedMatch = lesson.lessonKind === 'coloring'
         ? (s) => Boolean(s.opensNewColor)
-        : (s) => s.kind === 'forced';
+        : (lesson.lessonKind === 'lp' ? (s) => s.kind === 'pivot' : (s) => s.kind === 'forced');
     const hasForced = lesson.steps.some(forcedMatch);
     const nextForcedIdx = lesson.steps.findIndex((s, i) => i > currentIdx && forcedMatch(s));
     let anyVisible = false;
@@ -441,6 +446,23 @@ function syncColoringLessonPicker(graphKey, methodKey) {
         } else {
             $('lessonHeading').textContent = 'How DSATUR Picks the Tightest Node Next';
             $('lessonLead').textContent = 'DSATUR always colors whichever uncolored node already touches the most distinct neighbor colors, then assigns the smallest color not used by a neighbor. Step forward to watch each node and its neighbors.';
+        }
+    }
+}
+
+function syncLpMipLessonPicker(presetKey) {
+    document.querySelectorAll('#lpmipLessonPicker .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.lpPreset === presetKey;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (state.mode === 'lpmip') {
+        if (presetKey === 'knapsack_mip' || presetKey === 'mip_iou') {
+            $('lessonHeading').textContent = 'How Branch-and-Bound Solves Integer Programs';
+            $('lessonLead').textContent = 'Branch-and-Bound relaxes integer rules to compute an LP upper bound, splits on fractional variables, records whole-number incumbents, and cuts any branch whose LP bound cannot beat the best plan already found.';
+        } else {
+            $('lessonHeading').textContent = 'How the Simplex Method Walks Corner to Corner';
+            $('lessonLead').textContent = 'Every basic feasible solution is a corner of the feasible region. Step forward to watch each pivot bring in a variable with positive reduced cost, run the ratio test to see which constraint runs out first, and slide the objective line toward the optimum.';
         }
     }
 }
@@ -568,6 +590,10 @@ function renderActiveStage(stepIdx) {
     } else if (state.mode === 'coloring' && state.currentLesson?.isLesson) {
         const m = state.currentLesson.method;
         visualTitle = (m === 'cp' || m === 'sat') ? 'Graph Coloring & Exact-k Search' : 'Graph Coloring & Neighbor Colors';
+    } else if (state.mode === 'lpmip' && state.currentLesson?.isLesson) {
+        visualTitle = state.currentLesson.lessonKind === 'mip'
+            ? 'Branch-and-Bound Tree & Bounds'
+            : (state.currentLesson.isTwoVar ? 'Feasible Region & Simplex Tableau' : 'Simplex Tableau');
     }
     $('visualHeading').textContent = visualTitle;
 
@@ -610,7 +636,12 @@ function renderActiveStage(stepIdx) {
             presetKey: $('lpPresetSelect').value,
             model: state.currentModel,
             result: res,
-            stepIdx
+            lesson: state.currentLesson,
+            stepIdx,
+            onSeek: (idx) => {
+                player.pause();
+                player.seek(idx);
+            }
         });
     } else if (state.mode === 'flows') {
         renderFlowStage(stage, {
@@ -1137,9 +1168,23 @@ async function solveColoringMode(runAll = false) {
     loadColoringResultIntoPlayer(graphModel, graphMeta, res, methodKey, greedyOrder);
 }
 
+function loadLpMipResultIntoPlayer(model, res) {
+    const lesson = buildLpMipLesson(model, res);
+    if (lesson) {
+        state.currentLesson = lesson;
+        updateLessonJumpButtons(lesson, 0);
+        player.load(lesson, false);
+        return;
+    }
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
+    player.load(res.trace, true);
+}
+
 async function solveLpMipMode() {
     const seq = ++state.solveSeq;
     const preset = $('lpPresetSelect').value;
+    syncLpMipLessonPicker(preset);
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
 
     let model;
@@ -1235,8 +1280,6 @@ async function solveLpMipMode() {
     if (seq !== state.solveSeq) return;
 
     state.currentResult = res;
-    state.currentLesson = null;
-    updateLessonJumpButtons(null);
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([
@@ -1277,7 +1320,7 @@ async function solveLpMipMode() {
         setSecondary(null);
     }
 
-    player.load(res.trace, true);
+    loadLpMipResultIntoPlayer(model, res);
 }
 
 async function solveFlowsMode() {
@@ -1412,11 +1455,12 @@ async function switchMode(mode, autoSolve = true) {
         box.hidden = box.dataset.controls !== mode;
     });
     $('cpSatBridgePanel').hidden = mode !== 'sat';
-    const hasLessonHeader = mode === 'cp' || mode === 'sat' || mode === 'coloring';
+    const hasLessonHeader = mode === 'cp' || mode === 'sat' || mode === 'coloring' || mode === 'lpmip';
     $('cpLessonHeader').hidden = !hasLessonHeader;
     $('cpLessonPicker').hidden = mode !== 'cp';
     $('satLessonPicker').hidden = mode !== 'sat';
     $('coloringLessonPicker').hidden = mode !== 'coloring';
+    $('lpmipLessonPicker').hidden = mode !== 'lpmip';
     if (mode === 'cp') syncCpLessonCopy($('cpPresetSelect').value);
     else if (mode === 'sat') {
         $('cpDemoNote').hidden = true;
@@ -1426,6 +1470,10 @@ async function switchMode(mode, autoSolve = true) {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
         syncColoringLessonPicker($('colPresetSelect').value, $('colMethodSelect').value);
+    } else if (mode === 'lpmip') {
+        $('cpDemoNote').hidden = true;
+        $('cpReginCallout').hidden = true;
+        syncLpMipLessonPicker($('lpPresetSelect').value);
     } else {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
@@ -1538,6 +1586,16 @@ function wireEvents() {
             $('colMethodSelect').value = btn.dataset.colMethod;
             if (btn.dataset.colOrder) $('colGreedyOrderSelect').value = btn.dataset.colOrder;
             syncColoringLessonPicker(btn.dataset.colGraph, btn.dataset.colMethod);
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+
+    // LP / MIP lesson picker
+    document.querySelectorAll('#lpmipLessonPicker .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            $('lpPresetSelect').value = btn.dataset.lpPreset;
+            syncLpMipLessonPicker(btn.dataset.lpPreset);
             setSecondary(null);
             solveCurrentMode();
         });
@@ -1789,6 +1847,9 @@ window.ConstraintLab = {
     buildWorkerLesson,
     buildSatLesson,
     buildColoringLesson,
+    buildLpMipLesson,
+    buildLpLesson,
+    buildMipLesson,
     buildCpTraceForPlayer,
     reconstructCpState,
     loadAnchors,

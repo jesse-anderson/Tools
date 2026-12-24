@@ -142,6 +142,14 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-col-graph="crown" data-col-method="dsatur" aria-pressed="false">Crown 6+6 (DSATUR)</button>
                         <button type="button" class="cl-pick-btn" data-col-graph="petersen" data-col-method="sat" aria-pressed="false">Petersen (SAT exact-k)</button>
                     </div>
+
+                    <div class="cl-puzzle-picker" id="lpmipLessonPicker" role="group" aria-label="Choose an LP or MIP model" hidden>
+                        <button type="button" class="cl-pick-btn active" data-lp-preset="wyndor" aria-pressed="true">Wyndor 2-Var LP (Optimum 36)</button>
+                        <button type="button" class="cl-pick-btn" data-lp-preset="knapsack_mip" aria-pressed="false">0-1 Knapsack MIP (Optimum 25)</button>
+                        <button type="button" class="cl-pick-btn" data-lp-preset="lp_infeasible" aria-pressed="false">Infeasible LP (Phase I)</button>
+                        <button type="button" class="cl-pick-btn" data-lp-preset="lp_unbounded" aria-pressed="false">Unbounded LP (Ray)</button>
+                        <button type="button" class="cl-pick-btn" data-lp-preset="mip_iou" aria-pressed="false">MIP Unbounded Relaxation</button>
+                    </div>
                 </section>
 
                 <!-- Step Player & Plain-English Deduction Bar -->
