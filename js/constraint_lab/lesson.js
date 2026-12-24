@@ -9,11 +9,18 @@ const STEP_BADGES = {
     forced: { label: 'Forced', tone: 'is-solution' },
     guess: { label: 'Guess', tone: 'is-learned' },
     conflict: { label: 'Dead end', tone: 'is-conflict' },
+    learn: { label: 'Learn & jump', tone: 'is-learned' },
     backtrack: { label: 'Undo', tone: 'is-prune' },
+    color: { label: 'Color', tone: 'is-solution' },
+    try_k: { label: 'Try k', tone: 'is-learned' },
+    pivot: { label: 'Pivot', tone: 'is-prune' },
+    augment: { label: 'Push flow', tone: 'is-solution' },
+    min_cut: { label: 'Min cut', tone: 'is-solution' },
     incumbent: { label: 'New best', tone: 'is-solution' },
     bound: { label: 'Cost bound', tone: 'is-prune' },
     prune: { label: 'Bound cut', tone: 'is-conflict' },
     infeasible: { label: 'No solution', tone: 'is-conflict' },
+    unbounded: { label: 'Unbounded', tone: 'is-conflict' },
     solution: { label: 'Solved', tone: 'is-solution' },
     truncated: { label: 'Trace limit', tone: 'is-prune' }
 };
