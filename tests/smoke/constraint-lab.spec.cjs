@@ -33,9 +33,9 @@ test('WASM artifact matches build.json SHA-256 and carries proprietary terms', (
 test('orientation map, keyboard tab switching, glossary, guide, licenses, and scope notice', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
 
-  // Problem-type map has 5 rows and clicking a row switches mode.
+  // Problem-type map has 6 rows (including Scheduling) and clicking a row switches mode.
   const mapRows = page.locator('#problemMapBody tr.cl-map-row');
-  await expect(mapRows).toHaveCount(5);
+  await expect(mapRows).toHaveCount(6);
 
   await page.locator('#problemMapBody tr[data-map-mode="sat"]').click();
   await expect(page.locator('#tab-sat')).toHaveAttribute('aria-selected', 'true');
@@ -124,8 +124,8 @@ test('phone viewport (390x844) shows every problem-type map column inside the vi
 
   // Every row's fourth column ("What the Solver Returns") is visible and within the viewport.
   const fourthCells = page.locator('#problemMapBody tr.cl-map-row td:nth-child(4)');
-  await expect(fourthCells).toHaveCount(5);
-  for (let i = 0; i < 5; i++) {
+  await expect(fourthCells).toHaveCount(6);
+  for (let i = 0; i < 6; i++) {
     const cell = fourthCells.nth(i);
     await expect(cell).toBeVisible();
     const box = await cell.boundingBox();
