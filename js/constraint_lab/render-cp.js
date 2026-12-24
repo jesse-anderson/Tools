@@ -5,7 +5,8 @@ import { el, svgEl, clear } from './dom.js';
 import { formatCellCompact, formatCellName } from './lesson-cp.js';
 
 // Reconstruct candidate domains and branch assignments up to stepIdx for non-Sudoku CP presets.
-function reconstructCpState(model, steps, stepIdx, finalAssignment) {
+// Never substitutes finalAssignment unless this exact step reached that solution or optimal incumbent.
+export function reconstructCpState(model, steps, stepIdx, finalAssignment, finalObjective = null) {
     const initDomains = new Map();
     for (const v of model.variables || []) {
         const vals = [];
@@ -25,7 +26,9 @@ function reconstructCpState(model, steps, stepIdx, finalAssignment) {
     let activeVar = null;
     let isConflict = false;
     let isSolution = false;
+    let isTruncated = false;
     let incumbentObj = null;
+    let lastDomainSizes = {};
 
     const maxIdx = Math.min(stepIdx, steps.length - 1);
     for (let i = 0; i <= maxIdx; i++) {
@@ -45,7 +48,7 @@ function reconstructCpState(model, steps, stepIdx, finalAssignment) {
                 nextChosen.set(p.variable, p.value);
             }
             current = { depth: depth + 1, domains: nextDomains, chosen: nextChosen };
-            stack.push(current);
+            stack.push({ depth: depth + 1, domains: cloneMap(nextDomains), chosen: new Map(nextChosen) });
         } else if (s.kind === 'propagate') {
             if (Array.isArray(p.pruned)) {
                 for (const [varName, removed] of p.pruned) {
@@ -55,31 +58,44 @@ function reconstructCpState(model, steps, stepIdx, finalAssignment) {
                     }
                 }
             }
+            stack[stack.length - 1].domains = cloneMap(current.domains);
         } else if (s.kind === 'incumbent') {
             incumbentObj = p.incumbentObjective ?? p.value ?? incumbentObj;
         }
 
+        if (p.domainSizes) lastDomainSizes = p.domainSizes;
+        if (p.incumbentObjective !== undefined) incumbentObj = p.incumbentObjective;
+
         if (i === maxIdx) {
-            activeVar = p.variable || null;
+            activeVar = s.kind === 'truncated' ? null : (p.variable || null);
             isConflict = s.kind === 'conflict';
             isSolution = s.kind === 'solution' || s.kind === 'incumbent';
+            isTruncated = s.kind === 'truncated';
             prunedVars = new Set(Array.isArray(p.pruned) ? p.pruned.map(([vn]) => vn) : []);
-            if (p.incumbentObjective !== undefined) incumbentObj = p.incumbentObjective;
         }
     }
 
     const lastStep = maxIdx >= 0 ? steps[maxIdx] : null;
-    const domainSizes = lastStep?.payload?.domainSizes || {};
-    const useFinal = Boolean(finalAssignment) && (isSolution || (maxIdx === steps.length - 1 && !isConflict));
+    const matchesChosen = Boolean(finalAssignment) && [...current.chosen.entries()].every(
+        ([vn, val]) => finalAssignment[vn] === val
+    );
+    const matchesFinalStep = lastStep?.kind === 'solution' || (
+        lastStep?.kind === 'incumbent' &&
+        finalObjective !== null &&
+        finalObjective !== undefined &&
+        lastStep.payload?.value === finalObjective
+    );
+    const useFinal = Boolean(finalAssignment) && isSolution && !isTruncated && matchesFinalStep && matchesChosen;
 
     return {
         domains: current.domains,
         chosen: current.chosen,
-        domainSizes,
+        domainSizes: lastDomainSizes,
         prunedVars,
         activeVar,
         isConflict,
         isSolution,
+        isTruncated,
         incumbentObj,
         finalAssignment: useFinal ? finalAssignment : null
     };
@@ -426,9 +442,10 @@ function renderNQueensBoard(model, state) {
     for (let r = 0; r < n; r++) {
         const name = `q_${r}`;
         const domSize = state.domainSizes[name] ?? n;
-        const placedCol = state.finalAssignment ? state.finalAssignment[name]
-            : (state.chosen.has(name) ? state.chosen.get(name) : null);
         const domSet = state.domains.get(name);
+        const placedCol = state.finalAssignment ? state.finalAssignment[name]
+            : (state.chosen.has(name) ? state.chosen.get(name)
+                : (domSet && domSet.size === 1 ? [...domSet][0] : null));
         const isRowActive = state.activeVar === name;
         const isRowConflict = (state.isConflict && isRowActive) || domSize === 0;
 
@@ -468,6 +485,8 @@ function renderNQueensBoard(model, state) {
                     'font-size': '18',
                     'font-weight': '700',
                     'text-anchor': 'middle',
+                    'data-queen-row': String(r),
+                    'data-queen-col': String(c),
                     text: 'Q'
                 }));
             } else if (domSet && !domSet.has(c)) {
@@ -529,10 +548,14 @@ function renderWorkerMatrix(model, state) {
         for (const t of tasks) {
             const name = `assign_${w}_${t}`;
             const cost = costs.get(name) ?? '?';
+            const dom = state.domains.get(name);
             const val = state.finalAssignment ? state.finalAssignment[name]
-                : (state.chosen.has(name) ? state.chosen.get(name) : null);
+                : (state.chosen.has(name) ? state.chosen.get(name)
+                    : (dom && dom.size === 1 ? [...dom][0] : null));
             const td = el('td', {
                 className: val === 1 ? 'is-chosen' : '',
+                'data-var': name,
+                'data-val': val === null ? '' : String(val),
                 text: val === 1 ? `${cost} [1]` : (val === 0 ? `${cost} [0]` : String(cost))
             });
             tr.appendChild(td);
@@ -690,7 +713,7 @@ function renderCpSearchTree(steps, currentIdx, onSeek) {
     return svg;
 }
 
-export function renderCpStage(container, { presetKey, model, result, lesson, stepIdx, onSeek }) {
+export function renderCpStage(container, { presetKey, model, result, lesson, traceSteps, stepIdx, onSeek }) {
     clear(container);
     if (!model) return;
 
@@ -721,8 +744,14 @@ export function renderCpStage(container, { presetKey, model, result, lesson, ste
         return;
     }
 
-    const steps = result?.trace?.steps || [];
-    const state = reconstructCpState(model, steps, stepIdx, result?.solution?.assignment || null);
+    const steps = Array.isArray(traceSteps) ? traceSteps : (result?.trace?.steps || []);
+    const state = reconstructCpState(
+        model,
+        steps,
+        stepIdx,
+        result?.solution?.assignment || null,
+        result?.solution?.objective ?? null
+    );
 
     const split = el('div', { className: 'cl-split-2' });
 

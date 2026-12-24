@@ -16,7 +16,7 @@ import {
 import { el, clear, fmtNum } from './dom.js';
 import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
 import { buildSudokuLesson } from './lesson-cp.js';
-import { renderCpStage, renderCpComparison } from './render-cp.js';
+import { renderCpStage, renderCpComparison, reconstructCpState } from './render-cp.js';
 import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
 import { renderLpMipStage, renderKnapsackComparison } from './render-lpmip.js';
@@ -437,12 +437,20 @@ function handlePlayerUpdate({ step, index, count, playing, meta }) {
             : '';
         $('traceStepMeta').textContent = `Step ${index + 1} / ${count}${truncNote}`;
         const kind = step?.kind || 'step';
-        $('traceStepKind').textContent = kind;
-        $('traceStepKind').className = `cl-step-kind ${stepKindClass(kind)}`;
+        if (kind === 'truncated') {
+            const badge = lessonBadgeInfo('truncated');
+            $('traceStepKind').textContent = badge.label;
+            $('traceStepKind').className = badge.tone ? `cl-step-kind ${badge.tone}` : 'cl-step-kind';
+            counterStepIdx = Math.max(0, rawSteps.length - 1);
+        } else {
+            $('traceStepKind').textContent = kind;
+            $('traceStepKind').className = `cl-step-kind ${stepKindClass(kind)}`;
+        }
         $('traceCaptionText').textContent = step?.note || '';
 
+        const rawHighlightIdx = Math.min(index, rawSteps.length - 1);
         $('rawTraceMeta').textContent = `${rawSteps.length} raw engine events`;
-        renderRawTraceLog($('rawTraceList'), rawSteps, [index, index], (rawIdx) => {
+        renderRawTraceLog($('rawTraceList'), rawSteps, [rawHighlightIdx, rawHighlightIdx], (rawIdx) => {
             player.pause();
             player.seek(rawIdx);
         });
@@ -467,6 +475,7 @@ function renderActiveStage(stepIdx) {
             model: state.currentModel,
             result: res,
             lesson: state.currentLesson,
+            traceSteps: player.steps,
             stepIdx,
             onSeek: (idx) => {
                 player.pause();
@@ -571,6 +580,28 @@ async function buildCpPreset(preset, n) {
     };
 }
 
+// Append a plain "trace budget reached" step to a cut-off non-lesson CP trace
+// so the final step explains the cutoff instead of jumping to the solved state.
+function buildCpTraceForPlayer(res) {
+    const trace = res?.trace;
+    if (!trace || !trace.truncated) return trace;
+    const rawSteps = Array.isArray(trace.steps) ? trace.steps : [];
+    const lastRaw = rawSteps[rawSteps.length - 1];
+    if (lastRaw && (lastRaw.kind === 'solution' || lastRaw.kind === 'truncated')) {
+        return trace;
+    }
+    const truncStep = {
+        index: rawSteps.length,
+        kind: 'truncated',
+        note: `Trace budget reached after ${trace.recordedSteps} of ${trace.totalSteps} engine steps. The solver finished with status ${res.status}; earlier steps show only the recorded portion of the search.`,
+        payload: {
+            depth: lastRaw?.payload?.depth ?? 0,
+            incumbentObjective: lastRaw?.payload?.incumbentObjective
+        }
+    };
+    return { ...trace, steps: [...rawSteps, truncStep] };
+}
+
 function loadCpResultIntoPlayer(model, res, isSudoku) {
     if (isSudoku) {
         const lesson = buildSudokuLesson(model, res);
@@ -583,7 +614,7 @@ function loadCpResultIntoPlayer(model, res, isSudoku) {
     }
     state.currentLesson = null;
     updateLessonJumpButtons(null);
-    player.load(res.trace, true);
+    player.load(buildCpTraceForPlayer(res), true);
 }
 
 async function solveCpMode() {
@@ -1583,6 +1614,8 @@ window.ConstraintLab = {
     engine,
     player,
     buildSudokuLesson,
+    buildCpTraceForPlayer,
+    reconstructCpState,
     loadAnchors,
     loadSatlibFile,
     getState() {
