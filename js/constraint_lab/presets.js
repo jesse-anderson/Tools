@@ -355,6 +355,170 @@ export function buildNurseSchedulingCp(scenarioKey = 'basic', { floatAvailable =
     };
 }
 
+export const OVEN_PRESETS = {
+    bakery: {
+        key: 'bakery',
+        label: 'Bakery day (4 jobs, 8:00 to 14:00)',
+        startHour: 8,
+        endHour: 14,
+        jobs: [
+            { id: 'bread', name: 'Bread', duration: 2, deadline: 14, colorKey: 'info' },
+            { id: 'cookies', name: 'Cookies', duration: 1, deadline: 10, colorKey: 'warn' },
+            { id: 'pie', name: 'Pie', duration: 2, deadline: 14, colorKey: 'purple' },
+            { id: 'cake', name: 'Cake', duration: 1, deadline: 14, colorKey: 'ok' }
+        ],
+        precedences: [
+            { before: 'bread', after: 'pie', reason: 'shared dough' }
+        ],
+        rulesSummary: 'One oven from 8:00 to 14:00. Pie must start after Bread finishes (shared dough). Cookies must finish by 10:00.',
+        english: 'Schedule 4 bakery jobs (Bread 2 h, Cookies 1 h, Pie 2 h, Cake 1 h) in one oven from 8:00 to 14:00 so no two jobs overlap, Pie starts after Bread finishes (shared dough), and Cookies finishes by 10:00.'
+    },
+    overbooked: {
+        key: 'overbooked',
+        label: 'Overbooked morning (no schedule fits)',
+        startHour: 8,
+        endHour: 14,
+        jobs: [
+            { id: 'bread', name: 'Bread', duration: 2, deadline: 12, colorKey: 'info' },
+            { id: 'cookies', name: 'Cookies', duration: 1, deadline: 11, colorKey: 'warn' },
+            { id: 'pie', name: 'Pie', duration: 2, deadline: 12, colorKey: 'purple' },
+            { id: 'cake', name: 'Cake', duration: 1, deadline: 14, colorKey: 'ok' }
+        ],
+        precedences: [
+            { before: 'bread', after: 'pie', reason: 'shared dough' }
+        ],
+        rulesSummary: 'One oven from 8:00 to 14:00. Pie must start after Bread finishes. Bread and Pie must finish by 12:00, and Cookies must finish by 11:00.',
+        english: 'Schedule 4 bakery jobs (Bread 2 h by 12:00, Pie 2 h by 12:00 after Bread, Cookies 1 h by 11:00, Cake 1 h by 14:00) in one oven. The morning window 8:00 to 12:00 is overbooked, so no valid schedule exists.'
+    }
+};
+
+// Build a time-indexed boolean CP model for Oven Scheduling compatible with solveCpJson and exportCpOrtools.
+export function buildOvenSchedulingCp(scenarioKey = 'bakery') {
+    const preset = OVEN_PRESETS[scenarioKey] || OVEN_PRESETS.bakery;
+    const { startHour, endHour, jobs, precedences } = preset;
+
+    const variables = [];
+    const jobStarts = new Map();
+    for (const job of jobs) {
+        const dl = job.deadline ?? endHour;
+        const starts = [];
+        for (let t = startHour; t + job.duration <= dl; t++) {
+            variables.push({ name: `start_${job.id}_${t}`, min: 0, max: 1, isBool: true });
+            starts.push(t);
+        }
+        jobStarts.set(job.id, starts);
+    }
+
+    const constraints = [];
+    // Each job gets exactly one start hour.
+    for (const job of jobs) {
+        const starts = jobStarts.get(job.id) || [];
+        constraints.push({
+            type: 'exactlyOne',
+            literals: starts.map((t) => ({ var: `start_${job.id}_${t}`, negated: false }))
+        });
+    }
+    // Precedence rules (A before B) written as implications so late A forbids early B.
+    for (const prec of precedences) {
+        const jobA = jobs.find((j) => j.id === prec.before);
+        if (!jobA) continue;
+        for (const tA of jobStarts.get(prec.before) || []) {
+            for (const tB of jobStarts.get(prec.after) || []) {
+                if (tB < tA + jobA.duration) {
+                    constraints.push({
+                        type: 'implication',
+                        antecedent: { var: `start_${prec.before}_${tA}`, negated: false },
+                        consequent: { var: `start_${prec.after}_${tB}`, negated: true }
+                    });
+                }
+            }
+        }
+    }
+    // For each hour, at most one job occupies the oven.
+    for (let h = startHour; h < endHour; h++) {
+        const lits = [];
+        for (const job of jobs) {
+            for (const t of jobStarts.get(job.id) || []) {
+                if (t <= h && h < t + job.duration) {
+                    lits.push({ var: `start_${job.id}_${t}`, negated: false });
+                }
+            }
+        }
+        if (lits.length > 1) {
+            constraints.push({ type: 'atMostOne', literals: lits });
+        }
+    }
+
+    const model = {
+        name: `Oven Scheduling: ${preset.key === 'overbooked' ? 'Overbooked Morning' : 'Bakery Day'}`,
+        variables,
+        constraints
+    };
+    return { model, json: JSON.stringify(model), preset, english: preset.english };
+}
+
+// Export an Oven Scheduling CP model to DIMACS CNF with `c var <n> <Job>@<h>:00` comments.
+export function exportOvenDimacs(model, preset = OVEN_PRESETS.bakery) {
+    const vars = model?.variables || [];
+    const varToId = new Map();
+    const nameLines = [];
+    const jobById = new Map((preset?.jobs || []).map((j) => [j.id, j]));
+
+    vars.forEach((v, idx) => {
+        const id = idx + 1;
+        varToId.set(v.name, id);
+        const m = /^start_([a-z0-9]+)_(\d+)$/.exec(v.name);
+        const label = m
+            ? `${jobById.get(m[1])?.name || m[1]}@${m[2]}:00`
+            : v.name;
+        nameLines.push(`c var ${id} ${label}`);
+    });
+
+    const clauses = [];
+    const seen = new Set();
+    const addClause = (lits) => {
+        const key = [...lits].sort((a, b) => a - b).join(' ');
+        if (seen.has(key)) return;
+        seen.add(key);
+        clauses.push(lits);
+    };
+
+    for (const con of model?.constraints || []) {
+        if (con.type === 'exactlyOne' && Array.isArray(con.literals)) {
+            const ids = con.literals.map((l) => varToId.get(l.var)).filter(Boolean);
+            if (ids.length > 0) addClause(ids);
+            for (let i = 0; i < ids.length; i++) {
+                for (let j = i + 1; j < ids.length; j++) {
+                    addClause([-ids[i], -ids[j]]);
+                }
+            }
+        } else if (con.type === 'atMostOne' && Array.isArray(con.literals)) {
+            const ids = con.literals.map((l) => varToId.get(l.var)).filter(Boolean);
+            for (let i = 0; i < ids.length; i++) {
+                for (let j = i + 1; j < ids.length; j++) {
+                    addClause([-ids[i], -ids[j]]);
+                }
+            }
+        } else if (con.type === 'implication' && con.antecedent?.var && con.consequent?.var) {
+            const a = varToId.get(con.antecedent.var);
+            const b = varToId.get(con.consequent.var);
+            if (a && b) {
+                const litA = con.antecedent.negated ? a : -a;
+                const litB = con.consequent.negated ? -b : b;
+                addClause([litA, litB]);
+            }
+        }
+    }
+
+    const lines = [
+        `c ${model.name || 'Oven Scheduling'}`,
+        ...nameLines,
+        `p cnf ${vars.length} ${clauses.length}`,
+        ...clauses.map((cl) => `${cl.join(' ')} 0`)
+    ];
+    return `${lines.join('\n')}\n`;
+}
+
 export const PROBLEM_MAP = [
     {
         mode: 'cp',
@@ -366,10 +530,10 @@ export const PROBLEM_MAP = [
     {
         mode: 'cp',
         cpPreset: 'nurse_scheduling',
-        shape: 'Scheduling people onto shifts under coverage, fairness, and preference rules',
+        shape: 'Scheduling people or jobs onto shifts and time slots under non-overlap, ordering, and deadline rules',
         paradigm: 'Scheduling (CP)',
-        example: 'Nurse rostering, shift requests, float-nurse coverage, sick calls',
-        output: 'A valid roster meeting every rule (or maximizing requests met), or proof a shift cannot be covered'
+        example: 'Nurse rostering (shifts, requests, float, sick calls), Oven scheduling (non-overlapping jobs)',
+        output: 'A valid roster or timeline meeting every rule, or proof that a shift or job cannot fit'
     },
     {
         mode: 'sat',
@@ -430,6 +594,13 @@ export const MODE_EXERCISES = {
             change: 'Load Nurse Scheduling (Sick call) and toggle Float nurse available off vs on.',
             watch: 'Watch propagation prove ICU night on Day 1 impossible without a float nurse, then solve when Dana covers ICU.',
             action: { mode: 'cp', preset: 'nurse_scheduling', nurseScenario: 'sick_call', floatAvailable: false }
+        },
+        {
+            id: 'cp-oven-overbooked',
+            title: 'Why an overbooked bakery morning fails',
+            change: 'Load Oven Scheduling (Overbooked morning) and step through each dead end.',
+            watch: 'Watch non-overlap and Pie-after-Bread rules exhaust every morning start for Bread until Pie has no slot left.',
+            action: { mode: 'cp', preset: 'oven_scheduling', ovenScenario: 'overbooked' }
         }
     ],
     sat: [
