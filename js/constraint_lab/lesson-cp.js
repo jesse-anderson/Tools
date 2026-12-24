@@ -3,6 +3,7 @@
 
 import { createLessonTimeline, extractPrunedEntries, formatList } from './lesson.js';
 import { buildNurseLesson } from './lesson-nurse.js';
+import { buildOvenLesson } from './lesson-oven.js';
 
 const CELL_RE = /^r(\d+)c(\d+)$/;
 
@@ -2425,5 +2426,6 @@ export function buildCpLesson(presetKey, model, result, options = {}) {
     if (presetKey === 'nqueens') return buildNQueensLesson(model, result);
     if (presetKey === 'worker_assignment') return buildWorkerLesson(model, result);
     if (presetKey === 'nurse_scheduling') return buildNurseLesson(model, result, options);
+    if (presetKey === 'oven_scheduling') return buildOvenLesson(model, result, options);
     return buildSudokuLesson(model, result);
 }
