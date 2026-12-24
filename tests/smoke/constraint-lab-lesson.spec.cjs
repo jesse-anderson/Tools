@@ -1126,3 +1126,61 @@ test('N-Queens and Worker Assignment lessons pass WCAG AA contrast in both theme
     expect(box.x + box.width).toBeLessThanOrEqual(391);
   }
 });
+
+test('N-Queens size control appears directly under CP picker with folds closed and mirrors fold slider', async ({ page, baseURL }) => {
+  await openLessonReady(page, baseURL);
+
+  // Hidden on Sudoku, visible when N-Queens is clicked, folds stay closed.
+  await expect(page.locator('#nqueensSizeBar')).toBeHidden();
+  await page.locator('#cpLessonPicker button[data-cp-preset="nqueens"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.lessonKind),
+    { timeout: 15_000 }
+  ).toBe('nqueens');
+
+  await expect(page.locator('#foldUnderHood')).not.toHaveAttribute('open', '');
+  await expect(page.locator('#nqueensSizeBar')).toBeVisible();
+  await expect(page.locator('#nqueensSizeVal')).toHaveText('N = 6');
+  await expect(page.locator('#nqueensSizeBar button[data-nq-size="6"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // Click quick button 8 -> updates board, top slider, and mirrored fold slider.
+  await page.locator('#nqueensSizeBar button[data-nq-size="8"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.nQueensGeom?.n),
+    { timeout: 15_000 }
+  ).toBe(8);
+  await expect(page.locator('#nqueensSizeVal')).toHaveText('N = 8');
+  await expect(page.locator('#nqueensSizeRange')).toHaveValue('8');
+  await expect(page.locator('#cpNQueensN')).toHaveValue('8');
+  await expect(page.locator('#cpNQueensNVal')).toHaveText('N = 8');
+
+  // Drag top slider to 5 -> updates board, quick button, and mirrored fold slider.
+  await page.locator('#nqueensSizeRange').fill('5');
+  await page.locator('#nqueensSizeRange').dispatchEvent('change');
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.nQueensGeom?.n),
+    { timeout: 15_000 }
+  ).toBe(5);
+  await expect(page.locator('#nqueensSizeBar button[data-nq-size="5"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#cpNQueensN')).toHaveValue('5');
+
+  // Measure contrast on the size bar in both themes and verify no overflow at 390 px.
+  const barSelectors = '#nqueensSizeBar .cl-nurse-subbar-label, #nqueensSizeBar .cl-pick-btn, #nqueensSizeVal';
+  for (const theme of ['dark', 'light']) {
+    const measured = await measureContrast(page, barSelectors, theme);
+    expect(measured.length).toBeGreaterThanOrEqual(6);
+    for (const m of measured) {
+      expect(m.pass, `N-Queens size bar ${theme}: "${m.text}" ${m.ratio}:1 < ${m.need}:1`).toBe(true);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.locator(`button[data-theme-toggle="${theme}"]`).click();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `N-Queens size bar 390px overflow (${theme})`).toBeLessThanOrEqual(2);
+  }
+
+  // Switching to Sudoku or another tab hides the size bar.
+  await page.locator('#cpLessonPicker button[data-cp-preset="sudoku_guided"]').click();
+  await expect(page.locator('#nqueensSizeBar')).toBeHidden();
+});

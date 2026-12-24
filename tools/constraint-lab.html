@@ -128,6 +128,21 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-cp-preset="nurse_scheduling" aria-pressed="false">Nurse Scheduling</button>
                     </div>
 
+                    <div class="cl-nurse-subbar" id="nqueensSizeBar" role="group" aria-label="Choose N-Queens board size" hidden>
+                        <span class="cl-nurse-subbar-label">Board size N:</span>
+                        <div class="cl-nq-size-btns" role="group" aria-label="Quick N-Queens sizes">
+                            <button type="button" class="cl-pick-btn" data-nq-size="4" aria-pressed="false">4</button>
+                            <button type="button" class="cl-pick-btn" data-nq-size="5" aria-pressed="false">5</button>
+                            <button type="button" class="cl-pick-btn active" data-nq-size="6" aria-pressed="true">6</button>
+                            <button type="button" class="cl-pick-btn" data-nq-size="7" aria-pressed="false">7</button>
+                            <button type="button" class="cl-pick-btn" data-nq-size="8" aria-pressed="false">8</button>
+                        </div>
+                        <label class="cl-nq-slider-wrap" for="nqueensSizeRange">
+                            <input class="cl-range cl-nq-top-range" type="range" id="nqueensSizeRange" min="1" max="10" step="1" value="6" aria-label="N-Queens board size slider">
+                            <span class="cl-meta cl-nq-size-val" id="nqueensSizeVal">N = 6</span>
+                        </label>
+                    </div>
+
                     <div class="cl-nurse-subbar" id="nursePresetBar" role="group" aria-label="Choose a Nurse Scheduling scenario" hidden>
                         <span class="cl-nurse-subbar-label">Roster scenario:</span>
                         <button type="button" class="cl-pick-btn active" data-nurse-preset="basic" aria-pressed="true">Basic roster (4 nurses, 3 days)</button>

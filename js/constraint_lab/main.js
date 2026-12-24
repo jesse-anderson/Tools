@@ -43,6 +43,7 @@ const state = {
     solving: false,
     solveSeq: 0,
     flowViewMode: 'flow',
+    nQueensN: 6,
 
     // Current prepared model & solve result for the active mode
     currentModel: null,
@@ -528,6 +529,28 @@ function applyDefaultValOrderForCpPreset(presetKey) {
     }
 }
 
+function setNQueensSize(rawN) {
+    const parsed = Math.round(Number(rawN));
+    const n = Number.isFinite(parsed) ? Math.max(1, Math.min(10, parsed)) : 6;
+    state.nQueensN = n;
+    const str = String(n);
+    $('cpNQueensN').value = str;
+    $('cpNQueensNVal').textContent = `N = ${n}`;
+    $('nqueensSizeRange').value = str;
+    $('nqueensSizeVal').textContent = `N = ${n}`;
+    document.querySelectorAll('#nqueensSizeBar [data-nq-size]').forEach((btn) => {
+        const active = Number(btn.dataset.nqSize) === n;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    return n;
+}
+
+function syncNQueensSubbar() {
+    const isNq = state.mode === 'cp' && $('cpPresetSelect').value === 'nqueens';
+    $('nqueensSizeBar').hidden = !isNq;
+}
+
 function syncNurseSubbar() {
     const isNurse = state.mode === 'cp' && $('cpPresetSelect').value === 'nurse_scheduling';
     const scenario = $('cpNurseScenario').value;
@@ -570,6 +593,7 @@ function syncCpLessonCopy(presetKey) {
     const isSudokuPreset = presetKey !== 'nqueens' && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling';
     $('cpDemoNote').hidden = !(isCp && isSudokuPreset);
     $('cpReginCallout').hidden = !(isCp && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling');
+    syncNQueensSubbar();
     syncNurseSubbar();
 }
 
@@ -871,7 +895,7 @@ async function solveCpMode() {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
-    const n = Number($('cpNQueensN').value) || 6;
+    const n = state.nQueensN;
     const findAll = $('cpFindAll').checked && preset === 'nqueens';
     const allDifferentMode = $('cpAllDiffMode').value;
     const varOrdering = $('cpVarOrder').value;
@@ -917,7 +941,7 @@ async function runCpComparison(kind) {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
-    const n = Number($('cpNQueensN').value) || 6;
+    const n = state.nQueensN;
     const { built, lessonOptions } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
@@ -1533,6 +1557,7 @@ function syncModeControlVisibility() {
     const cpPreset = $('cpPresetSelect').value;
     $('cpNQueensRow').hidden = cpPreset !== 'nqueens';
     $('cpNurseRow').hidden = cpPreset !== 'nurse_scheduling';
+    syncNQueensSubbar();
     syncNurseSubbar();
 
     const satPreset = $('satPresetSelect').value;
@@ -1593,21 +1618,25 @@ async function switchMode(mode, autoSolve = true) {
     else if (mode === 'sat') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         syncSatLessonPicker($('satPresetSelect').value);
     } else if (mode === 'coloring') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         syncColoringLessonPicker($('colPresetSelect').value, $('colMethodSelect').value);
     } else if (mode === 'lpmip') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         syncLpMipLessonPicker($('lpPresetSelect').value);
     } else if (mode === 'flows') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         syncFlowsLessonPicker($('flowPresetSelect').value);
     }
@@ -1633,8 +1662,7 @@ async function runExercise(exerciseId) {
     if (act.mode === 'cp') {
         $('cpPresetSelect').value = act.preset;
         if (act.n) {
-            $('cpNQueensN').value = String(act.n);
-            $('cpNQueensNVal').textContent = `N = ${act.n}`;
+            setNQueensSize(act.n);
         }
         if (act.nurseScenario) {
             $('cpNurseScenario').value = act.nurseScenario;
@@ -1699,6 +1727,23 @@ function wireEvents() {
             setSecondary(null);
             solveCurrentMode();
         });
+    });
+
+    // N-Queens top size bar (buttons + slider) mirrored with the fold slider
+    document.querySelectorAll('#nqueensSizeBar [data-nq-size]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            setNQueensSize(btn.dataset.nqSize);
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+    $('nqueensSizeRange').addEventListener('input', () => {
+        setNQueensSize($('nqueensSizeRange').value);
+    });
+    $('nqueensSizeRange').addEventListener('change', () => {
+        setNQueensSize($('nqueensSizeRange').value);
+        setSecondary(null);
+        solveCurrentMode();
     });
 
     // Nurse Scheduling scenario sub-picker and float availability toggle
@@ -1786,9 +1831,12 @@ function wireEvents() {
         solveCurrentMode();
     });
     $('cpNQueensN').addEventListener('input', () => {
-        $('cpNQueensNVal').textContent = `N = ${$('cpNQueensN').value}`;
+        setNQueensSize($('cpNQueensN').value);
     });
-    $('cpNQueensN').addEventListener('change', () => solveCurrentMode());
+    $('cpNQueensN').addEventListener('change', () => {
+        setNQueensSize($('cpNQueensN').value);
+        solveCurrentMode();
+    });
     $('cpFindAll').addEventListener('change', () => solveCurrentMode());
     $('cpAllDiffMode').addEventListener('change', () => solveCurrentMode());
     $('cpVarOrder').addEventListener('change', () => solveCurrentMode());
