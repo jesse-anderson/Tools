@@ -184,6 +184,38 @@ export function parseMissingWeightEdges(message) {
 }
 
 /**
+ * Pick the reachable node with the most hops from an engine single-source BFS result.
+ * Ties break by lowest node ID; returns null when no other node is reachable.
+ */
+export function pickFarthestTarget(result, sourceNode) {
+    if (!result || result.error || !Array.isArray(result.columns) || !Array.isArray(result.rows)) return null;
+    const targetCol = result.columns.indexOf('targetNode');
+    const costCol = result.columns.indexOf('totalCost');
+    const nodesCol = result.columns.indexOf('nodeIds');
+    if (targetCol < 0) return null;
+    let bestId = null;
+    let bestHops = 0;
+    for (const row of result.rows) {
+        const targetId = row[targetCol]?.node;
+        if (!Number.isInteger(targetId) || targetId === sourceNode) continue;
+        let hops = costCol >= 0 ? numericWeight(row[costCol]) : null;
+        if (hops === null && costCol >= 0 && row[costCol] && typeof row[costCol].int === 'string') {
+            const parsed = Number(row[costCol].int);
+            if (Number.isFinite(parsed)) hops = parsed;
+        }
+        if (hops === null && nodesCol >= 0 && Array.isArray(row[nodesCol])) {
+            hops = row[nodesCol].length - 1;
+        }
+        if (hops === null || hops <= 0) continue;
+        if (hops > bestHops || (hops === bestHops && (bestId === null || targetId < bestId))) {
+            bestHops = hops;
+            bestId = targetId;
+        }
+    }
+    return bestId === null ? null : { target: bestId, hops: bestHops };
+}
+
+/**
  * Build a runnable CALL gds.... Cypher query from a catalog entry and panel options.
  * Bare CALL yields all columns cleanly and avoids SQL-keyword collisions on `left` and `from`.
  */

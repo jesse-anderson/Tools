@@ -9,18 +9,30 @@ import {
     describeOrientation,
     edgeWeightProps,
     formatOrientation,
-    inspectWeights
+    inspectWeights,
+    pickFarthestTarget
 } from './graph-algo.js';
 
 export function algoPanel(ctx) {
     let catalog = [];
     let source = 0;
     let target = 1;
+    let targetPinned = false;  // Keeps a reader-chosen target until the graph changes.
+    let targetHint = '';
     let setTarget = false;     // Alternates source/target on node clicks.
     let active = false;
     let lastGraphRef = null;
+    let graphLoadedRef = null;
+    let farCache = new Map();
+    let defaultToken = 0;
+    let resolvingTarget = false;
 
     const currentSpec = () => catalog.find((a) => a.procedure === $('algoPick').value) ?? catalog[0] ?? null;
+
+    function syncRunButtons() {
+        $('algoRun').disabled = !ctx.allowed || resolvingTarget;
+        $('algoCopy').disabled = resolvingTarget;
+    }
 
     function selectedScope() {
         const nodeLabels = [...$('algoLabels').querySelectorAll('input:checked')].map((i) => i.value);
@@ -34,7 +46,7 @@ export function algoPanel(ctx) {
         const types = [...new Set(edges.map((e) => e.type))].sort();
         const checkList = (items) => items.map((val) => {
             const box = make('input', { type: 'checkbox', value: val });
-            box.addEventListener('change', () => { refreshWeightDefaults(false); syncUi({ highlightMissing: true }); });
+            box.addEventListener('change', () => { refreshWeightDefaults(false); syncUi({ highlightMissing: true, refreshTarget: true }); });
             return make('label', { className: 'gp-check' }, box, val);
         });
         $('algoLabels').replaceChildren(...(labels.length ? checkList(labels) : [make('span', { className: 'gp-hint', textContent: 'No labels' })]));
@@ -50,6 +62,74 @@ export function algoPanel(ctx) {
             .sort((a, b) => a[1].localeCompare(b[1]));
         fillSelect($('algoSource'), choices, source);
         fillSelect($('algoTarget'), choices, target);
+    }
+
+    function applyFarTarget(spec, picked, scope) {
+        if (!spec) return;
+        if (picked) {
+            target = picked.target;
+            fillNodeSelects();
+            targetHint = `Default target: ${ctx.who(target)} (${count(picked.hops, 'hop')} from ${ctx.who(source)}).`;
+        } else {
+            fillNodeSelects();
+            const hasFilter = scope.nodeLabels.length > 0 || scope.relationshipTypes.length > 0;
+            targetHint = `No other node is reachable from ${ctx.who(source)} with this ${hasFilter ? 'direction and filter' : 'direction'}; keeping ${ctx.who(target)}.`;
+        }
+        $('algoTargetHint').textContent = targetHint;
+        $('algoTargetHint').hidden = !targetHint;
+        $('algoCypher').textContent = buildAlgoCypher(spec, currentOptions(spec));
+    }
+
+    /** Ask the engine's single-source BFS for the farthest reachable node from source. */
+    function refreshDefaultTarget() {
+        const spec = currentSpec();
+        const token = ++defaultToken;
+        resolvingTarget = false;
+        if (!spec || !(spec.needsSource && spec.needsTarget) || targetPinned || ctx.graph.nodes.length < 2) {
+            targetHint = '';
+            $('algoTargetHint').textContent = '';
+            $('algoTargetHint').hidden = true;
+            syncRunButtons();
+            return;
+        }
+        if (!ctx.allowed || graphLoadedRef !== ctx.graph) {
+            syncRunButtons();
+            return;
+        }
+        const bfsSpec = catalog.find((a) => a.algorithm === 'bfs_all');
+        if (!bfsSpec) {
+            syncRunButtons();
+            return;
+        }
+        const scope = selectedScope();
+        const orientation = $('algoOrient').value || spec.defaultOrientation;
+        const key = `${source}|${orientation}|${scope.nodeLabels.join(',')}|${scope.relationshipTypes.join(',')}`;
+        if (farCache.has(key)) {
+            applyFarTarget(spec, farCache.get(key), scope);
+            syncRunButtons();
+            return;
+        }
+        const graphAtStart = ctx.graph;
+        const bfsCypher = buildAlgoCypher(bfsSpec, {
+            orientation,
+            sourceNode: source,
+            nodeLabels: scope.nodeLabels,
+            relationshipTypes: scope.relationshipTypes
+        });
+        resolvingTarget = true;
+        syncRunButtons();
+        ctx.probeEngine(bfsCypher).then((result) => {
+            if (token !== defaultToken || graphAtStart !== ctx.graph) return;
+            const picked = pickFarthestTarget(result, source);
+            farCache.set(key, picked);
+            resolvingTarget = false;
+            applyFarTarget(currentSpec(), picked, scope);
+            syncRunButtons();
+        }).catch(() => {
+            if (token !== defaultToken || graphAtStart !== ctx.graph) return;
+            resolvingTarget = false;
+            syncRunButtons();
+        });
     }
 
     function refreshWeightDefaults(resetChoice) {
@@ -161,7 +241,7 @@ export function algoPanel(ctx) {
         }
     }
 
-    function syncUi({ highlightMissing = false, resetOrientation = false } = {}) {
+    function syncUi({ highlightMissing = false, resetOrientation = false, refreshTarget = false } = {}) {
         const spec = currentSpec();
         $('algoUnavailable').hidden = catalog.length > 0;
         $('algoBody').hidden = catalog.length === 0;
@@ -195,12 +275,18 @@ export function algoPanel(ctx) {
         $('algoExtraNote').hidden = !extra;
 
         $('algoCypher').textContent = buildAlgoCypher(spec, currentOptions(spec));
-        $('algoRun').disabled = !ctx.allowed;
+        if (refreshTarget) {
+            refreshDefaultTarget();
+        } else {
+            $('algoTargetHint').textContent = targetHint;
+            $('algoTargetHint').hidden = !targetHint || !(spec.needsSource && spec.needsTarget);
+            syncRunButtons();
+        }
     }
 
     function runCurrent() {
         const spec = currentSpec();
-        if (!spec || !ctx.allowed) return;
+        if (!spec || !ctx.allowed || resolvingTarget) return;
         const cypher = buildAlgoCypher(spec, currentOptions(spec));
         $('algoCypher').textContent = cypher;
         ctx.runAlgoQuery(cypher);
@@ -208,7 +294,7 @@ export function algoPanel(ctx) {
 
     function copyCurrent() {
         const spec = currentSpec();
-        if (!spec) return;
+        if (!spec || resolvingTarget) return;
         const cypher = buildAlgoCypher(spec, currentOptions(spec));
         $('algoCypher').textContent = cypher;
         ctx.copyAlgoQuery(cypher);
@@ -216,11 +302,22 @@ export function algoPanel(ctx) {
 
     $('algoPick').addEventListener('change', () => {
         setTarget = false;
-        syncUi({ highlightMissing: true, resetOrientation: true });
+        syncUi({ highlightMissing: true, resetOrientation: true, refreshTarget: true });
     });
-    $('algoOrient').addEventListener('change', () => syncUi());
-    $('algoSource').addEventListener('change', () => { source = Number($('algoSource').value); syncUi(); });
-    $('algoTarget').addEventListener('change', () => { target = Number($('algoTarget').value); syncUi(); });
+    $('algoOrient').addEventListener('change', () => syncUi({ refreshTarget: true }));
+    $('algoSource').addEventListener('change', () => {
+        source = Number($('algoSource').value);
+        fillNodeSelects();
+        syncUi({ refreshTarget: true });
+    });
+    $('algoTarget').addEventListener('change', () => {
+        target = Number($('algoTarget').value);
+        targetPinned = true;
+        targetHint = '';
+        ++defaultToken;
+        resolvingTarget = false;
+        syncUi();
+    });
     $('algoWeightProp').addEventListener('input', () => syncUi({ highlightMissing: true }));
     $('algoUnitWeight').addEventListener('change', () => syncUi({ highlightMissing: true }));
     for (const id of ['algoDamping', 'algoMaxIter', 'algoTolerance']) {
@@ -240,39 +337,73 @@ export function algoPanel(ctx) {
             const graphChanged = lastGraphRef !== ctx.graph;
             if (graphChanged) {
                 lastGraphRef = ctx.graph;
+                farCache.clear();
+                source = 0;
+                target = 1;
+                targetPinned = false;
+                targetHint = '';
+                setTarget = false;
                 fillScopeChecks();
                 fillNodeSelects();
                 refreshWeightDefaults(true);
             }
+            const needTarget = graphChanged || (!targetPinned && !targetHint);
             const cur = ctx.currentRun();
             if (cur?.algo) {
-                syncUi({ highlightMissing: false });
+                syncUi({ highlightMissing: false, refreshTarget: needTarget });
                 ctx.showPlayer(cur.algo.steps.length);
                 if (!cur.algo.steps.length) ctx.stepAlgo(-1);
             } else {
-                syncUi({ highlightMissing: true });
+                syncUi({ highlightMissing: true, refreshTarget: needTarget });
                 ctx.showPlayer(0);
             }
         },
         leave() {
             active = false;
+            ++defaultToken;
+            resolvingTarget = false;
+            syncRunButtons();
         },
         changed() {
-            lastGraphRef = ctx.graph;
-            setTarget = false;
-            fillScopeChecks();
+            const graphChanged = lastGraphRef !== ctx.graph;
+            if (graphChanged) {
+                lastGraphRef = ctx.graph;
+                farCache.clear();
+                source = 0;
+                target = 1;
+                targetPinned = false;
+                targetHint = '';
+                setTarget = false;
+                fillScopeChecks();
+                refreshWeightDefaults(true);
+            }
             fillNodeSelects();
-            refreshWeightDefaults(true);
-            syncUi({ highlightMissing: active });
+            syncUi({ highlightMissing: active, refreshTarget: active && graphLoadedRef === ctx.graph });
             if (active) ctx.showPlayer(0);
+        },
+        loaded() {
+            graphLoadedRef = ctx.graph;
+            farCache.clear();
+            if (active) refreshDefaultTarget();
         },
         node(i) {
             const spec = currentSpec();
             if (spec && (spec.needsSource || spec.needsTarget)) {
-                if (spec.needsTarget && setTarget) { target = i; setTarget = false; }
-                else { source = i; setTarget = spec.needsTarget; }
-                fillNodeSelects();
-                syncUi();
+                if (spec.needsTarget && setTarget) {
+                    target = i;
+                    setTarget = false;
+                    targetPinned = true;
+                    targetHint = '';
+                    ++defaultToken;
+                    resolvingTarget = false;
+                    fillNodeSelects();
+                    syncUi();
+                } else {
+                    source = i;
+                    setTarget = spec.needsTarget;
+                    fillNodeSelects();
+                    syncUi({ refreshTarget: true });
+                }
                 return;
             }
             ctx.inspectNode(i);

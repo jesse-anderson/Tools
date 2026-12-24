@@ -4,7 +4,7 @@
 import { createProjectStore } from '../diagram_common/projects.js';
 import { downloadBlob, fileStem } from '../diagram_common/export.js';
 import { $, button, count, make, onPress, propText, tabList } from './dom.js';
-import { ALGO_GUIDE, buildAlgoCypher, formatOrientation, formatWeightMode, inspectWeights, parseMissingWeightEdges, pickAlgoRow, readAlgoSteps } from './graph-algo.js';
+import { ALGO_GUIDE, buildAlgoCypher, formatOrientation, formatWeightMode, inspectWeights, parseMissingWeightEdges, pickAlgoRow, pickFarthestTarget, readAlgoSteps } from './graph-algo.js';
 import { LIMITS, cleanState } from './graph-edit.js';
 import { GraphEngine } from './graph-engine.js';
 import { layout, seedLayout } from './graph-layout.js';
@@ -261,7 +261,8 @@ function need(ids) { if (partial() && ids.some((i) => !view.drawn(i))) draw({ fo
 
 /** Show state everywhere. keep holds the view still while editing. */
 async function refresh({ keep = false } = {}) {
-    const { nodes, edges } = state.graph;
+    const { graph } = state;
+    const { nodes, edges } = graph;
     const asked = ++turn;
     clearAnswer();
     draw({ keep });
@@ -280,6 +281,7 @@ async function refresh({ keep = false } = {}) {
     mode.changed();
     if (!allowed) return false;
     const loaded = await engine.load(state.graph);
+    if (!loaded.error && state.graph === graph) modes.modeAlgo.loaded?.();
     const tables = loaded.error ? null : await engine.export('tables');
     if (asked !== turn) return false;
     if (loaded.error) { showError(loaded.error); return false; }
@@ -715,6 +717,7 @@ const ctx = {
     get graph() { return state.graph; },
     get state() { return state; },
     currentRun: () => run,
+    probeEngine: (text) => engine.query(text, { maxEvents: 1, maxRows: MAX_ROWS }),
     inspectNode: (i) => stepsMode.node(i),
     inspectEdge: (i) => stepsMode.edge(i),
     canUndo: () => past.length > 0,
@@ -862,6 +865,6 @@ async function init() {
     document.documentElement.dataset.ready = 'true';
 }
 
-window.GraphPlayground = { subgraph, parseCsv, guess, relate, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, readAlgoSteps, buildAlgoCypher, inspectWeights, search, toCypher, ways, view, cleanState, take, current: () => state };
+window.GraphPlayground = { subgraph, parseCsv, guess, relate, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, readAlgoSteps, buildAlgoCypher, inspectWeights, pickFarthestTarget, search, toCypher, ways, view, cleanState, take, current: () => state };
 
 init();
