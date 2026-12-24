@@ -16,6 +16,7 @@ import {
 import { el, clear, fmtNum } from './dom.js';
 import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
 import { buildCpLesson, buildSudokuLesson, buildNQueensLesson, buildWorkerLesson } from './lesson-cp.js';
+import { buildSatLesson } from './lesson-sat.js';
 import { renderCpStage, renderCpComparison, reconstructCpState } from './render-cp.js';
 import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
@@ -341,9 +342,18 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
         return;
     }
     const forcedBtn = $('btnJumpForced');
+    const guessBtn = $('btnJumpGuess');
+    const conflictBtn = $('btnJumpConflict');
+    const backtrackBtn = $('btnJumpBacktrack');
+
     if (lesson.lessonKind === 'nqueens') forcedBtn.textContent = 'Jump to next forced queen';
     else if (lesson.lessonKind === 'worker') forcedBtn.textContent = 'Jump to next forced pick';
+    else if (lesson.lessonKind === 'sat') forcedBtn.textContent = 'Jump to next forced literal';
     else forcedBtn.textContent = 'Jump to next forced cell';
+
+    guessBtn.textContent = 'Jump to guess';
+    conflictBtn.textContent = lesson.lessonKind === 'sat' ? 'Jump to conflict' : 'Jump to dead end';
+    backtrackBtn.textContent = lesson.lessonKind === 'sat' ? 'Jump to learn & backjump' : 'Jump to undo';
 
     const hasForced = lesson.steps.some((s) => s.kind === 'forced');
     const nextForcedIdx = lesson.steps.findIndex((s, i) => i > currentIdx && s.kind === 'forced');
@@ -379,9 +389,9 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     }
 
     const targets = [
-        { btn: $('btnJumpGuess'), idx: lesson.steps.findIndex((s) => s.kind === 'guess') },
-        { btn: $('btnJumpConflict'), idx: lesson.steps.findIndex((s) => s.kind === 'conflict') },
-        { btn: $('btnJumpBacktrack'), idx: lesson.steps.findIndex((s) => s.kind === 'backtrack') }
+        { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess') },
+        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict') },
+        { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn') }
     ];
     for (const t of targets) {
         if (t.idx >= 0) {
@@ -394,6 +404,18 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
         }
     }
     wrap.hidden = !anyVisible;
+}
+
+function syncSatLessonPicker(presetKey) {
+    document.querySelectorAll('#satLessonPicker .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.satPreset === presetKey;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (state.mode === 'sat') {
+        $('lessonHeading').textContent = 'How a SAT Solver Learns from Conflicts';
+        $('lessonLead').textContent = 'Each clause is an OR of Boolean literals that must stay true. Step forward to watch unit clauses force literals, guesses open new decision levels, all-false clauses trigger conflicts, and CDCL learn a new clause to jump back past the dead end.';
+    }
 }
 
 function syncCpLessonCopy(presetKey) {
@@ -514,6 +536,8 @@ function renderActiveStage(stepIdx) {
         if (state.currentLesson.lessonKind === 'nqueens') visualTitle = 'N-Queens Board & Search Tree';
         else if (state.currentLesson.lessonKind === 'worker') visualTitle = 'Cost Matrix & Search Tree';
         else visualTitle = 'Sudoku Board & Search Tree';
+    } else if (state.mode === 'sat' && state.currentLesson?.isLesson) {
+        visualTitle = 'Clauses, Decision Trail & Implication Graph';
     }
     $('visualHeading').textContent = visualTitle;
 
@@ -534,8 +558,12 @@ function renderActiveStage(stepIdx) {
         renderSatStage(stage, {
             cnfModel: state.currentCnf,
             result: res,
+            lesson: state.currentLesson,
             stepIdx,
-            onSeek: (idx) => player.seek(idx)
+            onSeek: (idx) => {
+                player.pause();
+                player.seek(idx);
+            }
         });
     } else if (state.mode === 'coloring') {
         renderColoringStage(stage, {
@@ -821,9 +849,23 @@ async function prepareSatModel() {
     };
 }
 
+function loadSatResultIntoPlayer(cnf, res, algorithm) {
+    const lesson = buildSatLesson(cnf, res, { algorithm });
+    if (lesson) {
+        state.currentLesson = lesson;
+        updateLessonJumpButtons(lesson, 0);
+        player.load(lesson, false);
+        return;
+    }
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
+    player.load(res.trace, true);
+}
+
 async function solveSatMode() {
     const seq = ++state.solveSeq;
     const algorithm = $('satAlgoSelect').value;
+    syncSatLessonPicker($('satPresetSelect').value);
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
 
     const prepared = await prepareSatModel();
@@ -851,15 +893,13 @@ async function solveSatMode() {
     if (seq !== state.solveSeq) return;
 
     state.currentResult = res;
-    state.currentLesson = null;
-    updateLessonJumpButtons(null);
     setStatusBadge($('solveStatusBadge'), res.status === 'OPTIMAL' ? 'SAT (OPTIMAL)' : (res.status === 'INFEASIBLE' ? 'UNSAT (INFEASIBLE)' : res.status), statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([
         { label: 'OR-Tools Python', ext: 'py', code: pyCode },
         { label: 'DIMACS CNF', ext: 'cnf', code: dimacsOut }
     ]);
-    player.load(res.trace, true);
+    loadSatResultIntoPlayer(prepared.cnf, res, algorithm);
 }
 
 async function runSatComparison(kind) {
@@ -878,8 +918,6 @@ async function runSatComparison(kind) {
         state.currentCnf = prepared.cnf;
         state.currentDimacs = prepared.dimacs;
         state.currentResult = cdcl;
-        state.currentLesson = null;
-        updateLessonJumpButtons(null);
         setStatusBadge($('solveStatusBadge'), cdcl.status === 'OPTIMAL' ? 'SAT (OPTIMAL)' : 'UNSAT (INFEASIBLE)', statusTone(cdcl.status));
         renderCertificate(cdcl.certificate);
         const [pyCode, dimacsOut] = await Promise.all([
@@ -890,7 +928,7 @@ async function runSatComparison(kind) {
             { label: 'OR-Tools Python', ext: 'py', code: pyCode },
             { label: 'DIMACS CNF', ext: 'cnf', code: dimacsOut }
         ]);
-        player.load(cdcl.trace, true);
+        loadSatResultIntoPlayer(prepared.cnf, cdcl, 'cdcl');
 
         const data = {
             kind: 'cdcl_dpll',
@@ -1327,14 +1365,27 @@ async function switchMode(mode, autoSolve = true) {
         box.hidden = box.dataset.controls !== mode;
     });
     $('cpSatBridgePanel').hidden = mode !== 'sat';
-    $('cpLessonHeader').hidden = mode !== 'cp';
-    syncCpLessonCopy($('cpPresetSelect').value);
+    const hasLessonHeader = mode === 'cp' || mode === 'sat';
+    $('cpLessonHeader').hidden = !hasLessonHeader;
+    $('cpLessonPicker').hidden = mode !== 'cp';
+    $('satLessonPicker').hidden = mode !== 'sat';
+    if (mode === 'cp') syncCpLessonCopy($('cpPresetSelect').value);
+    else if (mode === 'sat') {
+        $('cpDemoNote').hidden = true;
+        $('cpReginCallout').hidden = true;
+        syncSatLessonPicker($('satPresetSelect').value);
+    } else {
+        $('cpDemoNote').hidden = true;
+        $('cpReginCallout').hidden = true;
+    }
     $('modeHowToLink').setAttribute('href', `#guide-${mode}`);
-    if (mode !== 'cp') {
+    if (!hasLessonHeader) {
         state.currentLesson = null;
         updateLessonJumpButtons(null);
         // Untouched modes still use the setup controls inside this fold until their lesson rounds.
         $('foldUnderHood').open = true;
+    } else {
+        $('foldUnderHood').open = false;
     }
     setSecondary(null);
     renderProblemMap();
@@ -1413,6 +1464,16 @@ function wireEvents() {
         btn.addEventListener('click', () => {
             $('cpPresetSelect').value = btn.dataset.cpPreset;
             syncCpLessonPicker(btn.dataset.cpPreset);
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+
+    // SAT lesson formula picker
+    document.querySelectorAll('#satLessonPicker .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            $('satPresetSelect').value = btn.dataset.satPreset;
+            syncSatLessonPicker(btn.dataset.satPreset);
             setSecondary(null);
             solveCurrentMode();
         });
@@ -1662,6 +1723,7 @@ window.ConstraintLab = {
     buildSudokuLesson,
     buildNQueensLesson,
     buildWorkerLesson,
+    buildSatLesson,
     buildCpTraceForPlayer,
     reconstructCpState,
     loadAnchors,
