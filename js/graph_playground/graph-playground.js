@@ -444,7 +444,14 @@ async function ask({ stayInMode = false } = {}) {
     // Only a slow query needs a way out.
     const slow = setTimeout(() => { $('cancel').hidden = false; $('resultSummary').textContent = 'Running.'; }, 300);
     try {
-        const result = await engine.query(text, { start: $('startEnd').value, maxEvents: MAX_EVENTS, maxRows: MAX_ROWS });
+        // Let the engine apply its own 2,000-event algorithm trace cap on CALL gds.* queries
+        // while keeping MAX_EVENTS (20,000) for compact MATCH search event streams.
+        const isAlgoQuery = /^\s*(?:\/\/[^\n]*\n\s*)*CALL\s+gds\./i.test(text);
+        const result = await engine.query(text, {
+            start: $('startEnd').value,
+            maxEvents: isAlgoQuery ? 0 : MAX_EVENTS,
+            maxRows: MAX_ROWS
+        });
         const sql = result.error ? null : await engine.sql(text);
         if (asked !== turn) return false;
         if (result.error) { showError(result.error); return false; }
