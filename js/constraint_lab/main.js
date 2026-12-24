@@ -331,18 +331,32 @@ function stepKindClass(kind) {
     return '';
 }
 
-function updateLessonJumpButtons(lesson) {
+function updateLessonJumpButtons(lesson, currentIdx = 0) {
     const wrap = $('cpLessonJumps');
     if (!lesson || !lesson.isLesson) {
         wrap.hidden = true;
         return;
     }
+    const forcedBtn = $('btnJumpForced');
+    const hasForced = lesson.steps.some((s) => s.kind === 'forced');
+    const nextForcedIdx = lesson.steps.findIndex((s, i) => i > currentIdx && s.kind === 'forced');
+    let anyVisible = false;
+    if (hasForced) {
+        forcedBtn.hidden = false;
+        forcedBtn.disabled = nextForcedIdx < 0;
+        forcedBtn.dataset.targetStep = String(nextForcedIdx);
+        anyVisible = true;
+    } else {
+        forcedBtn.hidden = true;
+        forcedBtn.disabled = true;
+        forcedBtn.dataset.targetStep = '-1';
+    }
+
     const targets = [
         { btn: $('btnJumpGuess'), idx: lesson.steps.findIndex((s) => s.kind === 'guess') },
         { btn: $('btnJumpConflict'), idx: lesson.steps.findIndex((s) => s.kind === 'conflict') },
         { btn: $('btnJumpBacktrack'), idx: lesson.steps.findIndex((s) => s.kind === 'backtrack') }
     ];
-    let anyVisible = false;
     for (const t of targets) {
         if (t.idx >= 0) {
             t.btn.hidden = false;
@@ -408,7 +422,8 @@ function handlePlayerUpdate({ step, index, count, playing, meta }) {
             counterStepIdx = -1;
         }
 
-        $('rawTraceMeta').textContent = `${lesson.rawSteps.length} raw events grouped into ${lesson.steps.length} lesson steps`;
+        $('rawTraceMeta').textContent = `${lesson.rawSteps.length} raw events (${lesson.steps.length} lesson steps)`;
+        updateLessonJumpButtons(lesson, index);
         renderRawTraceLog($('rawTraceList'), lesson.rawSteps, step?.rawRange, (rawIdx) => {
             const target = lesson.rawToLessonIndex.get(rawIdx);
             if (target !== undefined) {
@@ -1327,7 +1342,7 @@ function wireEvents() {
         });
     });
 
-    for (const id of ['btnJumpGuess', 'btnJumpConflict', 'btnJumpBacktrack']) {
+    for (const id of ['btnJumpForced', 'btnJumpGuess', 'btnJumpConflict', 'btnJumpBacktrack']) {
         $(id).addEventListener('click', () => {
             const idx = Number($(id).dataset.targetStep);
             if (Number.isInteger(idx) && idx >= 0) {
