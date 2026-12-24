@@ -1,70 +1,19 @@
-// Renders SAT decision trails by level, conflict implication graphs,
-// learned clauses, CDCL-vs-DPLL comparisons, and At-Most-One encoding benchmarks.
+// Renders SAT teaching lessons: clause list with per-step satisfied/open/unit/conflicting status,
+// assignment trail by decision level, conflict implication graphs, learned clauses, and comparisons.
 
 import { el, svgEl, clear } from './dom.js';
+import { evaluateClauseStatus, formatSatLitCompact, formatSatLitPlain } from './lesson-sat.js';
 
 function formatLit(lit, varNames) {
-    const abs = Math.abs(lit);
-    const sign = lit < 0 ? '-' : '+';
-    const name = Array.isArray(varNames) && varNames[abs - 1] ? varNames[abs - 1] : `x${abs}`;
-    return `${sign}${name}`;
+    return formatSatLitCompact(lit, varNames);
 }
 
-// Reconstruct the decision-level trail, learned clauses, and latest implication graph up to stepIdx.
-function reconstructSatState(steps, stepIdx) {
-    let trailByLevel = [];
-    const learnedClauses = [];
-    let latestImplication = null;
-    let latestConflictStepIdx = -1;
-    const conflictIndices = [];
-
-    const maxIdx = Math.min(stepIdx, steps.length - 1);
-    for (let i = 0; i < steps.length; i++) {
-        if (steps[i].kind === 'conflict' && steps[i].payload?.implicationGraph) {
-            conflictIndices.push(i);
-        }
-    }
-
-    for (let i = 0; i <= maxIdx; i++) {
-        const s = steps[i];
-        const p = s.payload || {};
-        if (Array.isArray(p.trailByLevel)) {
-            trailByLevel = p.trailByLevel.map((lvl) => ({
-                level: lvl.level,
-                assignments: [...(lvl.assignments || [])]
-            }));
-        } else if (s.kind === 'propagate' && p.lit !== undefined) {
-            const dl = p.decisionLevel ?? 0;
-            let col = trailByLevel.find((c) => c.level === dl);
-            if (!col) {
-                col = { level: dl, assignments: [] };
-                trailByLevel.push(col);
-                trailByLevel.sort((a, b) => a.level - b.level);
-            }
-            if (!col.assignments.some((a) => a.lit === p.lit)) {
-                col.assignments.push({
-                    lit: p.lit,
-                    varName: p.varName || `x${Math.abs(p.lit)}`,
-                    isDecision: false,
-                    reasonClause: p.reasonClause
-                });
-            }
-        }
-        if (s.kind === 'learned_clause' && Array.isArray(p.learnedClause)) {
-            learnedClauses.push({
-                stepIndex: i,
-                clause: p.learnedClause,
-                backjumpLevel: p.backjumpLevel
-            });
-        }
-        if (s.kind === 'conflict' && p.implicationGraph) {
-            latestImplication = p.implicationGraph;
-            latestConflictStepIdx = i;
-        }
-    }
-
-    return { trailByLevel, learnedClauses, latestImplication, latestConflictStepIdx, conflictIndices };
-}
+const CLAUSE_STATUS_META = {
+    satisfied: { label: 'satisfied', cls: 'is-satisfied' },
+    open: { label: 'open', cls: 'is-open' },
+    unit: { label: 'unit', cls: 'is-unit' },
+    conflicting: { label: 'conflicting', cls: 'is-conflicting' }
+};
 
 function renderImplicationGraph(graph, varNames) {
     const nodes = graph.nodes || [];
@@ -107,7 +56,7 @@ function renderImplicationGraph(graph, varNames) {
         className: 'cl-svg',
         viewBox: `0 0 ${width} ${height}`,
         role: 'img',
-        'aria-label': `Implication graph for conflict clause ${graph.conflictClauseIndex}`
+        'aria-label': `Implication graph for conflict clause ${(graph.conflictClauseIndex ?? 0) + 1}`
     });
 
     const defs = svgEl('defs', {}, [
@@ -132,7 +81,6 @@ function renderImplicationGraph(graph, varNames) {
     ]);
     svg.appendChild(defs);
 
-    // Column level headers
     colKeys.forEach((key, ci) => {
         svg.appendChild(svgEl('text', {
             x: 56 + ci * colW,
@@ -145,7 +93,6 @@ function renderImplicationGraph(graph, varNames) {
         }));
     });
 
-    // Draw edges
     for (const e of edges) {
         const a = pos.get(e.from);
         const b = pos.get(e.to);
@@ -175,11 +122,10 @@ function renderImplicationGraph(graph, varNames) {
             'font-size': '8.5',
             'font-family': 'JetBrains Mono, monospace',
             'text-anchor': 'middle',
-            text: `c${e.clauseIndex}`
+            text: `C${(e.clauseIndex ?? 0) + 1}`
         }));
     }
 
-    // Draw nodes
     for (const { x, y, node } of pos.values()) {
         const w = node.isConflict ? 66 : 54;
         const h = 24;
@@ -215,116 +161,248 @@ function renderImplicationGraph(graph, varNames) {
     return svg;
 }
 
-export function renderSatStage(container, { cnfModel, result, stepIdx, onSeek }) {
-    clear(container);
-    const steps = result?.trace?.steps || [];
-    const varNames = cnfModel?.varNames || null;
-    const state = reconstructSatState(steps, stepIdx);
+// Select clauses to render: all clauses up to 80, or a priority window for huge formulas.
+function selectClausesForDisplay(visibleClauses, assignMap, activeIdx) {
+    const evaluated = [];
+    for (let i = 0; i < visibleClauses.length; i++) {
+        const cl = visibleClauses[i];
+        const ev = evaluateClauseStatus(cl.literals, assignMap);
+        evaluated.push({ ...cl, status: ev.status, unitLit: ev.unitLit });
+    }
+    if (evaluated.length <= 80) {
+        return { rows: evaluated, truncatedList: false, total: evaluated.length };
+    }
 
-    // 1. Trail by Decision Level
+    const picked = new Set();
+    const rows = [];
+    const add = (item) => {
+        if (!item || picked.has(item.index) || rows.length >= 48) return;
+        picked.add(item.index);
+        rows.push(item);
+    };
+
+    if (activeIdx !== null && activeIdx !== undefined && evaluated[activeIdx]) {
+        add(evaluated[activeIdx]);
+    }
+    for (const item of evaluated) if (item.status === 'conflicting') add(item);
+    for (const item of evaluated) if (item.status === 'unit') add(item);
+    for (let i = evaluated.length - 1; i >= 0; i--) {
+        if (evaluated[i].isLearned) add(evaluated[i]);
+    }
+    for (const item of evaluated) if (item.status === 'open') add(item);
+    for (const item of evaluated) add(item);
+
+    rows.sort((a, b) => a.index - b.index);
+    return { rows, truncatedList: true, total: evaluated.length };
+}
+
+function renderClauseListBox(lesson, step) {
+    const varNames = lesson.varNames;
+    const assignMap = step.assignMap || new Map();
+    const visibleClauses = (lesson.allClauses || []).slice(0, step.clauseCount ?? 0);
+    const counts = step.clauseCounts || { satisfied: 0, open: 0, unit: 0, conflicting: 0 };
+    const { rows, truncatedList, total } = selectClausesForDisplay(visibleClauses, assignMap, step.activeClauseIndex);
+
+    const box = el('div', { className: 'cl-subbox cl-sat-clauses-box' });
+    box.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+        'Clauses at This Step',
+        el('span', { className: 'cl-meta', text: `${total} active` })
+    ]));
+
+    // Status count pills
+    const summary = el('div', { className: 'cl-sat-status-bar', 'aria-label': 'Clause status counts' }, [
+        el('span', { className: 'cl-sat-pill is-satisfied', dataset: { satCount: 'satisfied' }, text: `Satisfied: ${counts.satisfied}` }),
+        el('span', { className: 'cl-sat-pill is-open', dataset: { satCount: 'open' }, text: `Open: ${counts.open}` }),
+        el('span', { className: 'cl-sat-pill is-unit', dataset: { satCount: 'unit' }, text: `Unit: ${counts.unit}` }),
+        el('span', { className: 'cl-sat-pill is-conflicting', dataset: { satCount: 'conflicting' }, text: `Conflicting: ${counts.conflicting}` })
+    ]);
+    box.appendChild(summary);
+
+    if (truncatedList) {
+        box.appendChild(el('p', {
+            className: 'cl-hint',
+            text: `Showing ${rows.length} of ${total} clauses (active, conflicting, unit, learned, and open clauses first).`
+        }));
+    }
+
+    const list = el('div', { className: 'cl-sat-clause-list', role: 'list', 'aria-label': 'Formula clauses' });
+    for (const item of rows) {
+        const meta = CLAUSE_STATUS_META[item.status] || CLAUSE_STATUS_META.open;
+        const isActive = item.index === step.activeClauseIndex;
+        const rowCls = `cl-sat-clause-row ${meta.cls}${isActive ? ' is-active' : ''}${item.isLearned ? ' is-learned-clause' : ''}`;
+
+        const litNodes = [];
+        item.literals.forEach((lit, li) => {
+            if (li > 0) {
+                litNodes.push(el('span', { className: 'cl-sat-or', text: 'or' }));
+            }
+            const v = Math.abs(lit);
+            let litCls = 'cl-sat-lit';
+            if (assignMap.has(v)) {
+                const isTrue = assignMap.get(v) === (lit > 0);
+                litCls += isTrue ? ' is-true' : ' is-false';
+            } else if (item.status === 'unit' && item.unitLit === lit) {
+                litCls += ' is-unit-lit';
+            }
+            if (isActive && step.activeLit === lit) {
+                litCls += ' is-just-forced';
+            }
+            litNodes.push(el('span', { className: litCls, text: formatSatLitPlain(lit, varNames) }));
+        });
+
+        list.appendChild(el('div', {
+            className: rowCls,
+            role: 'listitem',
+            dataset: {
+                clauseIndex: item.index,
+                clauseStatus: item.status
+            }
+        }, [
+            el('span', {
+                className: 'cl-sat-clause-id',
+                text: item.isLearned ? `C${item.index + 1}*` : `C${item.index + 1}`
+            }),
+            el('span', { className: 'cl-sat-clause-lits' }, litNodes),
+            el('span', { className: `cl-sat-clause-badge ${meta.cls}`, text: meta.label })
+        ]));
+    }
+    box.appendChild(list);
+    return box;
+}
+
+function renderTrailBox(step) {
+    const trailByLevel = step.trailByLevel || [];
     const trailBox = el('div', { className: 'cl-subbox' });
     trailBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
         'Assignment Trail by Decision Level',
-        el('span', { className: 'cl-meta', text: 'Blue = decision, Plain = unit propagation' })
+        el('span', { className: 'cl-meta', text: 'Blue = guess, Plain = forced' })
     ]));
 
-    if (state.trailByLevel.length === 0) {
-        trailBox.appendChild(el('p', { className: 'cl-hint', text: 'Trail is empty at this step.' }));
-    } else {
-        const cols = el('div', { className: 'cl-trail-levels' });
-        for (const lvl of state.trailByLevel) {
-            const col = el('div', { className: 'cl-level-col' }, [
-                el('div', { className: 'cl-level-head', text: `Level ${lvl.level}` })
-            ]);
-            if (lvl.assignments.length === 0) {
-                col.appendChild(el('span', { className: 'cl-meta', text: '(empty)' }));
-            } else {
-                for (const a of lvl.assignments.slice(0, 24)) {
-                    const sign = a.lit < 0 ? '-' : '+';
-                    const label = a.varName ? `${sign}${a.varName}` : String(a.lit);
-                    col.appendChild(el('div', {
-                        className: a.isDecision ? 'cl-lit-chip is-decision' : 'cl-lit-chip'
-                    }, [
-                        el('span', { text: label }),
-                        el('span', {
-                            className: 'cl-lit-reason',
-                            text: a.isDecision ? 'dec' : `c${a.reasonClause ?? '?'}`
-                        })
-                    ]));
-                }
-                if (lvl.assignments.length > 24) {
-                    col.appendChild(el('span', { className: 'cl-meta', text: `+${lvl.assignments.length - 24} more` }));
-                }
-            }
-            cols.appendChild(col);
-        }
-        trailBox.appendChild(cols);
+    if (trailByLevel.length === 0 || trailByLevel.every((lvl) => (lvl.assignments || []).length === 0)) {
+        trailBox.appendChild(el('p', { className: 'cl-hint', text: 'No variables assigned yet at this step.' }));
+        return trailBox;
     }
-    container.appendChild(trailBox);
 
-    // 2. Split: Implication Graph + Learned Clauses
-    const split = el('div', { className: 'cl-split-2' });
+    const cols = el('div', { className: 'cl-trail-levels' });
+    for (const lvl of trailByLevel) {
+        const col = el('div', { className: 'cl-level-col', dataset: { decisionLevel: lvl.level } }, [
+            el('div', { className: 'cl-level-head', text: `Level ${lvl.level}` })
+        ]);
+        const list = lvl.assignments || [];
+        if (list.length === 0) {
+            col.appendChild(el('span', { className: 'cl-meta', text: '(empty)' }));
+        } else {
+            for (const a of list.slice(0, 24)) {
+                const sign = a.lit < 0 ? '-' : '+';
+                const label = a.varName ? `${sign}${a.varName}` : String(a.lit);
+                const isLatest = step.activeLit === a.lit && step.decisionLevel === lvl.level;
+                const chipCls = `cl-lit-chip${a.isDecision ? ' is-decision' : ''}${isLatest ? ' is-latest' : ''}`;
+                col.appendChild(el('div', { className: chipCls }, [
+                    el('span', { text: label }),
+                    el('span', {
+                        className: 'cl-lit-reason',
+                        text: a.isDecision ? 'guess' : `C${(a.reasonClause ?? 0) + 1}`
+                    })
+                ]));
+            }
+            if (list.length > 24) {
+                col.appendChild(el('span', { className: 'cl-meta', text: `+${list.length - 24} more` }));
+            }
+        }
+        cols.appendChild(col);
+    }
+    trailBox.appendChild(cols);
+    return trailBox;
+}
+
+export function renderSatStage(container, { cnfModel, result, lesson, stepIdx, onSeek }) {
+    clear(container);
+    if (!lesson || !lesson.isLesson) {
+        container.appendChild(el('p', { className: 'cl-hint', text: 'Run a SAT solve to view the step-by-step lesson.' }));
+        return;
+    }
+
+    const steps = lesson.steps || [];
+    const clampedIdx = Math.max(0, Math.min(steps.length - 1, stepIdx));
+    const step = steps[clampedIdx];
+    if (!step) return;
+
+    const varNames = lesson.varNames || cnfModel?.varNames || null;
+    const conflictIndices = lesson.conflictLessonIndices || [];
+
+    // 1. Primary lesson layout: Clause List alongside Trail by Decision Level
+    const topSplit = el('div', { className: 'cl-sat-main-split' });
+    topSplit.appendChild(renderClauseListBox(lesson, step));
+    topSplit.appendChild(renderTrailBox(step));
+    container.appendChild(topSplit);
+
+    // 2. Secondary row: Conflict Implication Graph + Learned Clauses
+    const bottomSplit = el('div', { className: 'cl-split-2' });
 
     const impBox = el('div', { className: 'cl-subbox' });
     const impHeader = el('h3', { className: 'cl-subbox-title' }, [
         'Conflict Implication Graph',
-        state.conflictIndices.length > 0
+        conflictIndices.length > 0
             ? el('button', {
                 type: 'button',
                 className: 'cl-btn cl-btn-small',
-                text: `Jump to Conflict (${state.conflictIndices.length})`,
+                text: `Jump to Conflict (${conflictIndices.length})`,
                 onClick: () => {
-                    const next = state.conflictIndices.find((idx) => idx > stepIdx) ?? state.conflictIndices[0];
-                    onSeek(next);
+                    const next = conflictIndices.find((idx) => idx > clampedIdx) ?? conflictIndices[0];
+                    if (typeof onSeek === 'function') onSeek(next);
                 }
             })
             : el('span', { className: 'cl-meta', text: '0 conflicts in trace' })
     ]);
     impBox.appendChild(impHeader);
 
-    if (state.latestImplication) {
+    if (step.implicationGraph) {
+        const g = step.implicationGraph;
+        const clauseNum = (g.conflictClauseIndex ?? 0) + 1;
+        const clauseLits = (g.conflictClause || []).map((l) => formatSatLitPlain(l, varNames)).join(' or ');
         impBox.appendChild(el('p', {
             className: 'cl-hint',
-            text: `Conflict at step ${state.latestConflictStepIdx + 1} on clause #${state.latestImplication.conflictClauseIndex}: [${(state.latestImplication.conflictClause || []).join(', ')}]`
+            text: `Conflict at lesson step ${(step.conflictStepIndex ?? clampedIdx) + 1} on Clause ${clauseNum}: (${clauseLits})`
         }));
-        impBox.appendChild(renderImplicationGraph(state.latestImplication, varNames));
-    } else if (state.conflictIndices.length > 0) {
+        impBox.appendChild(renderImplicationGraph(g, varNames));
+    } else if (conflictIndices.length > 0) {
         impBox.appendChild(el('p', {
             className: 'cl-hint',
-            text: 'Step forward to a conflict step (or click Jump to Conflict) to inspect the implication graph.'
+            text: 'Step forward to a conflict (or click Jump to Conflict) to inspect the implication graph.'
         }));
     } else {
         impBox.appendChild(el('p', {
             className: 'cl-hint',
-            text: 'Unit propagation solved this instance with zero conflicts.'
+            text: 'No conflict implication graph in this trace (DPLL does not build one, or propagation solved with zero conflicts).'
         }));
     }
 
+    const learnedSoFar = step.learnedSoFar || [];
     const learnedBox = el('div', { className: 'cl-subbox' });
     learnedBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
         'Learned 1-UIP Clauses',
-        el('span', { className: 'cl-meta', text: `${state.learnedClauses.length} learned so far` })
+        el('span', { className: 'cl-meta', text: `${learnedSoFar.length} learned so far` })
     ]));
-    if (state.learnedClauses.length === 0) {
+    if (learnedSoFar.length === 0) {
         learnedBox.appendChild(el('p', {
             className: 'cl-hint',
             text: 'No learned clauses at this step (DPLL does not learn clauses; CDCL learns a 1-UIP clause on each conflict).'
         }));
     } else {
         const list = el('ul', { className: 'cl-cert-checks' });
-        for (const lc of state.learnedClauses.slice(-8).reverse()) {
-            const textClause = lc.clause.map((l) => formatLit(l, varNames)).join(' OR ');
+        for (const lc of learnedSoFar.slice(-8).reverse()) {
+            const textClause = lc.clause.map((l) => formatSatLitPlain(l, varNames)).join(' or ');
             list.appendChild(el('li', { className: 'cl-cert-check' }, [
                 el('span', { className: 'cl-cert-mark is-pass', text: `L${lc.backjumpLevel}` }),
-                el('span', { text: `(${textClause})` })
+                el('span', { text: `C${lc.clauseIndex + 1}*: (${textClause})` })
             ]));
         }
         learnedBox.appendChild(list);
     }
 
-    split.appendChild(impBox);
-    split.appendChild(learnedBox);
-    container.appendChild(split);
+    bottomSplit.appendChild(impBox);
+    bottomSplit.appendChild(learnedBox);
+    container.appendChild(bottomSplit);
 }
 
 export function renderSatComparison(container, data) {
