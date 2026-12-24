@@ -17,6 +17,7 @@ import { el, clear, fmtNum } from './dom.js';
 import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
 import { buildCpLesson, buildSudokuLesson, buildNQueensLesson, buildWorkerLesson } from './lesson-cp.js';
 import { buildSatLesson } from './lesson-sat.js';
+import { buildColoringLesson } from './lesson-coloring.js';
 import { renderCpStage, renderCpComparison, reconstructCpState } from './render-cp.js';
 import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
@@ -349,14 +350,20 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     if (lesson.lessonKind === 'nqueens') forcedBtn.textContent = 'Jump to next forced queen';
     else if (lesson.lessonKind === 'worker') forcedBtn.textContent = 'Jump to next forced pick';
     else if (lesson.lessonKind === 'sat') forcedBtn.textContent = 'Jump to next forced literal';
+    else if (lesson.lessonKind === 'coloring') forcedBtn.textContent = 'Jump to next new color';
     else forcedBtn.textContent = 'Jump to next forced cell';
 
-    guessBtn.textContent = 'Jump to guess';
-    conflictBtn.textContent = lesson.lessonKind === 'sat' ? 'Jump to conflict' : 'Jump to dead end';
+    guessBtn.textContent = lesson.lessonKind === 'coloring' ? 'Jump to valid k' : 'Jump to guess';
+    conflictBtn.textContent = lesson.lessonKind === 'sat'
+        ? 'Jump to conflict'
+        : (lesson.lessonKind === 'coloring' ? 'Jump to failed k' : 'Jump to dead end');
     backtrackBtn.textContent = lesson.lessonKind === 'sat' ? 'Jump to learn & backjump' : 'Jump to undo';
 
-    const hasForced = lesson.steps.some((s) => s.kind === 'forced');
-    const nextForcedIdx = lesson.steps.findIndex((s, i) => i > currentIdx && s.kind === 'forced');
+    const forcedMatch = lesson.lessonKind === 'coloring'
+        ? (s) => Boolean(s.opensNewColor)
+        : (s) => s.kind === 'forced';
+    const hasForced = lesson.steps.some(forcedMatch);
+    const nextForcedIdx = lesson.steps.findIndex((s, i) => i > currentIdx && forcedMatch(s));
     let anyVisible = false;
     if (hasForced) {
         forcedBtn.hidden = false;
@@ -389,7 +396,7 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     }
 
     const targets = [
-        { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess') },
+        { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess' || s.kind === 'try_k') },
         { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict') },
         { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn') }
     ];
@@ -415,6 +422,26 @@ function syncSatLessonPicker(presetKey) {
     if (state.mode === 'sat') {
         $('lessonHeading').textContent = 'How a SAT Solver Learns from Conflicts';
         $('lessonLead').textContent = 'Each clause is an OR of Boolean literals that must stay true. Step forward to watch unit clauses force literals, guesses open new decision levels, all-false clauses trigger conflicts, and CDCL learn a new clause to jump back past the dead end.';
+    }
+}
+
+function syncColoringLessonPicker(graphKey, methodKey) {
+    document.querySelectorAll('#coloringLessonPicker .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.colGraph === graphKey && btn.dataset.colMethod === methodKey;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (state.mode === 'coloring') {
+        if (methodKey === 'cp' || methodKey === 'sat') {
+            $('lessonHeading').textContent = 'How Exact Search Proves the Smallest Coloring';
+            $('lessonLead').textContent = 'A fast heuristic can miss a smaller coloring, so exact CP and SAT solvers test k = 1, 2, ... in order. Step forward to see each k fail until the smallest valid coloring succeeds and proves k - 1 impossible.';
+        } else if (methodKey === 'greedy') {
+            $('lessonHeading').textContent = 'How Greedy Graph Coloring Picks Colors';
+            $('lessonLead').textContent = 'Greedy visits nodes in a fixed order and gives each node the smallest color not used by its neighbors. Step forward to see why a bad order can waste extra colors even on a 2-colorable graph.';
+        } else {
+            $('lessonHeading').textContent = 'How DSATUR Picks the Tightest Node Next';
+            $('lessonLead').textContent = 'DSATUR always colors whichever uncolored node already touches the most distinct neighbor colors, then assigns the smallest color not used by a neighbor. Step forward to watch each node and its neighbors.';
+        }
     }
 }
 
@@ -538,6 +565,9 @@ function renderActiveStage(stepIdx) {
         else visualTitle = 'Sudoku Board & Search Tree';
     } else if (state.mode === 'sat' && state.currentLesson?.isLesson) {
         visualTitle = 'Clauses, Decision Trail & Implication Graph';
+    } else if (state.mode === 'coloring' && state.currentLesson?.isLesson) {
+        const m = state.currentLesson.method;
+        visualTitle = (m === 'cp' || m === 'sat') ? 'Graph Coloring & Exact-k Search' : 'Graph Coloring & Neighbor Colors';
     }
     $('visualHeading').textContent = visualTitle;
 
@@ -572,6 +602,7 @@ function renderActiveStage(stepIdx) {
             method: $('colMethodSelect').value,
             greedyOrder: state.currentGreedyOrder,
             result: res,
+            lesson: state.currentLesson,
             stepIdx
         });
     } else if (state.mode === 'lpmip') {
@@ -989,10 +1020,28 @@ function getColoringGreedyOrder(graphKey, graphMeta) {
     return Array.from({ length: graphMeta.nodes }, (_, i) => i);
 }
 
+function loadColoringResultIntoPlayer(graphModel, graphMeta, res, methodKey, greedyOrder) {
+    const lesson = buildColoringLesson(graphModel, res, {
+        method: methodKey,
+        greedyOrder,
+        triangles: graphMeta?.triangles
+    });
+    if (lesson) {
+        state.currentLesson = lesson;
+        updateLessonJumpButtons(lesson, 0);
+        player.load(lesson, false);
+        return;
+    }
+    state.currentLesson = null;
+    updateLessonJumpButtons(null);
+    player.load(res.trace, true);
+}
+
 async function solveColoringMode(runAll = false) {
     const seq = ++state.solveSeq;
     const graphKey = $('colPresetSelect').value;
     const methodKey = $('colMethodSelect').value;
+    syncColoringLessonPicker(graphKey, methodKey);
     const graphMeta = getColoringGraphMeta(graphKey);
     const graphModel = { name: graphMeta.name, numNodes: graphMeta.nodes, edges: graphMeta.edges };
     const greedyOrder = getColoringGreedyOrder(graphKey, graphMeta);
@@ -1051,24 +1100,24 @@ async function solveColoringMode(runAll = false) {
 
         const activeIdx = Math.max(0, rows.findIndex((r) => r.methodKey === methodKey));
         const active = rows[activeIdx].result;
+        const activeMethod = rows[activeIdx].methodKey;
         state.currentResult = active;
-        state.currentLesson = null;
-        updateLessonJumpButtons(null);
         setStatusBadge($('solveStatusBadge'), active.status, statusTone(active.status));
         renderCertificate(active.certificate);
         renderExports([{ label: 'OR-Tools Python (CP-SAT)', ext: 'py', code: pyCode }]);
-        player.load(active.trace, true);
+        loadColoringResultIntoPlayer(graphModel, graphMeta, active, activeMethod, greedyOrder);
 
         state.secondaryData = rows;
         setSecondary(`Coloring Comparison (${graphMeta.name})`, 'Click Inspect to view any method trace on the shared graph', (box) => {
             renderColoringComparison(box, rows, (mk) => {
                 $('colMethodSelect').value = mk;
+                syncColoringLessonPicker(graphKey, mk);
                 const found = rows.find((r) => r.methodKey === mk);
                 if (found) {
                     state.currentResult = found.result;
                     setStatusBadge($('solveStatusBadge'), found.result.status, statusTone(found.result.status));
                     renderCertificate(found.result.certificate);
-                    player.load(found.result.trace, true);
+                    loadColoringResultIntoPlayer(graphModel, graphMeta, found.result, mk, greedyOrder);
                 }
             });
         });
@@ -1082,12 +1131,10 @@ async function solveColoringMode(runAll = false) {
     if (seq !== state.solveSeq) return;
 
     state.currentResult = res;
-    state.currentLesson = null;
-    updateLessonJumpButtons(null);
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([{ label: 'OR-Tools Python (CP-SAT)', ext: 'py', code: pyCode }]);
-    player.load(res.trace, true);
+    loadColoringResultIntoPlayer(graphModel, graphMeta, res, methodKey, greedyOrder);
 }
 
 async function solveLpMipMode() {
@@ -1365,15 +1412,20 @@ async function switchMode(mode, autoSolve = true) {
         box.hidden = box.dataset.controls !== mode;
     });
     $('cpSatBridgePanel').hidden = mode !== 'sat';
-    const hasLessonHeader = mode === 'cp' || mode === 'sat';
+    const hasLessonHeader = mode === 'cp' || mode === 'sat' || mode === 'coloring';
     $('cpLessonHeader').hidden = !hasLessonHeader;
     $('cpLessonPicker').hidden = mode !== 'cp';
     $('satLessonPicker').hidden = mode !== 'sat';
+    $('coloringLessonPicker').hidden = mode !== 'coloring';
     if (mode === 'cp') syncCpLessonCopy($('cpPresetSelect').value);
     else if (mode === 'sat') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
         syncSatLessonPicker($('satPresetSelect').value);
+    } else if (mode === 'coloring') {
+        $('cpDemoNote').hidden = true;
+        $('cpReginCallout').hidden = true;
+        syncColoringLessonPicker($('colPresetSelect').value, $('colMethodSelect').value);
     } else {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
@@ -1474,6 +1526,18 @@ function wireEvents() {
         btn.addEventListener('click', () => {
             $('satPresetSelect').value = btn.dataset.satPreset;
             syncSatLessonPicker(btn.dataset.satPreset);
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+
+    // Coloring lesson graph/method picker
+    document.querySelectorAll('#coloringLessonPicker .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            $('colPresetSelect').value = btn.dataset.colGraph;
+            $('colMethodSelect').value = btn.dataset.colMethod;
+            if (btn.dataset.colOrder) $('colGreedyOrderSelect').value = btn.dataset.colOrder;
+            syncColoringLessonPicker(btn.dataset.colGraph, btn.dataset.colMethod);
             setSecondary(null);
             solveCurrentMode();
         });
@@ -1724,6 +1788,7 @@ window.ConstraintLab = {
     buildNQueensLesson,
     buildWorkerLesson,
     buildSatLesson,
+    buildColoringLesson,
     buildCpTraceForPlayer,
     reconstructCpState,
     loadAnchors,

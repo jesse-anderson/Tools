@@ -134,6 +134,14 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-sat-preset="satlib_uuf50" aria-pressed="false">SATLIB uuf50 (50 vars, UNSAT)</button>
                         <button type="button" class="cl-pick-btn" data-sat-preset="sudoku_wiki" aria-pressed="false">Wikipedia Sudoku CNF</button>
                     </div>
+
+                    <div class="cl-puzzle-picker" id="coloringLessonPicker" role="group" aria-label="Choose a graph coloring lesson" hidden>
+                        <button type="button" class="cl-pick-btn active" data-col-graph="grotzsch" data-col-method="dsatur" aria-pressed="true">Grotzsch (DSATUR)</button>
+                        <button type="button" class="cl-pick-btn" data-col-graph="grotzsch" data-col-method="cp" aria-pressed="false">Grotzsch (CP exact-k)</button>
+                        <button type="button" class="cl-pick-btn" data-col-graph="crown" data-col-method="greedy" data-col-order="interleaved" aria-pressed="false">Crown 6+6 (Greedy trap)</button>
+                        <button type="button" class="cl-pick-btn" data-col-graph="crown" data-col-method="dsatur" aria-pressed="false">Crown 6+6 (DSATUR)</button>
+                        <button type="button" class="cl-pick-btn" data-col-graph="petersen" data-col-method="sat" aria-pressed="false">Petersen (SAT exact-k)</button>
+                    </div>
                 </section>
 
                 <!-- Step Player & Plain-English Deduction Bar -->
@@ -345,7 +353,7 @@ Last Updated: December 2026
                                     <label class="cl-label" for="colPresetSelect">Graph</label>
                                     <select class="cl-select" id="colPresetSelect">
                                         <option value="crown">Crown 6+6 (12 nodes, bipartite, chromatic = 2)</option>
-                                        <option value="grotzsch">Grotzsch / Mycielski 4 (11 nodes, 0 triangles, chromatic = 4)</option>
+                                        <option value="grotzsch" selected>Grotzsch / Mycielski 4 (11 nodes, 0 triangles, chromatic = 4)</option>
                                         <option value="petersen">Petersen Graph (10 nodes, 0 triangles, chromatic = 3)</option>
                                         <option value="mycielski5">Mycielski 5 (23 nodes, 0 triangles, chromatic = 5)</option>
                                     </select>
@@ -355,7 +363,7 @@ Last Updated: December 2026
                                             <label class="cl-label" for="colMethodSelect">Active method (trace)</label>
                                             <select class="cl-select" id="colMethodSelect">
                                                 <option value="greedy">Greedy (fixed order)</option>
-                                                <option value="dsatur">DSATUR (saturation order)</option>
+                                                <option value="dsatur" selected>DSATUR (saturation order)</option>
                                                 <option value="cp">CP (exact chromatic)</option>
                                                 <option value="sat">SAT (exact chromatic)</option>
                                             </select>
