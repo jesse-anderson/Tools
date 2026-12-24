@@ -307,6 +307,23 @@ function replaySudokuRawTrace(model, rawSteps, geom) {
     return { initDomains, givens, frames, exactnessIssues };
 }
 
+function getEarlierRuledOut(frame, geom, cell, forcedValue, accountedDigits) {
+    const domBefore = frame.domainsBefore.get(cell);
+    const accounted = new Set(accountedDigits);
+    const out = [];
+    for (let d = 1; d <= geom.gridSize; d++) {
+        if (d === forcedValue || accounted.has(d)) continue;
+        if (!domBefore || !domBefore.has(d)) out.push(d);
+    }
+    return out;
+}
+
+function formatEarlierClause(digits) {
+    if (!digits || digits.length === 0) return '';
+    const verb = digits.length === 1 ? 'was' : 'were';
+    return `${formatList(digits)} ${verb} already ruled out`;
+}
+
 function buildSinglePropagateSentence(frame, geom) {
     const region = frame.region;
     const regionTitle = region ? region.title : 'This group';
@@ -352,15 +369,38 @@ function buildSinglePropagateSentence(frame, geom) {
             const [cell, vals] = prunedEntries[0];
             const rem = sortedVals(frame.domains.get(cell));
             if (rem.length === 1) {
-                sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${formatList(vals)}, so ${formatCellName(cell)} must be ${rem[0]}.`;
+                const earlier = getEarlierRuledOut(frame, geom, cell, rem[0], vals);
+                const earlierPart = earlier.length > 0 ? `, and ${formatEarlierClause(earlier)}` : '';
+                sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${formatList(vals)}${earlierPart}, so ${formatCellName(cell)} must be ${rem[0]}.`;
             } else {
                 sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${formatList(vals)}, leaving ${formatList(rem, 'or')} in ${formatCellName(cell)}.`;
             }
-        } else if (frame.newlyForced.length > 0 && narrowedOnlyCells.length > 0) {
-            const sep = frame.newlyForced.length > 1 ? ', and' : ' and';
-            sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}, forcing ${formatForcedList(frame.newlyForced)}${sep} narrowing ${formatCellList(narrowedOnlyCells)}.`;
-        } else if (frame.newlyForced.length > 0) {
-            sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}, forcing ${formatForcedList(frame.newlyForced)}.`;
+        } else if (frame.newlyForced.length === 1) {
+            const nf = frame.newlyForced[0];
+            const cellRemoved = frame.prunedByCell.get(nf.cell) || [];
+            const earlier = getEarlierRuledOut(frame, geom, nf.cell, nf.value, cellRemoved);
+            if (cellRemoved.length === allRemoved.length) {
+                const earlierPart = earlier.length > 0 ? `, and ${formatEarlierClause(earlier)}` : '';
+                const narrowNote = narrowedOnlyCells.length > 0
+                    ? ` (also narrowing ${formatCellList(narrowedOnlyCells)})`
+                    : '';
+                sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}${earlierPart}, so ${formatCellName(nf.cell)} must be ${nf.value}${narrowNote}.`;
+            } else {
+                const earlierPart = earlier.length > 0 ? ' (with other digits already ruled out earlier)' : '';
+                if (narrowedOnlyCells.length > 0) {
+                    sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}${earlierPart}, forcing ${formatForcedList(frame.newlyForced)} and narrowing ${formatCellList(narrowedOnlyCells)}.`;
+                } else {
+                    sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}${earlierPart}, forcing ${formatForcedList(frame.newlyForced)}.`;
+                }
+            }
+        } else if (frame.newlyForced.length > 1) {
+            const anyEarlier = frame.newlyForced.some((nf) => getEarlierRuledOut(frame, geom, nf.cell, nf.value, allRemoved).length > 0);
+            const earlierPart = anyEarlier ? ' (with other digits already ruled out earlier)' : '';
+            if (narrowedOnlyCells.length > 0) {
+                sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}${earlierPart}, forcing ${formatForcedList(frame.newlyForced)}, and narrowing ${formatCellList(narrowedOnlyCells)}.`;
+            } else {
+                sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}${earlierPart}, forcing ${formatForcedList(frame.newlyForced)}.`;
+            }
         } else {
             sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList} from ${formatCellList(narrowedOnlyCells)}.`;
         }
@@ -376,50 +416,79 @@ function buildSinglePropagateSentence(frame, geom) {
         const followForced = initialTriggers.length > 0 ? chainedForced : [];
         const hasMultiHop = chainedForced.some((f) => cascadeRemoved.includes(f.value));
 
+        const groupDigits = allFixedBeforeDigits.length > 0 ? allFixedBeforeDigits : beforeTaken;
+        if (allFixedBeforeDigits.length > 0) finalCauseCells = allFixedBeforeCells;
+
+        let lead = '';
+        if (triggers.length === 1) {
+            const earlier = getEarlierRuledOut(frame, geom, triggers[0].cell, triggers[0].value, groupDigits);
+            const earlierPart = earlier.length > 0 ? `, and ${formatEarlierClause(earlier)}` : '';
+            lead = `${regionTitle} already has ${formatList(groupDigits)}${earlierPart}, forcing ${formatForcedList(triggers)}`;
+        } else {
+            const anyEarlier = triggers.some((t) => getEarlierRuledOut(frame, geom, t.cell, t.value, groupDigits).length > 0);
+            const earlierPart = anyEarlier ? ' (with other digits already ruled out earlier)' : '';
+            lead = `${regionTitle} already has ${formatList(groupDigits)}${earlierPart}, forcing ${formatForcedList(triggers)}`;
+        }
+
         if (hasMultiHop) {
             const tailParts = [];
             if (followForced.length > 0) tailParts.push(`force ${formatForcedList(followForced)}`);
             if (narrowedOnlyCells.length > 0) tailParts.push(`narrow ${formatCellList(narrowedOnlyCells)}`);
             const tail = tailParts.length > 0 ? ` to ${tailParts.join(' and ')}` : '';
-            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which cascades in ${regionLabel}${tail}.`;
+            sentence = `${lead}, which cascades in ${regionLabel}${tail}.`;
         } else if (followForced.length > 0 && narrowedOnlyCells.length > 0) {
             const sep = followForced.length > 1 ? ', and' : ' and';
-            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which also rules out ${formatList(cascadeRemoved)} in ${regionLabel}, forcing ${formatForcedList(followForced)}${sep} narrowing ${formatCellList(narrowedOnlyCells)}.`;
+            sentence = `${lead}, which also rules out ${formatList(cascadeRemoved)} in ${regionLabel}, forcing ${formatForcedList(followForced)}${sep} narrowing ${formatCellList(narrowedOnlyCells)}.`;
         } else if (followForced.length > 0) {
-            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which also rules out ${formatList(cascadeRemoved)} in ${regionLabel} and forces ${formatForcedList(followForced)}.`;
+            sentence = `${lead}, which also rules out ${formatList(cascadeRemoved)} in ${regionLabel} and forces ${formatForcedList(followForced)}.`;
         } else if (narrowedOnlyCells.length > 0) {
-            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which also crosses ${formatList(cascadeRemoved)} off ${formatCellList(narrowedOnlyCells)}.`;
+            sentence = `${lead}, which also crosses ${formatList(cascadeRemoved)} off ${formatCellList(narrowedOnlyCells)}.`;
         } else {
-            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)} in ${regionLabel}.`;
+            sentence = `${lead} in ${regionLabel}.`;
         }
     } else if (prunedEntries.length === 1) {
         const [cell, vals] = prunedEntries[0];
         const rem = sortedVals(frame.domains.get(cell));
         if (rem.length === 1) {
-            if (allFixedBeforeDigits.length === geom.gridSize - 1) {
-                finalCauseCells = allFixedBeforeCells;
-                sentence = `${regionTitle} already has ${formatList(allFixedBeforeDigits)}, so ${formatCellName(cell)} must be ${rem[0]}.`;
-            } else {
-                sentence = `${regionTitle} already has ${formatList(vals)}, so ${formatCellName(cell)} must be ${rem[0]}.`;
-            }
+            const groupDigits = allFixedBeforeDigits.length > 0 ? allFixedBeforeDigits : vals;
+            if (allFixedBeforeDigits.length > 0) finalCauseCells = allFixedBeforeCells;
+            const earlier = getEarlierRuledOut(frame, geom, cell, rem[0], groupDigits);
+            const earlierPart = earlier.length > 0 ? `, and ${formatEarlierClause(earlier)}` : '';
+            sentence = `${regionTitle} already has ${formatList(groupDigits)}${earlierPart}, so ${formatCellName(cell)} must be ${rem[0]}.`;
         } else if (rem.length <= 4) {
             sentence = `${regionTitle} already has ${formatList(vals)}, so ${formatCellName(cell)} can only be ${formatList(rem, 'or')}.`;
         } else {
             const pronoun = vals.length === 1 ? 'it' : 'them';
             sentence = `${regionTitle} already has ${formatList(vals)}, crossing ${pronoun} off ${formatCellName(cell)} (leaving ${formatList(rem, 'or')}).`;
         }
+    } else if (frame.newlyForced.length > 0) {
+        const groupDigits = allFixedBeforeDigits.length > 0
+            ? allFixedBeforeDigits
+            : (beforeTaken.length > 0 ? beforeTaken : allRemoved);
+        if (allFixedBeforeDigits.length > 0) finalCauseCells = allFixedBeforeCells;
+
+        if (frame.newlyForced.length === 1) {
+            const nf = frame.newlyForced[0];
+            const earlier = getEarlierRuledOut(frame, geom, nf.cell, nf.value, groupDigits);
+            const earlierPart = earlier.length > 0 ? `, and ${formatEarlierClause(earlier)}` : '';
+            const narrowNote = narrowedOnlyCells.length > 0
+                ? ` (also narrowing ${formatCellList(narrowedOnlyCells)})`
+                : '';
+            sentence = `${regionTitle} already has ${formatList(groupDigits)}${earlierPart}, so ${formatCellName(nf.cell)} must be ${nf.value}${narrowNote}.`;
+        } else {
+            const anyEarlier = frame.newlyForced.some((nf) => getEarlierRuledOut(frame, geom, nf.cell, nf.value, groupDigits).length > 0);
+            const earlierPart = anyEarlier ? ' (with other digits already ruled out earlier)' : '';
+            if (narrowedOnlyCells.length > 0) {
+                sentence = `${regionTitle} already has ${formatList(groupDigits)}${earlierPart}, forcing ${formatForcedList(frame.newlyForced)}, and narrowing ${formatCellList(narrowedOnlyCells)}.`;
+            } else {
+                sentence = `${regionTitle} already has ${formatList(groupDigits)}${earlierPart}, forcing ${formatForcedList(frame.newlyForced)}.`;
+            }
+        }
     } else {
         const knownDigits = beforeTaken.length > 0 ? beforeTaken : allRemoved;
         const knownList = formatList(knownDigits);
         const pronoun = knownDigits.length === 1 ? 'it' : 'them';
-        if (frame.newlyForced.length > 0 && narrowedOnlyCells.length > 0) {
-            const sep = frame.newlyForced.length > 1 ? ', and' : ' and';
-            sentence = `${regionTitle} already has ${knownList}, forcing ${formatForcedList(frame.newlyForced)}${sep} crossing ${pronoun} off ${formatCellList(narrowedOnlyCells)}.`;
-        } else if (frame.newlyForced.length > 0) {
-            sentence = `${regionTitle} already has ${knownList}, forcing ${formatForcedList(frame.newlyForced)}.`;
-        } else {
-            sentence = `${regionTitle} already has ${knownList}, crossing ${pronoun} off ${formatCellList(narrowedOnlyCells)}.`;
-        }
+        sentence = `${regionTitle} already has ${knownList}, crossing ${pronoun} off ${formatCellList(narrowedOnlyCells)}.`;
     }
 
     return {
