@@ -22,10 +22,10 @@ export const ALGO_GUIDE = {
         conflictUniqueness: 'A non-bipartite graph can contain several odd cycles; this shows one odd-cycle witness.'
     },
     bridges: {
-        how: 'Runs Tarjan depth-first search ignoring direction. A tree relationship is a bridge when the subtree below it has no alternate edge reaching back to the parent or earlier, meaning removing that one relationship splits the graph.'
+        how: 'Runs Tarjan depth-first search ignoring direction. A tree relationship is a bridge when the subtree below it has no alternate edge reaching back to the parent or earlier, meaning removing that one relationship splits its component in two.'
     },
     articulation_points: {
-        how: 'Runs Tarjan depth-first search ignoring direction. A non-root node is an articulation point (cut vertex) when at least one child subtree cannot reach above it without passing through that node; a root is one if it has two or more independent DFS children.'
+        how: 'Runs Tarjan depth-first search ignoring direction. A non-root node is a cut node (also called an articulation point) when at least one child subtree cannot reach above it without passing through that node, so removing it splits its component; a root is one if it has two or more independent DFS children.'
     },
     stoer_wagner: {
         how: 'Repeatedly grows a tightly connected set by adding the most strongly linked node until two nodes remain, records the cut separating the last node, and merges the last two nodes into one. The smallest cut seen across all phases is the global minimum cut.',
@@ -467,22 +467,22 @@ export function buildAlgoOverview(result, graph, name) {
 
     if (algo === 'articulation_points') {
         const nodeStates = new Map();
-        const badges = new Map();
+        const rings = new Set();
         if (colIndex.nodeId !== undefined) {
             for (const r of rows) {
                 const n = r[colIndex.nodeId]?.node;
-                if (n !== undefined) { nodeStates.set(n, 'no'); badges.set(n, '!'); }
+                if (n !== undefined) { nodeStates.set(n, 'no'); rings.add(n); }
             }
         } else {
             for (const s of trace.steps) {
                 if (s.kind === 'mark' && s.tag === 'articulation') {
-                    for (const n of s.nodes ?? []) { nodeStates.set(n, 'no'); badges.set(n, '!'); }
+                    for (const n of s.nodes ?? []) { nodeStates.set(n, 'no'); rings.add(n); }
                 }
             }
         }
         return {
-            mark: { nodes: nodeStates, edges: new Map(), badges, dim: nodeStates.size > 0 },
-            legend: { kind: 'articulation', items: [{ state: 'no', label: nodeStates.size ? `Articulation point (${nodeStates.size})` : 'No articulation points found' }] }
+            mark: { nodes: nodeStates, edges: new Map(), rings, dim: nodeStates.size > 0 },
+            legend: { kind: 'articulation', items: [{ state: 'cut-ring', label: nodeStates.size ? `Cut node (outer ring, ${nodeStates.size})` : 'No cut nodes found' }] }
         };
     }
 
@@ -602,6 +602,10 @@ export function readAlgoSteps(result, graph, name) {
         const e = graph.edges[id];
         return e ? `${who(e.from)} ${e.type} ${who(e.to)}` : `#${id}`;
     };
+    const edgePair = (id) => {
+        const e = graph.edges[id];
+        return e ? `${who(e.from)}-${who(e.to)}` : `#${id}`;
+    };
     const overview = buildAlgoOverview(result, graph, name);
 
     const steps = [];
@@ -629,7 +633,7 @@ export function readAlgoSteps(result, graph, name) {
     const tarjanNoChangeText = (s) => {
         const toDisc = discOf.get(s.to);
         const toDesc = toDisc !== undefined ? `${who(s.to)} (discovery ${toDisc})` : who(s.to);
-        return `${who(s.from)} can reach ${toDesc}, but its low-link is already ${s.value}.`;
+        return `${who(s.from)} can reach ${toDesc}, but ${who(s.from)}'s low-link is already ${s.value}.`;
     };
 
     const tarjanStepLegend = algo === 'bridges'
@@ -651,12 +655,13 @@ export function readAlgoSteps(result, graph, name) {
                     { state: 'ret', label: 'DFS return' },
                     { state: 'path', label: 'Cycle bypass' },
                     { state: 'keep', label: 'No change' },
-                    { state: 'no', label: 'Cut node (!)' }
+                    { state: 'cut-ring', label: 'Cut node (outer ring)' }
                 ]
             }
             : overview.legend;
 
-    for (const s of trace.steps) {
+    for (let stepIdx = 0; stepIdx < trace.steps.length; stepIdx++) {
+        const s = trace.steps[stepIdx];
         if (algo === 'wcc') {
             if (s.kind === 'start') {
                 const idx = groupColorIndex(groupIds, s.group ?? groupIds.size);
@@ -831,37 +836,33 @@ export function readAlgoSteps(result, graph, name) {
                 lowOf.set(s.node, s.secondary);
                 if (s.via !== undefined) dfsEdges.add(s.via);
                 const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
-                for (const ap of foundAPs) nodes.set(ap, 'no');
                 nodes.set(s.node, 'try');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 for (const b of foundBridges) edges.set(b, 'no');
                 if (s.via !== undefined && !foundBridges.has(s.via)) edges.set(s.via, 'try');
                 const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
-                for (const ap of foundAPs) badges.set(ap, '!');
                 steps.push({
                     text: `Visit ${who(s.node)} (discovery ${s.value}, low-link ${s.secondary})${s.via !== undefined ? ` along ${graph.edges[s.via]?.type ?? 'relationship'}` : ''}.`,
                     focus: [s.node],
-                    mark: { nodes, edges, badges, dim: true },
+                    mark: { nodes, edges, badges, rings: new Set(foundAPs), dim: true },
                     legend: tarjanStepLegend
                 });
             } else if (s.kind === 'relax') {
                 const lowered = s.lowered !== false;
                 lowOf.set(s.from, s.value);
                 const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
-                for (const ap of foundAPs) nodes.set(ap, 'no');
                 nodes.set(s.from, 'try');
                 nodes.set(s.to, lowered ? 'path' : 'keep');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 for (const b of foundBridges) edges.set(b, 'no');
                 edges.set(s.edge, lowered ? 'path' : 'keep');
                 const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
-                for (const ap of foundAPs) badges.set(ap, '!');
                 steps.push({
                     text: lowered
-                        ? `Alternate route from ${who(s.from)} to ${who(s.to)} lowers low-link to ${s.value} (cycle bypass found).`
+                        ? `Alternate route from ${who(s.from)} to ${who(s.to)} lowers ${who(s.from)}'s low-link to ${s.value} (cycle bypass found).`
                         : tarjanNoChangeText(s),
                     focus: [s.from, s.to],
-                    mark: { nodes, edges, badges, dim: true },
+                    mark: { nodes, edges, badges, rings: new Set(foundAPs), dim: true },
                     legend: tarjanStepLegend
                 });
             } else if (s.kind === 'return') {
@@ -870,22 +871,48 @@ export function readAlgoSteps(result, graph, name) {
                 const lowVerb = prevLow !== undefined && s.parentLow !== prevLow ? 'becomes' : 'stays';
                 const pName = who(s.parent);
                 const cName = who(s.child);
+                const next = trace.steps[stepIdx + 1];
+
+                // Fold an immediately following bridge or cut-node mark into this return step
+                // so the verdict and visual highlight appear together without a duplicate step.
+                let isBridgeReturn = false;
+                if (s.verdict === 'bridge') {
+                    foundBridges.add(s.edge);
+                    isBridgeReturn = true;
+                    if (next && next.kind === 'mark' && next.tag === 'bridge' && (next.edges ?? []).includes(s.edge)) {
+                        for (const e of next.edges ?? []) foundBridges.add(e);
+                        stepIdx++;
+                    }
+                } else if (s.verdict === 'articulation') {
+                    foundAPs.add(s.parent);
+                    if (next && next.kind === 'mark' && next.tag === 'articulation' && (next.nodes ?? []).includes(s.parent)) {
+                        for (const n of next.nodes ?? []) foundAPs.add(n);
+                        stepIdx++;
+                    }
+                } else if (s.verdict === 'root_child') {
+                    const kids = s.rootChildren ?? 1;
+                    if (kids >= 2) foundAPs.add(s.parent);
+                    if (next && next.kind === 'mark' && next.tag === 'articulation' && (next.nodes ?? []).includes(s.parent)) {
+                        for (const n of next.nodes ?? []) foundAPs.add(n);
+                        stepIdx++;
+                    }
+                }
+
                 const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
-                for (const ap of foundAPs) nodes.set(ap, 'no');
-                nodes.set(s.child, foundAPs.has(s.child) ? 'no' : 'ret');
-                nodes.set(s.parent, foundAPs.has(s.parent) ? 'no' : 'try');
+                nodes.set(s.child, 'ret');
+                nodes.set(s.parent, 'try');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 for (const b of foundBridges) edges.set(b, 'no');
-                edges.set(s.edge, 'ret');
+                if (!isBridgeReturn) edges.set(s.edge, 'ret');
                 const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
-                for (const ap of foundAPs) badges.set(ap, '!');
+
                 let text;
                 if (s.verdict === 'bridge') {
-                    text = `Back at ${pName} from ${cName}: ${cName}'s low-link ${s.childLow} is greater than ${pName}'s discovery ${s.parentDisc}, so ${pName}-${cName} is a bridge.`;
+                    text = `Back at ${pName} from ${cName}: ${cName}'s low-link ${s.childLow} is greater than ${pName}'s discovery ${s.parentDisc}, so ${pName}-${cName} is a bridge; removing ${pName}-${cName} splits its component in two.`;
                 } else if (s.verdict === 'not_bridge') {
                     text = `Back at ${pName} from ${cName}: ${cName}'s low-link ${s.childLow} is not greater than ${pName}'s discovery ${s.parentDisc}, so ${pName}-${cName} is not a bridge; ${pName}'s low-link ${lowVerb} ${s.parentLow}.`;
                 } else if (s.verdict === 'articulation') {
-                    text = `Back at ${pName} from ${cName}: ${cName}'s low-link ${s.childLow} is greater than or equal to ${pName}'s discovery ${s.parentDisc}, so ${pName} is a cut node.`;
+                    text = `Back at ${pName} from ${cName}: ${cName}'s low-link ${s.childLow} is greater than or equal to ${pName}'s discovery ${s.parentDisc}, so ${pName} is a cut node; removing ${pName} splits its component.`;
                 } else if (s.verdict === 'already_articulation') {
                     text = `Back at ${pName} from ${cName}: ${cName}'s low-link ${s.childLow} is greater than or equal to ${pName}'s discovery ${s.parentDisc}, and ${pName} is already a cut node.`;
                 } else if (s.verdict === 'not_articulation') {
@@ -893,16 +920,20 @@ export function readAlgoSteps(result, graph, name) {
                 } else if (s.verdict === 'root_child') {
                     const kids = s.rootChildren ?? 1;
                     const kidText = plural(kids, 'DFS child', 'DFS children');
-                    text = kids < 2
-                        ? `Back at ${pName} from ${cName}: the start node ${pName} now has ${kidText}; it is a cut node only with 2 or more.`
-                        : `Back at ${pName} from ${cName}: the start node ${pName} now has ${kidText}, so ${pName} is a cut node.`;
+                    if (kids < 2) {
+                        text = `Back at ${pName} from ${cName}: the start node ${pName} now has ${kidText}; it is a cut node only with 2 or more.`;
+                    } else if (kids === 2) {
+                        text = `Back at ${pName} from ${cName}: the start node ${pName} now has ${kidText}, so ${pName} is a cut node; removing ${pName} splits its component.`;
+                    } else {
+                        text = `Back at ${pName} from ${cName}: the start node ${pName} now has ${kidText}, and ${pName} is already a cut node.`;
+                    }
                 } else {
                     text = `Back at ${pName} from ${cName}: ${pName}'s low-link ${lowVerb} ${s.parentLow}.`;
                 }
                 steps.push({
                     text,
                     focus: [s.parent, s.child],
-                    mark: { nodes, edges, badges, dim: true },
+                    mark: { nodes, edges, badges, rings: new Set(foundAPs), dim: true },
                     legend: tarjanStepLegend
                 });
             } else if (s.kind === 'mark' && s.tag === 'bridge') {
@@ -913,22 +944,20 @@ export function readAlgoSteps(result, graph, name) {
                 for (const b of foundBridges) edges.set(b, 'no');
                 const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
                 steps.push({
-                    text: `Bridge found: ${edgeText((s.edges ?? [])[0])} has no bypass, so removing it disconnects the graph.`,
+                    text: `Bridge found: removing ${edgePair((s.edges ?? [])[0])} splits its component in two.`,
                     focus: s.nodes ?? [],
-                    mark: { nodes, edges, badges, dim: true },
+                    mark: { nodes, edges, badges, rings: new Set(foundAPs), dim: true },
                     legend: tarjanStepLegend
                 });
             } else if (s.kind === 'mark' && s.tag === 'articulation') {
                 for (const n of s.nodes ?? []) foundAPs.add(n);
                 const nodes = new Map([...discOf.keys()].map((n) => [n, 'wait']));
-                for (const ap of foundAPs) nodes.set(ap, 'no');
                 const edges = new Map([...dfsEdges].map((e) => [e, 'wait']));
                 const badges = new Map([...lowOf].map(([n, l]) => [n, String(l)]));
-                for (const ap of foundAPs) badges.set(ap, '!');
                 steps.push({
-                    text: `Articulation point found: removing ${who((s.nodes ?? [])[0])} splits the graph.`,
+                    text: `Cut node found: removing ${who((s.nodes ?? [])[0])} splits its component.`,
                     focus: s.nodes ?? [],
-                    mark: { nodes, edges, badges, dim: true },
+                    mark: { nodes, edges, badges, rings: new Set(foundAPs), dim: true },
                     legend: tarjanStepLegend
                 });
             }
@@ -1077,13 +1106,33 @@ export function readAlgoSteps(result, graph, name) {
         }
     }
 
-    const openingText = steps.length
-        ? `${trace.meta.summary}. Showing the result; press Step or Play to watch all ${plural(steps.length, 'step')}.`
-        : `${trace.meta.summary}.`;
+    const recordedSteps = steps.length;
+    const cut = Boolean(trace.cut);
+    if (cut) {
+        const last = steps[steps.length - 1];
+        // Hold the last recorded step's marks so values past the trace limit never appear.
+        steps.push({
+            cutNotice: true,
+            text: `Step-through stopped at the ${trace.steps.length.toLocaleString('en-US')}-event trace limit; the result table is complete. Press Start to view the full result.`,
+            focus: last?.focus ?? [],
+            mark: last?.mark ?? { nodes: new Map(), edges: new Map(), badges: new Map(), dim: false },
+            legend: last?.legend ?? null
+        });
+    }
+
+    const cutIntro = algo === 'articulation_points'
+        ? ' A cut node (also called an articulation point) is a node whose removal splits its component.'
+        : '';
+    const openingText = recordedSteps
+        ? cut
+            ? `${trace.meta.summary}.${cutIntro} Showing the complete result; press Step or Play to watch the first ${plural(recordedSteps, 'step')} before the trace limit.`
+            : `${trace.meta.summary}.${cutIntro} Showing the result; press Step or Play to watch all ${plural(recordedSteps, 'step')}.`
+        : `${trace.meta.summary}.${cutIntro}`;
 
     return {
         meta: trace.meta,
-        cut: Boolean(trace.cut),
+        cut,
+        recordedSteps,
         opening: { text: openingText, mark: overview.mark, legend: overview.legend },
         steps
     };
@@ -1191,7 +1240,12 @@ export function pickAlgoRow(result, rowIndex, graph, name) {
     const focus = [...nodes.keys()];
     return {
         focus,
-        mark: { nodes, edges, badges: algo === 'articulation_points' ? new Map(focus.map((n) => [n, '!'])) : new Map(), dim: nodes.size > 0 || edges.size > 0 },
+        mark: {
+            nodes,
+            edges,
+            rings: algo === 'articulation_points' ? new Set(focus) : null,
+            dim: nodes.size > 0 || edges.size > 0
+        },
         text: focus.length ? focus.map(who).join(', ') : ''
     };
 }

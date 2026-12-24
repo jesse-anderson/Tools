@@ -608,11 +608,14 @@ function rowHasNode(val, target) {
 function stepAlgo(i) {
     if (!run?.algo) return;
     const { algo } = run;
+    const recorded = algo.recordedSteps ?? algo.steps.length;
     unmarkRows();
     $('picked').textContent = '';
     if (i < 0) {
-        $('counts').textContent = algo.steps.length
-            ? `Result view (${count(algo.steps.length, 'step')} recorded).${algo.cut ? ' The trace was cut short. The results are not.' : ''}`
+        $('counts').textContent = recorded
+            ? algo.cut
+                ? `Result view (${count(recorded, 'step')} recorded before the trace limit; results are complete).`
+                : `Result view (${count(recorded, 'step')} recorded).`
             : 'Complete.';
         $('sentence').textContent = algo.opening.text;
         need([...(algo.opening.mark.nodes?.keys() ?? [])].slice(0, 60));
@@ -621,7 +624,11 @@ function stepAlgo(i) {
         return;
     }
     const s = algo.steps[i];
-    $('counts').textContent = `Step ${i + 1} of ${algo.steps.length}.${algo.cut ? ' The trace was cut short. The results are not.' : ''}`;
+    $('counts').textContent = s.cutNotice
+        ? `Stopped after ${count(recorded, 'step')} (trace limit). Results are complete.`
+        : algo.cut
+            ? `Step ${i + 1} of ${recorded} recorded. Trace stopped at the limit; results are complete.`
+            : `Step ${i + 1} of ${recorded}.`;
     $('sentence').textContent = s.text;
     need(s.focus ?? []);
     view.mark(s.mark);
