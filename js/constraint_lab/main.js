@@ -24,6 +24,9 @@ import { renderFlowStage } from './render-flows.js';
 
 const $ = (id) => document.getElementById(id);
 
+// Enough to record Inkala 2012 under Regin (765 steps) while keeping pairwise (13,903 steps) cut off.
+const CP_TRACE_BUDGET = 1200;
+
 const state = {
     ready: false,
     version: null,
@@ -648,7 +651,7 @@ async function solveCpMode() {
         valOrdering,
         findAllSolutions: findAll,
         maxSolutions: findAll ? 1000 : 1,
-        traceBudget: findAll ? 150 : 400
+        traceBudget: findAll ? 150 : CP_TRACE_BUDGET
     };
     const [res, pyCode] = await Promise.all([
         engine.solveCp(built.json, opts),
@@ -678,8 +681,8 @@ async function runCpComparison(kind) {
 
     if (kind === 'alldiff') {
         const [regin, pairwise] = await Promise.all([
-            engine.solveCp(built.json, { allDifferentMode: 'globalRegin', varOrdering: $('cpVarOrder').value, traceBudget: 400 }),
-            engine.solveCp(built.json, { allDifferentMode: 'pairwise', varOrdering: $('cpVarOrder').value, traceBudget: 400 })
+            engine.solveCp(built.json, { allDifferentMode: 'globalRegin', varOrdering: $('cpVarOrder').value, traceBudget: CP_TRACE_BUDGET }),
+            engine.solveCp(built.json, { allDifferentMode: 'pairwise', varOrdering: $('cpVarOrder').value, traceBudget: CP_TRACE_BUDGET })
         ]);
         if (seq !== state.solveSeq) return;
         rows = [
@@ -697,8 +700,8 @@ async function runCpComparison(kind) {
         loadCpResultIntoPlayer(built.model, regin, isSudoku);
     } else {
         const [ff, inp] = await Promise.all([
-            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'firstFail', traceBudget: 300 }),
-            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'inputOrder', traceBudget: 300 })
+            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'firstFail', traceBudget: CP_TRACE_BUDGET }),
+            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'inputOrder', traceBudget: CP_TRACE_BUDGET })
         ]);
         if (seq !== state.solveSeq) return;
         rows = [
