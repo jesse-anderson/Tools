@@ -9,6 +9,9 @@ import {
     summarizeDimacs,
     GUIDED_SUDOKU_GIVENS,
     buildMini4x4SudokuCp,
+    NURSE_PRESETS,
+    NURSE_WEEK_REQUESTS,
+    buildNurseSchedulingCp,
     PROBLEM_MAP,
     MODE_EXERCISES,
     GLOSSARY
@@ -16,6 +19,7 @@ import {
 import { el, clear, fmtNum } from './dom.js';
 import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
 import { buildCpLesson, buildSudokuLesson, buildNQueensLesson, buildWorkerLesson } from './lesson-cp.js';
+import { buildNurseLesson } from './lesson-nurse.js';
 import { buildSatLesson } from './lesson-sat.js';
 import { buildColoringLesson } from './lesson-coloring.js';
 import { buildLpMipLesson, buildLpLesson, buildMipLesson } from './lesson-lpmip.js';
@@ -86,18 +90,36 @@ function statusTone(status) {
 function renderProblemMap() {
     const tbody = $('problemMapBody');
     clear(tbody);
+    const activeCpPreset = $('cpPresetSelect')?.value || '';
     for (const row of PROBLEM_MAP) {
+        const isActive = row.cpPreset
+            ? (state.mode === 'cp' && activeCpPreset === row.cpPreset)
+            : (row.mode === 'cp'
+                ? (state.mode === 'cp' && activeCpPreset !== 'nurse_scheduling')
+                : state.mode === row.mode);
+        const activateRow = async () => {
+            if (row.cpPreset) {
+                await switchMode('cp', false);
+                $('cpPresetSelect').value = row.cpPreset;
+                applyDefaultValOrderForCpPreset(row.cpPreset);
+                syncCpLessonPicker(row.cpPreset);
+                setSecondary(null);
+                await solveCurrentMode();
+            } else {
+                await switchMode(row.mode);
+            }
+        };
         const tr = el('tr', {
-            className: `cl-map-row${state.mode === row.mode ? ' active' : ''}`,
+            className: `cl-map-row${isActive ? ' active' : ''}`,
             tabindex: '0',
             role: 'button',
             'aria-label': `Open ${row.paradigm} mode`,
-            dataset: { mapMode: row.mode },
-            onClick: () => switchMode(row.mode),
+            dataset: row.cpPreset ? { mapMode: row.mode, mapPreset: row.cpPreset } : { mapMode: row.mode },
+            onClick: activateRow,
             onKeydown: (ev) => {
                 if (ev.key === 'Enter' || ev.key === ' ') {
                     ev.preventDefault();
-                    switchMode(row.mode);
+                    activateRow();
                 }
             }
         }, [
@@ -351,13 +373,17 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
 
     if (lesson.lessonKind === 'nqueens') forcedBtn.textContent = 'Jump to next forced queen';
     else if (lesson.lessonKind === 'worker') forcedBtn.textContent = 'Jump to next forced pick';
+    else if (lesson.lessonKind === 'nurse') forcedBtn.textContent = 'Jump to next forced shift';
     else if (lesson.lessonKind === 'sat') forcedBtn.textContent = 'Jump to next forced literal';
     else if (lesson.lessonKind === 'coloring') forcedBtn.textContent = 'Jump to next new color';
     else if (lesson.lessonKind === 'lp') forcedBtn.textContent = 'Jump to next pivot';
     else if (lesson.lessonKind === 'flows') forcedBtn.textContent = 'Jump to next path';
     else forcedBtn.textContent = 'Jump to next forced cell';
 
-    $('btnJumpBound').textContent = lesson.lessonKind === 'mip' ? 'Jump to next cut branch' : 'Jump to cost bound';
+    $('btnJumpIncumbent').textContent = lesson.lessonKind === 'nurse' ? 'Jump to next best roster' : 'Jump to next best plan';
+    $('btnJumpBound').textContent = lesson.lessonKind === 'mip'
+        ? 'Jump to next cut branch'
+        : (lesson.lessonKind === 'nurse' ? 'Jump to request bound' : 'Jump to cost bound');
     guessBtn.textContent = lesson.lessonKind === 'coloring'
         ? 'Jump to valid k'
         : (lesson.lessonKind === 'mip'
@@ -408,7 +434,7 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
 
     const targets = [
         { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess' || s.kind === 'try_k' || s.kind === 'min_cut') },
-        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict') },
+        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict' || (lesson.lessonKind === 'nurse' && s.kind === 'infeasible')) },
         { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn') }
     ];
     for (const t of targets) {
@@ -493,6 +519,27 @@ function syncFlowsLessonPicker(presetKey) {
     }
 }
 
+function applyDefaultValOrderForCpPreset(presetKey) {
+    if (presetKey === 'nurse_scheduling') {
+        const scenario = $('cpNurseScenario').value;
+        $('cpValOrder').value = NURSE_PRESETS[scenario]?.defaultValOrdering || 'minValue';
+    } else {
+        $('cpValOrder').value = 'minValue';
+    }
+}
+
+function syncNurseSubbar() {
+    const isNurse = state.mode === 'cp' && $('cpPresetSelect').value === 'nurse_scheduling';
+    const scenario = $('cpNurseScenario').value;
+    $('nursePresetBar').hidden = !isNurse;
+    $('nurseFloatToggleWrap').hidden = !(isNurse && scenario === 'sick_call');
+    document.querySelectorAll('#nursePresetBar .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.nursePreset === scenario;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+}
+
 function syncCpLessonCopy(presetKey) {
     if (presetKey === 'nqueens') {
         $('lessonHeading').textContent = 'How a Constraint Solver Solves N-Queens';
@@ -500,14 +547,30 @@ function syncCpLessonCopy(presetKey) {
     } else if (presetKey === 'worker_assignment') {
         $('lessonHeading').textContent = 'How a Constraint Solver Solves Worker Assignment';
         $('lessonLead').textContent = 'Assign each worker to one distinct task at the lowest total cost, while keeping the extra rule that Alice on Backend requires Dave on Docs. Step forward to watch choices cross out conflicting options, tighten the best total found so far, and cut branches that cannot beat it.';
+    } else if (presetKey === 'nurse_scheduling') {
+        const scenario = $('cpNurseScenario').value;
+        const floatAvail = $('nurseFloatAvail').checked;
+        $('lessonHeading').textContent = 'How a Constraint Solver Schedules Nurses';
+        if (scenario === 'requests') {
+            $('lessonLead').textContent = 'Five nurses cover 21 shifts across a 7-day week (4 to 5 shifts each, at most one shift a day) while trying to honor 20 shift requests. Step forward to watch conflicting requests get resolved, best rosters tighten, and weaker branches get cut.';
+        } else if (scenario === 'float') {
+            $('lessonLead').textContent = 'ICU (Ana, Raj) and ER (Ben, Kim) each need one nurse per day and night shift across 3 days, with float nurse Dana able to cover either department (at most 2 ER shifts, one place per day). Step forward to watch rules narrow both departments together.';
+        } else if (scenario === 'sick_call') {
+            $('lessonLead').textContent = floatAvail
+                ? 'Raj called in sick from ICU for all 3 days, and float nurse Dana is available to cover. Step forward to watch propagation lock Dana and Ana onto ICU while Ben and Kim cover ER.'
+                : 'Raj called in sick from ICU for all 3 days, and float nurse Dana is unavailable. Step forward to watch propagation prove in three steps that ICU night on Day 1 has nobody left, then toggle Float nurse available to rescue the roster.';
+        } else {
+            $('lessonLead').textContent = 'Four nurses cover morning, evening, and night shifts across 3 days (one nurse per shift, at most one shift a day, 2 to 3 shifts each). Step forward to watch shift coverage, daily limits, and fairness rules cross off options, force shifts, and undo dead ends.';
+        }
     } else {
         $('lessonHeading').textContent = 'How a Constraint Solver Solves Sudoku';
         $('lessonLead').textContent = 'Every empty cell starts with pencil marks for the digits still possible. Step forward to watch simple row, column, and box rules cross off impossible digits, make a guess when stuck, hit a dead end, and undo back to try the other choice.';
     }
     const isCp = state.mode === 'cp';
-    const isSudokuPreset = presetKey !== 'nqueens' && presetKey !== 'worker_assignment';
+    const isSudokuPreset = presetKey !== 'nqueens' && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling';
     $('cpDemoNote').hidden = !(isCp && isSudokuPreset);
-    $('cpReginCallout').hidden = !(isCp && presetKey !== 'worker_assignment');
+    $('cpReginCallout').hidden = !(isCp && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling');
+    syncNurseSubbar();
 }
 
 function syncCpLessonPicker(presetKey) {
@@ -517,6 +580,7 @@ function syncCpLessonPicker(presetKey) {
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
     syncCpLessonCopy(presetKey);
+    renderProblemMap();
 }
 
 function handlePlayerUpdate({ step, index, count, playing, meta }) {
@@ -610,6 +674,7 @@ function renderActiveStage(stepIdx) {
     if (state.mode === 'cp' && state.currentLesson?.isLesson) {
         if (state.currentLesson.lessonKind === 'nqueens') visualTitle = 'N-Queens Board & Search Tree';
         else if (state.currentLesson.lessonKind === 'worker') visualTitle = 'Cost Matrix & Search Tree';
+        else if (state.currentLesson.lessonKind === 'nurse') visualTitle = 'Nurse Roster & Search Tree';
         else visualTitle = 'Sudoku Board & Search Tree';
     } else if (state.mode === 'sat' && state.currentLesson?.isLesson) {
         visualTitle = 'Clauses, Decision Trail & Implication Graph';
@@ -748,6 +813,17 @@ async function buildCpPreset(preset, n) {
             english: `Place ${n} queens on an ${n}x${n} board, one per row, so no two queens share a column or diagonal.`
         };
     }
+    if (preset === 'nurse_scheduling') {
+        const scenario = $('cpNurseScenario').value;
+        const floatAvailable = $('nurseFloatAvail').checked;
+        const built = buildNurseSchedulingCp(scenario, { floatAvailable });
+        return {
+            built,
+            isSudoku: false,
+            english: built.english,
+            lessonOptions: { scenarioKey: scenario, floatAvailable }
+        };
+    }
     const built = await engine.buildWorkerAssignmentCp();
     return {
         built,
@@ -778,8 +854,8 @@ function buildCpTraceForPlayer(res) {
     return { ...trace, steps: [...rawSteps, truncStep] };
 }
 
-function loadCpResultIntoPlayer(presetKey, model, res) {
-    const lesson = buildCpLesson(presetKey, model, res);
+function loadCpResultIntoPlayer(presetKey, model, res, lessonOptions = {}) {
+    const lesson = buildCpLesson(presetKey, model, res, lessonOptions);
     if (lesson) {
         state.currentLesson = lesson;
         updateLessonJumpButtons(lesson, 0);
@@ -802,7 +878,7 @@ async function solveCpMode() {
     const valOrdering = $('cpValOrder').value;
 
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
-    const { built, english } = await buildCpPreset(preset, n);
+    const { built, english, lessonOptions } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
     state.currentModel = built.model;
@@ -834,7 +910,7 @@ async function solveCpMode() {
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
-    loadCpResultIntoPlayer(preset, built.model, res);
+    loadCpResultIntoPlayer(preset, built.model, res, lessonOptions);
 }
 
 async function runCpComparison(kind) {
@@ -842,7 +918,7 @@ async function runCpComparison(kind) {
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
     const n = Number($('cpNQueensN').value) || 6;
-    const { built } = await buildCpPreset(preset, n);
+    const { built, lessonOptions } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
     setStatusBadge($('solveStatusBadge'), 'COMPARING', 'is-info');
@@ -868,11 +944,11 @@ async function runCpComparison(kind) {
         renderCertificate(regin.certificate);
         const pyCode = await engine.exportCpOrtools(built.json);
         renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
-        loadCpResultIntoPlayer(preset, built.model, regin);
+        loadCpResultIntoPlayer(preset, built.model, regin, lessonOptions);
     } else {
         const [ff, inp] = await Promise.all([
-            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'firstFail', traceBudget: CP_TRACE_BUDGET }),
-            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'inputOrder', traceBudget: CP_TRACE_BUDGET })
+            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'firstFail', valOrdering: $('cpValOrder').value, traceBudget: CP_TRACE_BUDGET }),
+            engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'inputOrder', valOrdering: $('cpValOrder').value, traceBudget: CP_TRACE_BUDGET })
         ]);
         if (seq !== state.solveSeq) return;
         rows = [
@@ -885,7 +961,7 @@ async function runCpComparison(kind) {
         state.currentResult = ff;
         setStatusBadge($('solveStatusBadge'), ff.status, statusTone(ff.status));
         renderCertificate(ff.certificate);
-        loadCpResultIntoPlayer(preset, built.model, ff);
+        loadCpResultIntoPlayer(preset, built.model, ff, lessonOptions);
     }
 
     state.secondaryData = { kind, title, rows, takeaway };
@@ -1456,6 +1532,8 @@ async function solveFlowsMode() {
 function syncModeControlVisibility() {
     const cpPreset = $('cpPresetSelect').value;
     $('cpNQueensRow').hidden = cpPreset !== 'nqueens';
+    $('cpNurseRow').hidden = cpPreset !== 'nurse_scheduling';
+    syncNurseSubbar();
 
     const satPreset = $('satPresetSelect').value;
     const isDimacsPreset = satPreset === 'custom_dimacs' || satPreset === 'satlib_uf20' || satPreset === 'satlib_uuf50';
@@ -1515,18 +1593,22 @@ async function switchMode(mode, autoSolve = true) {
     else if (mode === 'sat') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nursePresetBar').hidden = true;
         syncSatLessonPicker($('satPresetSelect').value);
     } else if (mode === 'coloring') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nursePresetBar').hidden = true;
         syncColoringLessonPicker($('colPresetSelect').value, $('colMethodSelect').value);
     } else if (mode === 'lpmip') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nursePresetBar').hidden = true;
         syncLpMipLessonPicker($('lpPresetSelect').value);
     } else if (mode === 'flows') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('nursePresetBar').hidden = true;
         syncFlowsLessonPicker($('flowPresetSelect').value);
     }
     $('modeHowToLink').setAttribute('href', `#guide-${mode}`);
@@ -1554,6 +1636,11 @@ async function runExercise(exerciseId) {
             $('cpNQueensN').value = String(act.n);
             $('cpNQueensNVal').textContent = `N = ${act.n}`;
         }
+        if (act.nurseScenario) {
+            $('cpNurseScenario').value = act.nurseScenario;
+            $('nurseFloatAvail').checked = Boolean(act.floatAvailable);
+        }
+        applyDefaultValOrderForCpPreset(act.preset);
         $('cpFindAll').checked = false;
         syncModeControlVisibility();
         if (act.compare) await runCpComparison(act.compare);
@@ -1607,10 +1694,28 @@ function wireEvents() {
     document.querySelectorAll('#cpLessonPicker .cl-pick-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
             $('cpPresetSelect').value = btn.dataset.cpPreset;
+            applyDefaultValOrderForCpPreset(btn.dataset.cpPreset);
             syncCpLessonPicker(btn.dataset.cpPreset);
             setSecondary(null);
             solveCurrentMode();
         });
+    });
+
+    // Nurse Scheduling scenario sub-picker and float availability toggle
+    document.querySelectorAll('#nursePresetBar .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const scenario = btn.dataset.nursePreset;
+            $('cpNurseScenario').value = scenario;
+            applyDefaultValOrderForCpPreset('nurse_scheduling');
+            syncCpLessonPicker('nurse_scheduling');
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+    $('nurseFloatAvail').addEventListener('change', () => {
+        syncCpLessonCopy($('cpPresetSelect').value);
+        setSecondary(null);
+        solveCurrentMode();
     });
 
     // SAT lesson formula picker
@@ -1669,6 +1774,13 @@ function wireEvents() {
 
     // CP controls
     $('cpPresetSelect').addEventListener('change', () => {
+        applyDefaultValOrderForCpPreset($('cpPresetSelect').value);
+        syncCpLessonPicker($('cpPresetSelect').value);
+        setSecondary(null);
+        solveCurrentMode();
+    });
+    $('cpNurseScenario').addEventListener('change', () => {
+        applyDefaultValOrderForCpPreset('nurse_scheduling');
         syncCpLessonPicker($('cpPresetSelect').value);
         setSecondary(null);
         solveCurrentMode();
@@ -1899,6 +2011,10 @@ window.ConstraintLab = {
     buildSudokuLesson,
     buildNQueensLesson,
     buildWorkerLesson,
+    buildNurseLesson,
+    buildNurseSchedulingCp,
+    NURSE_PRESETS,
+    NURSE_WEEK_REQUESTS,
     buildSatLesson,
     buildColoringLesson,
     buildLpMipLesson,

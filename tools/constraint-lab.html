@@ -125,6 +125,19 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_inkala" aria-pressed="false">Inkala 2012 (hard)</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="nqueens" aria-pressed="false">N-Queens</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="worker_assignment" aria-pressed="false">Worker Assignment</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="nurse_scheduling" aria-pressed="false">Nurse Scheduling</button>
+                    </div>
+
+                    <div class="cl-nurse-subbar" id="nursePresetBar" role="group" aria-label="Choose a Nurse Scheduling scenario" hidden>
+                        <span class="cl-nurse-subbar-label">Roster scenario:</span>
+                        <button type="button" class="cl-pick-btn active" data-nurse-preset="basic" aria-pressed="true">Basic roster (4 nurses, 3 days)</button>
+                        <button type="button" class="cl-pick-btn" data-nurse-preset="requests" aria-pressed="false">Week with requests (5 nurses, 7 days)</button>
+                        <button type="button" class="cl-pick-btn" data-nurse-preset="float" aria-pressed="false">Float nurse (ICU + ER)</button>
+                        <button type="button" class="cl-pick-btn" data-nurse-preset="sick_call" aria-pressed="false">Sick call (Raj out)</button>
+                        <label class="cl-nurse-toggle-wrap" id="nurseFloatToggleWrap" for="nurseFloatAvail" hidden>
+                            <input type="checkbox" id="nurseFloatAvail">
+                            <span>Float nurse available (Dana)</span>
+                        </label>
                     </div>
 
                     <div class="cl-puzzle-picker" id="satLessonPicker" role="group" aria-label="Choose a SAT formula" hidden>
@@ -267,7 +280,18 @@ Last Updated: December 2026
                                         <option value="sudoku_inkala">Sudoku: Inkala 2012 (Hard 9x9)</option>
                                         <option value="nqueens">N-Queens (Board + AllDifferent)</option>
                                         <option value="worker_assignment">Worker Task Assignment (Optimization)</option>
+                                        <option value="nurse_scheduling">Nurse Scheduling (Shifts, Fairness &amp; Float)</option>
                                     </select>
+
+                                    <div id="cpNurseRow" hidden>
+                                        <label class="cl-label" for="cpNurseScenario">Nurse Scheduling scenario</label>
+                                        <select class="cl-select" id="cpNurseScenario">
+                                            <option value="basic" selected>Basic roster (4 nurses, 3 days, 3 shifts)</option>
+                                            <option value="requests">Week with requests (5 nurses, 7 days, maximize 20 requests)</option>
+                                            <option value="float">Float nurse across ICU and ER (3 days)</option>
+                                            <option value="sick_call">Sick call (Raj out, float toggle)</option>
+                                        </select>
+                                    </div>
 
                                     <div id="cpNQueensRow" hidden>
                                         <div class="cl-row cl-row-between cl-row-tight">
