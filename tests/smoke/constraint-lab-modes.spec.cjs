@@ -300,6 +300,7 @@ test('LP & MIP mode: Wyndor 36 with duals [0, 1.5, 1], Knapsack 26.5 vs 23 vs 25
 test('Flows & Cuts mode: CLRS max flow 23 and min cut, Bipartite Matching 4, Min-Cost Flow 150, Assignment 265', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
   await page.locator('#tab-flows').click();
+  await page.locator('#foldUnderHood > summary').click();
 
   // CLRS Max Flow = 23, Min Cut = 23, source side = {s, v1, v2, v4}
   await expect.poll(
@@ -310,6 +311,7 @@ test('Flows & Cuts mode: CLRS max flow 23 and min cut, Bipartite Matching 4, Min
   const flowSol = await page.evaluate(() => window.ConstraintLab.getState().result.solution);
   expect(flowSol.minCutCapacity).toBe(ANCHORS.maxFlow.minCut);
   expect([...flowSol.sourceSide].sort()).toEqual([...ANCHORS.maxFlow.sourceSide].sort());
+  await page.locator('#btnStepEnd').click();
   await expect(page.locator('#liveCounters')).toContainText('23');
   await expect(page.locator('#certBadge')).toHaveText('VERIFIED');
 
