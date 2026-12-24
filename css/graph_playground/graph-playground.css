@@ -233,6 +233,9 @@
 .gp-node[data-state="r4"] .gp-badge { fill: #0a0a0b; }
 [data-theme="light"] .gp-node[data-state="r4"] .gp-badge { fill: #ffffff; }
 
+.gp-graph[data-orientation="UNDIRECTED"] .gp-line,
+.gp-graph[data-orientation="UNDIRECTED"] [data-state] .gp-line { marker-end: none; }
+
 .gp-dim .gp-node:not([data-state]):not([data-ring]),
 .gp-dim .gp-edge:not([data-state]) { opacity: 0.35; }
 
@@ -258,6 +261,8 @@
 .gp-swatch[data-state="r3"] { background: var(--gp-r3); border-color: var(--gp-c0); }
 .gp-swatch[data-state="r4"] { background: var(--gp-r4); border-color: var(--text-primary); }
 .gp-swatch-pill { display: inline-block; padding: 1px 6px; border: 1px solid var(--gp-edge); border-radius: 999px; background: var(--bg-card); color: var(--text-primary); font: 700 0.75rem/1.3 'Space Grotesk', system-ui, sans-serif; flex: 0 0 auto; }
+.gp-swatch-line { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--gp-edge); flex: 0 0 auto; position: relative; }
+.gp-swatch-line[data-line="reverse"]::before { content: ''; position: absolute; left: -1px; top: -5px; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-right: 6px solid var(--gp-edge); }
 .gp-pr-scale { display: inline-flex; align-items: center; gap: 4px; }
 
 /* ---------- Algorithms panel and result metadata ---------- */

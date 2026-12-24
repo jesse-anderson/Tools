@@ -114,6 +114,11 @@ function renderLegendItem(item) {
     if (item.badge) {
         return make('span', {}, make('span', { className: 'gp-swatch-pill', textContent: item.badge }), item.label);
     }
+    if (item.line) {
+        const line = make('span', { className: 'gp-swatch-line' });
+        line.dataset.line = item.line;
+        return make('span', {}, line, item.label);
+    }
     const sw = make('span', { className: 'gp-swatch' });
     if (item.state && item.state !== 'plain') sw.dataset.state = item.state;
     return make('span', {}, sw, item.label);
@@ -122,6 +127,7 @@ function renderLegendItem(item) {
 /** Replace the legend with an algorithm key, or restore the node-label legend when null. */
 function setLegend(spec) {
     if (!spec) { legend(); return; }
+    const nodes = [];
     if (spec.kind === 'pagerank') {
         const swatches = spec.items.map((item) => {
             const s = make('span', { className: 'gp-swatch' });
@@ -129,14 +135,16 @@ function setLegend(spec) {
             return s;
         });
         const scale = make('span', { className: 'gp-pr-scale' }, ...swatches);
-        $('legend').replaceChildren(
+        nodes.push(
             make('span', { textContent: `PageRank (size and shade): ${spec.min}` }),
             scale,
             make('span', { textContent: spec.max })
         );
-        return;
+    } else {
+        nodes.push(...spec.items.map(renderLegendItem));
     }
-    $('legend').replaceChildren(...spec.items.map(renderLegendItem));
+    if (spec.orientationNote) nodes.push(renderLegendItem(spec.orientationNote));
+    $('legend').replaceChildren(...nodes);
 }
 
 /** Names the query can use, as buttons that type them. */
@@ -682,14 +690,16 @@ const stepsMode = {
         const e = state.graph.edges[i];
         const p = propText(e.props);
         $('picked').textContent = `${who(e.from)} ${e.type} ${who(e.to)}${p ? `, ${p}` : ''}`;
-        view.mark({ nodes: new Map([[e.from, 'path'], [e.to, 'path']]), edges: new Map([[i, 'path']]), dim: true });
+        const orientation = run?.algo?.meta?.orientation ?? null;
+        view.mark({ nodes: new Map([[e.from, 'path'], [e.to, 'path']]), edges: new Map([[i, 'path']]), orientation, dim: true });
     },
     node(i) {
         player.pause();
         unmarkRows();
         need([i]);
         const near = ways(state.graph, i);
-        view.mark({ nodes: new Map([...near.map((w) => [w.to, 'try']), [i, 'path']]), edges: new Map(near.map((w) => [w.edge, 'try'])), dim: true });
+        const orientation = run?.algo?.meta?.orientation ?? null;
+        view.mark({ nodes: new Map([...near.map((w) => [w.to, 'try']), [i, 'path']]), edges: new Map(near.map((w) => [w.edge, 'try'])), orientation, dim: true });
         let used = '';
         if (run) {
             const rows = run.algo

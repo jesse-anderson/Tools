@@ -349,10 +349,35 @@ function tarjanBadges(discOf, lowOf) {
     return badges;
 }
 
+function withOrientationMark(mark, orientation) {
+    if (!orientation) return mark;
+    return { ...(mark ?? {}), orientation };
+}
+
+function withOrientationLegend(legend, orientation) {
+    if (orientation !== 'UNDIRECTED' && orientation !== 'REVERSE') return legend;
+    const orientationNote = orientation === 'UNDIRECTED'
+        ? { line: 'undirected', label: 'Direction ignored in this run' }
+        : { line: 'reverse', label: 'Arrows reversed in this run' };
+    if (!legend) return { kind: 'orientation', items: [], orientationNote };
+    return { ...legend, orientationNote };
+}
+
 /** Build the final result drawing highlight and legend directly from engine rows and trace. */
 export function buildAlgoOverview(result, graph, name) {
     const trace = result.trace;
     if (!trace) return { mark: {}, legend: null, note: '' };
+    const orientation = trace.meta?.orientation ?? null;
+    const base = buildAlgoOverviewCore(result, graph, name);
+    return {
+        ...base,
+        mark: withOrientationMark(base.mark, orientation),
+        legend: withOrientationLegend(base.legend, orientation)
+    };
+}
+
+function buildAlgoOverviewCore(result, graph, name) {
+    const trace = result.trace;
     const algo = trace.meta.algorithm;
     const who = (i) => (graph.nodes[i] ? name(graph.nodes[i]) : `#${i}`);
     const colIndex = Object.fromEntries(result.columns.map((c, i) => [c, i]));
@@ -1152,17 +1177,35 @@ export function readAlgoSteps(result, graph, name) {
             : `${trace.meta.summary}.${cutIntro} Showing the result; press Step or Play to watch all ${plural(recordedSteps, 'step')}.`
         : `${trace.meta.summary}.${cutIntro}`;
 
+    const orientation = trace.meta?.orientation ?? null;
+    const orientedSteps = steps.map((step) => ({
+        ...step,
+        mark: withOrientationMark(step.mark, orientation),
+        legend: withOrientationLegend(step.legend, orientation)
+    }));
+
     return {
         meta: trace.meta,
         cut,
         recordedSteps,
         opening: { text: openingText, mark: overview.mark, legend: overview.legend },
-        steps
+        steps: orientedSteps
     };
 }
 
 /** Highlight a single clicked row of an algorithm result table on the drawing. */
 export function pickAlgoRow(result, rowIndex, graph, name) {
+    const picked = pickAlgoRowCore(result, rowIndex, graph, name);
+    if (!picked) return null;
+    const orientation = result.trace?.meta?.orientation ?? null;
+    return {
+        ...picked,
+        mark: withOrientationMark(picked.mark, orientation),
+        ...(picked.legend ? { legend: withOrientationLegend(picked.legend, orientation) } : {})
+    };
+}
+
+function pickAlgoRowCore(result, rowIndex, graph, name) {
     const row = result.rows[rowIndex];
     if (!row) return null;
     const who = (i) => (graph.nodes[i] ? name(graph.nodes[i]) : `#${i}`);

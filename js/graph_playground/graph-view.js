@@ -64,6 +64,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let labeled = false;
     let marked = new Set();
     let nodeScales = new Map();
+    let edgeOrientation = null;
     let rubber = null;
     const mode = { connect: false, follow: true };
 
@@ -81,11 +82,15 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const { line, hit, text } = edgeEls[i];
         const rFrom = R * scale * (nodeScales.get(from) ?? 1);
         const rTo = R * scale * (nodeScales.get(to) ?? 1);
+        const undirected = edgeOrientation === 'UNDIRECTED';
+        const reversed = edgeOrientation === 'REVERSE';
         let d;
         let mid;
         if (from === to) {
             const s = rFrom * 1.6 + bends[i] * 10;
-            d = `M${ax - rFrom / 2} ${ay - rFrom}C${ax - s} ${ay - rFrom - s * 1.6} ${ax + s} ${ay - rFrom - s * 1.6} ${ax + rFrom / 2} ${ay - rFrom - 3}`;
+            const sign = reversed ? -1 : 1;
+            const endGap = undirected ? 0 : 3;
+            d = `M${ax - sign * rFrom / 2} ${ay - rFrom}C${ax - sign * s} ${ay - rFrom - s * 1.6} ${ax + sign * s} ${ay - rFrom - s * 1.6} ${ax + sign * rFrom / 2} ${ay - rFrom - endGap}`;
             mid = [ax, ay - rFrom - s * 1.2];
         } else {
             const gap = Math.max(Math.hypot(bx - ax, by - ay), 1);
@@ -94,7 +99,12 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             const [cx, cy] = [(ax + bx) / 2 - uy * bend, (ay + by) / 2 + ux * bend];
             // Stop at the edge of each shape, along the curve's own direction.
             const trim = (px, py, by2) => { const k = Math.max(Math.hypot(cx - px, cy - py), 1); return [px + (cx - px) / k * by2, py + (cy - py) / k * by2].map((v) => v.toFixed(1)); };
-            d = `M${trim(ax, ay, rFrom + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, rTo + ARROW_ROOM).join(' ')}`;
+            const headRoom = undirected ? 2 : ARROW_ROOM;
+            if (reversed) {
+                d = `M${trim(bx, by, rTo + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(ax, ay, rFrom + headRoom).join(' ')}`;
+            } else {
+                d = `M${trim(ax, ay, rFrom + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, rTo + headRoom).join(' ')}`;
+            }
             mid = [(ax + bx) / 4 + cx / 2, (ay + by) / 4 + cy / 2];
         }
         line.setAttribute('d', d);
@@ -257,6 +267,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         }
         marked = new Set();
         nodeScales = new Map();
+        edgeOrientation = null;
+        svg.removeAttribute('data-orientation');
         svg.classList.remove('gp-dim');
         drawnNodes.forEach(place);
         drawnEdges.forEach(route);
@@ -293,9 +305,11 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
      * nodes and edges map an id to a visual state ('path', 'try', 'no', 'wait',
      * 'ret', 'keep', 'g0'..'g5', 'r0'..'r4'). badges map a node to text inside it.
      * rings is a Set of node ids outlined with an outer cut-node ring. scales map
-     * a node to a relative size factor. dim fades everything else.
+     * a node to a relative size factor. orientation sets edge arrow display for
+     * algorithm runs ('NATURAL', 'REVERSE', 'UNDIRECTED', or null outside runs).
+     * dim fades everything else.
      */
-    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), rings = null, scales = null, dim = false } = {}) {
+    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), rings = null, scales = null, orientation = null, dim = false } = {}) {
         for (const e of marked) {
             e.removeAttribute('data-state');
             e.removeAttribute('data-ring');
@@ -308,6 +322,12 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const nextScales = scales && scales.size ? new Map(scales) : new Map();
         const scalesChanged = hadScales || nextScales.size > 0;
         nodeScales = nextScales;
+        const nextOrient = orientation === 'UNDIRECTED' || orientation === 'REVERSE' || orientation === 'NATURAL' ? orientation : null;
+        const geomChanged = (edgeOrientation === 'UNDIRECTED' || edgeOrientation === 'REVERSE' || nextOrient === 'UNDIRECTED' || nextOrient === 'REVERSE')
+            && edgeOrientation !== nextOrient;
+        edgeOrientation = nextOrient;
+        if (edgeOrientation) svg.setAttribute('data-orientation', edgeOrientation);
+        else svg.removeAttribute('data-orientation');
         const set = (e, state) => { if (!e) return; e.setAttribute('data-state', state); marked.add(e); };
         for (const [i, state] of nodes) set(nodeEls[i], state);
         for (const [i, state] of edges) set(edgeEls[i]?.g, state);
@@ -338,6 +358,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         svg.classList.toggle('gp-dim', dim);
         if (scalesChanged) {
             drawnNodes.forEach(place);
+            drawnEdges.forEach(route);
+        } else if (geomChanged) {
             drawnEdges.forEach(route);
         }
         // A highlighted relationship keeps its label; recheck the rest around it.
