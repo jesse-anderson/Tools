@@ -2,6 +2,7 @@
 // Every candidate set, attacked square, crossed-out option, and sentence comes strictly from engine trace payloads.
 
 import { createLessonTimeline, extractPrunedEntries, formatList } from './lesson.js';
+import { buildNurseLesson } from './lesson-nurse.js';
 
 const CELL_RE = /^r(\d+)c(\d+)$/;
 
@@ -2420,8 +2421,9 @@ export function buildWorkerLesson(model, result) {
     return timeline;
 }
 
-export function buildCpLesson(presetKey, model, result) {
+export function buildCpLesson(presetKey, model, result, options = {}) {
     if (presetKey === 'nqueens') return buildNQueensLesson(model, result);
     if (presetKey === 'worker_assignment') return buildWorkerLesson(model, result);
+    if (presetKey === 'nurse_scheduling') return buildNurseLesson(model, result, options);
     return buildSudokuLesson(model, result);
 }
