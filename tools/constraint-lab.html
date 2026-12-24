@@ -126,6 +126,7 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-cp-preset="nqueens" aria-pressed="false">N-Queens</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="worker_assignment" aria-pressed="false">Worker Assignment</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="nurse_scheduling" aria-pressed="false">Nurse Scheduling</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="oven_scheduling" aria-pressed="false">Oven Scheduling</button>
                     </div>
 
                     <div class="cl-nurse-subbar" id="nqueensSizeBar" role="group" aria-label="Choose N-Queens board size" hidden>
@@ -153,6 +154,12 @@ Last Updated: December 2026
                             <input type="checkbox" id="nurseFloatAvail">
                             <span>Float nurse available (Dana)</span>
                         </label>
+                    </div>
+
+                    <div class="cl-nurse-subbar" id="ovenPresetBar" role="group" aria-label="Choose an Oven Scheduling scenario" hidden>
+                        <span class="cl-nurse-subbar-label">Bakery schedule:</span>
+                        <button type="button" class="cl-pick-btn active" data-oven-preset="bakery" aria-pressed="true">Bakery day (4 jobs, 8:00 to 14:00)</button>
+                        <button type="button" class="cl-pick-btn" data-oven-preset="overbooked" aria-pressed="false">Overbooked morning (no schedule fits)</button>
                     </div>
 
                     <div class="cl-puzzle-picker" id="satLessonPicker" role="group" aria-label="Choose a SAT formula" hidden>
@@ -296,7 +303,16 @@ Last Updated: December 2026
                                         <option value="nqueens">N-Queens (Board + AllDifferent)</option>
                                         <option value="worker_assignment">Worker Task Assignment (Optimization)</option>
                                         <option value="nurse_scheduling">Nurse Scheduling (Shifts, Fairness &amp; Float)</option>
+                                        <option value="oven_scheduling">Oven Scheduling (Non-Overlapping Jobs)</option>
                                     </select>
+
+                                    <div id="cpOvenRow" hidden>
+                                        <label class="cl-label" for="cpOvenScenario">Oven Scheduling scenario</label>
+                                        <select class="cl-select" id="cpOvenScenario">
+                                            <option value="bakery" selected>Bakery day (4 jobs, 8:00 to 14:00)</option>
+                                            <option value="overbooked">Overbooked morning (INFEASIBLE)</option>
+                                        </select>
+                                    </div>
 
                                     <div id="cpNurseRow" hidden>
                                         <label class="cl-label" for="cpNurseScenario">Nurse Scheduling scenario</label>

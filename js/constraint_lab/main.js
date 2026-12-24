@@ -12,6 +12,9 @@ import {
     NURSE_PRESETS,
     NURSE_WEEK_REQUESTS,
     buildNurseSchedulingCp,
+    OVEN_PRESETS,
+    buildOvenSchedulingCp,
+    exportOvenDimacs,
     PROBLEM_MAP,
     MODE_EXERCISES,
     GLOSSARY
@@ -20,6 +23,7 @@ import { el, clear, fmtNum } from './dom.js';
 import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
 import { buildCpLesson, buildSudokuLesson, buildNQueensLesson, buildWorkerLesson } from './lesson-cp.js';
 import { buildNurseLesson } from './lesson-nurse.js';
+import { buildOvenLesson } from './lesson-oven.js';
 import { buildSatLesson } from './lesson-sat.js';
 import { buildColoringLesson } from './lesson-coloring.js';
 import { buildLpMipLesson, buildLpLesson, buildMipLesson } from './lesson-lpmip.js';
@@ -94,9 +98,9 @@ function renderProblemMap() {
     const activeCpPreset = $('cpPresetSelect')?.value || '';
     for (const row of PROBLEM_MAP) {
         const isActive = row.cpPreset
-            ? (state.mode === 'cp' && activeCpPreset === row.cpPreset)
+            ? (state.mode === 'cp' && (activeCpPreset === row.cpPreset || (row.cpPreset === 'nurse_scheduling' && activeCpPreset === 'oven_scheduling')))
             : (row.mode === 'cp'
-                ? (state.mode === 'cp' && activeCpPreset !== 'nurse_scheduling')
+                ? (state.mode === 'cp' && activeCpPreset !== 'nurse_scheduling' && activeCpPreset !== 'oven_scheduling')
                 : state.mode === row.mode);
         const activateRow = async () => {
             if (row.cpPreset) {
@@ -375,6 +379,7 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     if (lesson.lessonKind === 'nqueens') forcedBtn.textContent = 'Jump to next forced queen';
     else if (lesson.lessonKind === 'worker') forcedBtn.textContent = 'Jump to next forced pick';
     else if (lesson.lessonKind === 'nurse') forcedBtn.textContent = 'Jump to next forced shift';
+    else if (lesson.lessonKind === 'oven') forcedBtn.textContent = 'Jump to next forced job';
     else if (lesson.lessonKind === 'sat') forcedBtn.textContent = 'Jump to next forced literal';
     else if (lesson.lessonKind === 'coloring') forcedBtn.textContent = 'Jump to next new color';
     else if (lesson.lessonKind === 'lp') forcedBtn.textContent = 'Jump to next pivot';
@@ -435,7 +440,7 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
 
     const targets = [
         { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess' || s.kind === 'try_k' || s.kind === 'min_cut') },
-        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict' || (lesson.lessonKind === 'nurse' && s.kind === 'infeasible')) },
+        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict' || ((lesson.lessonKind === 'nurse' || lesson.lessonKind === 'oven') && s.kind === 'infeasible')) },
         { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn') }
     ];
     for (const t of targets) {
@@ -524,6 +529,8 @@ function applyDefaultValOrderForCpPreset(presetKey) {
     if (presetKey === 'nurse_scheduling') {
         const scenario = $('cpNurseScenario').value;
         $('cpValOrder').value = NURSE_PRESETS[scenario]?.defaultValOrdering || 'minValue';
+    } else if (presetKey === 'oven_scheduling') {
+        $('cpValOrder').value = 'maxValue';
     } else {
         $('cpValOrder').value = 'minValue';
     }
@@ -563,6 +570,17 @@ function syncNurseSubbar() {
     });
 }
 
+function syncOvenSubbar() {
+    const isOven = state.mode === 'cp' && $('cpPresetSelect').value === 'oven_scheduling';
+    const scenario = $('cpOvenScenario').value;
+    $('ovenPresetBar').hidden = !isOven;
+    document.querySelectorAll('#ovenPresetBar .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.ovenPreset === scenario;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+}
+
 function syncCpLessonCopy(presetKey) {
     if (presetKey === 'nqueens') {
         $('lessonHeading').textContent = 'How a Constraint Solver Solves N-Queens';
@@ -585,16 +603,26 @@ function syncCpLessonCopy(presetKey) {
         } else {
             $('lessonLead').textContent = 'Four nurses cover morning, evening, and night shifts across 3 days (one nurse per shift, at most one shift a day, 2 to 3 shifts each). Step forward to watch shift coverage, daily limits, and fairness rules cross off options, force shifts, and undo dead ends.';
         }
+    } else if (presetKey === 'oven_scheduling') {
+        const scenario = $('cpOvenScenario').value;
+        $('lessonHeading').textContent = 'How a Constraint Solver Schedules an Oven';
+        $('lessonLead').textContent = scenario === 'overbooked'
+            ? 'Four bakery jobs compete for one oven from 8:00 to 14:00, with tight morning deadlines (Bread and Pie by 12:00, Cookies by 11:00, and Pie after Bread). Step forward to watch non-overlap and dough-order rules exhaust every option and prove no schedule fits.'
+            : 'Four bakery jobs (Bread 2 h, Cookies 1 h, Pie 2 h, Cake 1 h) share one oven from 8:00 to 14:00, with Pie after Bread (shared dough) and Cookies finished by 10:00. Step forward to watch faint possible starts disappear until every job lands cleanly on the timeline.';
     } else {
         $('lessonHeading').textContent = 'How a Constraint Solver Solves Sudoku';
         $('lessonLead').textContent = 'Every empty cell starts with pencil marks for the digits still possible. Step forward to watch simple row, column, and box rules cross off impossible digits, make a guess when stuck, hit a dead end, and undo back to try the other choice.';
     }
     const isCp = state.mode === 'cp';
-    const isSudokuPreset = presetKey !== 'nqueens' && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling';
+    const isSudokuPreset = presetKey !== 'nqueens'
+        && presetKey !== 'worker_assignment'
+        && presetKey !== 'nurse_scheduling'
+        && presetKey !== 'oven_scheduling';
     $('cpDemoNote').hidden = !(isCp && isSudokuPreset);
-    $('cpReginCallout').hidden = !(isCp && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling');
+    $('cpReginCallout').hidden = !(isCp && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling' && presetKey !== 'oven_scheduling');
     syncNQueensSubbar();
     syncNurseSubbar();
+    syncOvenSubbar();
 }
 
 function syncCpLessonPicker(presetKey) {
@@ -699,6 +727,7 @@ function renderActiveStage(stepIdx) {
         if (state.currentLesson.lessonKind === 'nqueens') visualTitle = 'N-Queens Board & Search Tree';
         else if (state.currentLesson.lessonKind === 'worker') visualTitle = 'Cost Matrix & Search Tree';
         else if (state.currentLesson.lessonKind === 'nurse') visualTitle = 'Nurse Roster & Search Tree';
+        else if (state.currentLesson.lessonKind === 'oven') visualTitle = 'Oven Timeline & Search Tree';
         else visualTitle = 'Sudoku Board & Search Tree';
     } else if (state.mode === 'sat' && state.currentLesson?.isLesson) {
         visualTitle = 'Clauses, Decision Trail & Implication Graph';
@@ -848,6 +877,19 @@ async function buildCpPreset(preset, n) {
             lessonOptions: { scenarioKey: scenario, floatAvailable }
         };
     }
+    if (preset === 'oven_scheduling') {
+        const scenario = $('cpOvenScenario').value;
+        const built = buildOvenSchedulingCp(scenario);
+        return {
+            built,
+            isSudoku: false,
+            english: built.english,
+            lessonOptions: { scenarioKey: scenario },
+            extraExports: [
+                { label: 'DIMACS CNF', ext: 'cnf', code: exportOvenDimacs(built.model, built.preset) }
+            ]
+        };
+    }
     const built = await engine.buildWorkerAssignmentCp();
     return {
         built,
@@ -902,7 +944,7 @@ async function solveCpMode() {
     const valOrdering = $('cpValOrder').value;
 
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
-    const { built, english, lessonOptions } = await buildCpPreset(preset, n);
+    const { built, english, lessonOptions, extraExports } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
     state.currentModel = built.model;
@@ -933,7 +975,7 @@ async function solveCpMode() {
     state.currentResult = res;
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
-    renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
+    renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }, ...(extraExports || [])]);
     loadCpResultIntoPlayer(preset, built.model, res, lessonOptions);
 }
 
@@ -1557,8 +1599,10 @@ function syncModeControlVisibility() {
     const cpPreset = $('cpPresetSelect').value;
     $('cpNQueensRow').hidden = cpPreset !== 'nqueens';
     $('cpNurseRow').hidden = cpPreset !== 'nurse_scheduling';
+    $('cpOvenRow').hidden = cpPreset !== 'oven_scheduling';
     syncNQueensSubbar();
     syncNurseSubbar();
+    syncOvenSubbar();
 
     const satPreset = $('satPresetSelect').value;
     const isDimacsPreset = satPreset === 'custom_dimacs' || satPreset === 'satlib_uf20' || satPreset === 'satlib_uuf50';
@@ -1620,24 +1664,28 @@ async function switchMode(mode, autoSolve = true) {
         $('cpReginCallout').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
+        $('ovenPresetBar').hidden = true;
         syncSatLessonPicker($('satPresetSelect').value);
     } else if (mode === 'coloring') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
+        $('ovenPresetBar').hidden = true;
         syncColoringLessonPicker($('colPresetSelect').value, $('colMethodSelect').value);
     } else if (mode === 'lpmip') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
+        $('ovenPresetBar').hidden = true;
         syncLpMipLessonPicker($('lpPresetSelect').value);
     } else if (mode === 'flows') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
+        $('ovenPresetBar').hidden = true;
         syncFlowsLessonPicker($('flowPresetSelect').value);
     }
     $('modeHowToLink').setAttribute('href', `#guide-${mode}`);
@@ -1667,6 +1715,9 @@ async function runExercise(exerciseId) {
         if (act.nurseScenario) {
             $('cpNurseScenario').value = act.nurseScenario;
             $('nurseFloatAvail').checked = Boolean(act.floatAvailable);
+        }
+        if (act.ovenScenario) {
+            $('cpOvenScenario').value = act.ovenScenario;
         }
         applyDefaultValOrderForCpPreset(act.preset);
         $('cpFindAll').checked = false;
@@ -1763,6 +1814,17 @@ function wireEvents() {
         solveCurrentMode();
     });
 
+    // Oven Scheduling scenario sub-picker
+    document.querySelectorAll('#ovenPresetBar .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            $('cpOvenScenario').value = btn.dataset.ovenPreset;
+            applyDefaultValOrderForCpPreset('oven_scheduling');
+            syncCpLessonPicker('oven_scheduling');
+            setSecondary(null);
+            solveCurrentMode();
+        });
+    });
+
     // SAT lesson formula picker
     document.querySelectorAll('#satLessonPicker .cl-pick-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1826,6 +1888,12 @@ function wireEvents() {
     });
     $('cpNurseScenario').addEventListener('change', () => {
         applyDefaultValOrderForCpPreset('nurse_scheduling');
+        syncCpLessonPicker($('cpPresetSelect').value);
+        setSecondary(null);
+        solveCurrentMode();
+    });
+    $('cpOvenScenario').addEventListener('change', () => {
+        applyDefaultValOrderForCpPreset('oven_scheduling');
         syncCpLessonPicker($('cpPresetSelect').value);
         setSecondary(null);
         solveCurrentMode();
@@ -2063,6 +2131,10 @@ window.ConstraintLab = {
     buildNurseSchedulingCp,
     NURSE_PRESETS,
     NURSE_WEEK_REQUESTS,
+    buildOvenLesson,
+    buildOvenSchedulingCp,
+    exportOvenDimacs,
+    OVEN_PRESETS,
     buildSatLesson,
     buildColoringLesson,
     buildLpMipLesson,

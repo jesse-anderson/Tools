@@ -2738,28 +2738,6 @@ details[open] > .cl-step-guide-summary::before {
     .cl-wm-tag {
         font-size: 0.58rem;
     }
-
-    .cl-oven-row {
-        grid-template-columns: 92px minmax(230px, 1fr);
-    }
-
-    .cl-oven-job-name {
-        font-size: 0.76rem;
-    }
-
-    .cl-oven-job-meta {
-        font-size: 0.64rem;
-    }
-
-    .cl-oven-hour-head,
-    .cl-oven-opt-block,
-    .cl-oven-solid-time {
-        font-size: 0.66rem;
-    }
-
-    .cl-oven-solid-name {
-        font-size: 0.72rem;
-    }
 }
 
 /* Oven Scheduling One-Row Timeline & Start Choices */
@@ -3036,4 +3014,32 @@ details[open] > .cl-step-guide-summary::before {
 .cl-oven-swatch-open {
     background: var(--cl-surface-alt);
     border: 1.5px dashed var(--cl-grid-bold);
+}
+
+@media (max-width: 520px) {
+    .cl-oven-row {
+        grid-template-columns: 88px minmax(220px, 1fr);
+    }
+
+    .cl-oven-row-label {
+        padding: 6px;
+    }
+
+    .cl-oven-job-name {
+        font-size: 0.76rem;
+    }
+
+    .cl-oven-job-meta {
+        font-size: 0.64rem;
+    }
+
+    .cl-oven-hour-head,
+    .cl-oven-opt-block,
+    .cl-oven-solid-time {
+        font-size: 0.66rem;
+    }
+
+    .cl-oven-solid-name {
+        font-size: 0.72rem;
+    }
 }
