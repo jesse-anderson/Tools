@@ -193,6 +193,125 @@ export function buildMini4x4SudokuCp(givens = MINI_4X4_GIVENS) {
     return { model, json: JSON.stringify(model) };
 }
 
+// Build a Boolean CNF encoding of the Mini 4x4 Sudoku puzzle (`MINI_4X4_GIVENS`)
+// with 1-based cell names like `r1c2=3` so readers can step the same puzzle in SAT and CP tabs.
+export function buildMini4x4SudokuSat(givens = MINI_4X4_GIVENS, amo = 'pairwise') {
+    const clean = String(givens || MINI_4X4_GIVENS).replace(/\s+/g, '');
+    const varNames = [];
+    for (let r = 1; r <= 4; r++) {
+        for (let c = 1; c <= 4; c++) {
+            for (let d = 1; d <= 4; d++) {
+                varNames.push(`r${r}c${c}=${d}`);
+            }
+        }
+    }
+    const varId = (r, c, d) => (r - 1) * 16 + (c - 1) * 4 + d;
+
+    const clauses = [];
+    const seen = new Set();
+    const addClause = (lits) => {
+        const key = [...lits].sort((a, b) => a - b).join(' ');
+        if (seen.has(key)) return;
+        seen.add(key);
+        clauses.push(lits);
+    };
+
+    const allocAux = (prefix) => {
+        const id = varNames.length + 1;
+        varNames.push(`${prefix}_${id}`);
+        return id;
+    };
+
+    const addAtMostOne = (lits) => {
+        const n = lits.length;
+        if (n <= 1) return;
+        if (amo === 'sequentialCounter') {
+            const aux = [];
+            for (let i = 0; i < n - 1; i++) aux.push(allocAux('sc'));
+            addClause([-lits[0], aux[0]]);
+            addClause([-lits[n - 1], -aux[n - 2]]);
+            for (let i = 1; i < n - 1; i++) {
+                addClause([-lits[i], aux[i]]);
+                addClause([-aux[i - 1], aux[i]]);
+                addClause([-lits[i], -aux[i - 1]]);
+            }
+            return;
+        }
+        if (amo === 'bitwise') {
+            const bits = Math.ceil(Math.log2(n));
+            const aux = [];
+            for (let k = 0; k < bits; k++) aux.push(allocAux('bw'));
+            for (let i = 0; i < n; i++) {
+                for (let k = 0; k < bits; k++) {
+                    const bitOn = ((i >> k) & 1) === 1;
+                    addClause([-lits[i], bitOn ? aux[k] : -aux[k]]);
+                }
+            }
+            return;
+        }
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                addClause([-lits[i], -lits[j]]);
+            }
+        }
+    };
+
+    // Given clues as unit clauses.
+    for (let r = 1; r <= 4; r++) {
+        for (let c = 1; c <= 4; c++) {
+            const d = Number(clean[(r - 1) * 4 + (c - 1)]);
+            if (Number.isInteger(d) && d >= 1 && d <= 4) {
+                addClause([varId(r, c, d)]);
+            }
+        }
+    }
+
+    // Each cell holds exactly one digit 1..4.
+    for (let r = 1; r <= 4; r++) {
+        for (let c = 1; c <= 4; c++) {
+            const lits = [1, 2, 3, 4].map((d) => varId(r, c, d));
+            addClause(lits);
+            addAtMostOne(lits);
+        }
+    }
+
+    // Each row and each column holds each digit 1..4 exactly once.
+    for (let d = 1; d <= 4; d++) {
+        for (let r = 1; r <= 4; r++) {
+            const lits = [1, 2, 3, 4].map((c) => varId(r, c, d));
+            addClause(lits);
+            addAtMostOne(lits);
+        }
+        for (let c = 1; c <= 4; c++) {
+            const lits = [1, 2, 3, 4].map((r) => varId(r, c, d));
+            addClause(lits);
+            addAtMostOne(lits);
+        }
+        // Each 2x2 box holds each digit 1..4 exactly once.
+        for (let br = 0; br < 2; br++) {
+            for (let bc = 0; bc < 2; bc++) {
+                const lits = [];
+                for (let dr = 1; dr <= 2; dr++) {
+                    for (let dc = 1; dc <= 2; dc++) {
+                        lits.push(varId(br * 2 + dr, bc * 2 + dc, d));
+                    }
+                }
+                addClause(lits);
+                addAtMostOne(lits);
+            }
+        }
+    }
+
+    return {
+        cnf: {
+            name: 'Mini 4x4 Sudoku CNF',
+            numVars: varNames.length,
+            clauses,
+            varNames
+        }
+    };
+}
+
 // Fixed shift request table for the 7-day Week with Requests preset (20 requests, 3 conflict pairs).
 // Two nurses also request two shifts on the same day, creating trade-offs between 15, 16, and 17 met.
 export const NURSE_WEEK_REQUESTS = [

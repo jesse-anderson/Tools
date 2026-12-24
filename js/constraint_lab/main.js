@@ -8,7 +8,10 @@ import {
     loadSatlibFile,
     summarizeDimacs,
     GUIDED_SUDOKU_GIVENS,
+    MINI_4X4_GIVENS,
+    MINI_4X4_SOLUTION,
     buildMini4x4SudokuCp,
+    buildMini4x4SudokuSat,
     NURSE_PRESETS,
     NURSE_WEEK_REQUESTS,
     buildNurseSchedulingCp,
@@ -508,6 +511,30 @@ function syncSatLessonPicker(presetKey) {
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
     if (state.mode === 'sat') {
+        if (presetKey === 'sudoku_4x4') {
+            $('lessonHeading').textContent = 'How a SAT Solver Solves 4x4 Sudoku';
+            const lead = $('lessonLead');
+            clear(lead);
+            lead.append(
+                'This is the same 4x4 Sudoku puzzle from the CP tab, encoded as 64 true/false variables like r1c2=3 and CNF clauses for cells, rows, columns, and 2x2 boxes. Step forward to watch unit propagation solve the board, or ',
+                el('a', {
+                    href: '#cp-sudoku-4x4',
+                    className: 'cl-inline-link',
+                    id: 'satToCpSudoku4x4Link',
+                    text: 'open this same puzzle in the CP tab',
+                    onClick: (ev) => {
+                        ev.preventDefault();
+                        $('cpPresetSelect').value = 'sudoku_4x4';
+                        applyDefaultValOrderForCpPreset('sudoku_4x4');
+                        syncCpLessonPicker('sudoku_4x4');
+                        setSecondary(null);
+                        switchMode('cp');
+                    }
+                }),
+                '.'
+            );
+            return;
+        }
         $('lessonHeading').textContent = 'How a SAT Solver Learns from Conflicts';
         $('lessonLead').textContent = 'Each clause is an OR of Boolean literals that must stay true. Step forward to watch unit clauses force literals, guesses open new decision levels, all-false clauses trigger conflicts, and CDCL learn a new clause to jump back past the dead end.';
     }
@@ -895,6 +922,14 @@ async function buildCpPreset(preset, n) {
             english: 'Fill the 9x9 Inkala 2012 Sudoku grid with digits 1..9 so every row, column, and 3x3 box contains all nine digits.'
         };
     }
+    if (preset === 'sudoku_4x4') {
+        const c = buildMini4x4SudokuSat(MINI_4X4_GIVENS, amo);
+        return {
+            cnf: c.cnf,
+            dimacs: null,
+            english: `Boolean CNF encoding of the same Mini 4x4 Sudoku puzzle from the CP tab (one Boolean per cell-digit pair like r1c2=3) with ${amo} At-Most-One clauses.`
+        };
+    }
     if (preset === 'sudoku_wiki') {
         const built = await engine.buildSudokuCp(state.anchors.sudoku[0].givens);
         return {
@@ -1106,6 +1141,14 @@ async function prepareSatModel() {
             cnf: c.cnf,
             dimacs: null,
             english: `Boolean CNF encoding of ${n}-Queens using ${amo} At-Most-One constraints across rows, columns, and diagonals.`
+        };
+    }
+    if (preset === 'sudoku_4x4') {
+        const c = buildMini4x4SudokuSat(MINI_4X4_GIVENS, amo);
+        return {
+            cnf: c.cnf,
+            dimacs: null,
+            english: `Boolean CNF encoding of the same Mini 4x4 Sudoku puzzle from the CP tab (one Boolean per cell-digit pair like r1c2=3) with ${amo} At-Most-One clauses.`
         };
     }
     if (preset === 'sudoku_wiki') {
@@ -2222,6 +2265,9 @@ window.ConstraintLab = {
     loadAnchors,
     loadSatlibFile,
     summarizeDimacs,
+    MINI_4X4_GIVENS,
+    MINI_4X4_SOLUTION,
+    buildMini4x4SudokuSat,
     getState() {
         return {
             ready: state.ready,
