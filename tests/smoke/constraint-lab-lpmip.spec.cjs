@@ -166,6 +166,206 @@ test('LP and MIP lesson replay matches raw trace across all presets and larger 5
   expect(report.find((r) => r.name === 'unbounded-lp').lastKind).toBe('unbounded');
 });
 
+test('independent LP and MIP trace replay verifies pivot sentences and MIP closure labels against raw trace', async ({ page, baseURL }) => {
+  await openLpMipReady(page, baseURL);
+
+  const report = await page.evaluate(async () => {
+    const { engine, buildLpMipLesson, loadAnchors } = window.ConstraintLab;
+    const anchors = await loadAnchors();
+
+    function fmt3(v) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return '--';
+      const n = Number(v);
+      const rounded = Math.abs(n) < 1e-12 ? 0 : Number(n.toFixed(3));
+      return String(rounded);
+    }
+
+    function replayLp(model, res) {
+      const lesson = buildLpMipLesson(model, res);
+      const rawSteps = res.trace.steps;
+      const errors = [];
+      let prevTab = null;
+      const rawPivotInfo = new Map();
+
+      for (let i = 0; i < rawSteps.length; i++) {
+        const s = rawSteps[i];
+        const p = s.payload || {};
+        if (s.kind === 'pivot') {
+          if (!prevTab) {
+            errors.push({ rawIndex: i, err: 'pivot_without_prev_tableau' });
+          } else {
+            if (prevTab.columns[p.pivotCol] !== p.entering) {
+              errors.push({ rawIndex: i, err: 'entering_mismatch', got: prevTab.columns[p.pivotCol], exp: p.entering });
+            }
+            if (prevTab.basis[p.pivotRow] !== p.leaving) {
+              errors.push({ rawIndex: i, err: 'leaving_mismatch', got: prevTab.basis[p.pivotRow], exp: p.leaving });
+            }
+            const rc = prevTab.reducedCosts[p.pivotCol];
+            const entry = prevTab.rows[p.pivotRow][p.pivotCol];
+            if (!(rc > 1e-9)) errors.push({ rawIndex: i, err: 'non_positive_rc', rc });
+            if (!(entry > 1e-9)) errors.push({ rawIndex: i, err: 'non_positive_pivot', entry });
+            const chosenRatio = prevTab.rhs[p.pivotRow] / entry;
+            let minRatio = Infinity;
+            for (let r = 0; r < prevTab.rows.length; r++) {
+              const a = prevTab.rows[r][p.pivotCol];
+              if (a > 1e-9) {
+                const rat = prevTab.rhs[r] / a;
+                if (rat < minRatio) minRatio = rat;
+              }
+            }
+            if (Math.abs(chosenRatio - minRatio) > 1e-6) {
+              errors.push({ rawIndex: i, err: 'not_min_ratio', chosenRatio, minRatio });
+            }
+            if (p.tableau && p.tableau.basis[p.pivotRow] !== p.entering) {
+              errors.push({ rawIndex: i, err: 'post_basis_mismatch', got: p.tableau.basis[p.pivotRow], exp: p.entering });
+            }
+          }
+          rawPivotInfo.set(i, {
+            entering: p.entering,
+            leaving: p.leaving,
+            phase: p.phase ?? 2,
+            obj: p.tableau?.objectiveValue ?? 0
+          });
+        } else if (s.kind === 'optimal' && p.tableau) {
+          const maxRc = Math.max(...(p.tableau.reducedCosts || [0]));
+          if (maxRc > 1e-6) errors.push({ rawIndex: i, err: 'optimal_has_positive_rc', maxRc });
+        }
+        if (p.tableau) prevTab = p.tableau;
+      }
+
+      for (let i = 0; i < lesson.steps.length; i++) {
+        const st = lesson.steps[i];
+        const rawIdx = st.rawRange[1];
+        if (st.rawKind === 'pivot') {
+          const info = rawPivotInfo.get(rawIdx);
+          if (!info) {
+            errors.push({ step: i, err: 'missing_raw_pivot' });
+          } else {
+            const objStr = fmt3(info.phase === 1 ? Math.abs(info.obj) : info.obj);
+            if (st.entering !== info.entering || st.leaving !== info.leaving) {
+              errors.push({ step: i, err: 'step_var_mismatch', st: [st.entering, st.leaving], info });
+            }
+            if (!st.sentence.includes(info.entering) || !st.sentence.includes(info.leaving) || !st.sentence.includes(objStr)) {
+              errors.push({ step: i, err: 'pivot_sentence_mismatch', info, objStr, sentence: st.sentence });
+            }
+          }
+        } else if (st.rawKind === 'optimal') {
+          const rp = rawSteps[rawIdx]?.payload || {};
+          const objStr = fmt3(rp.tableau?.objectiveValue ?? 0);
+          if (!st.sentence.includes(objStr)) {
+            errors.push({ step: i, err: 'optimal_sentence_mismatch', objStr, sentence: st.sentence });
+          }
+        }
+      }
+      return { steps: lesson.steps.length, pivotCount: rawPivotInfo.size, errors };
+    }
+
+    const wyndor = (await engine.buildWyndorLp()).model;
+    const wyRes = await engine.solveLp(wyndor, { maxPivots: 100, traceBudget: 200 });
+    const lpReports = [{ name: 'wyndor-lp', ...replayLp(wyndor, wyRes) }];
+
+    const knap = anchors.knapsack;
+    const knapLp = (await engine.buildKnapsackMip(knap.values, knap.weights, knap.capacity, false)).model;
+    const knapLpRes = await engine.solveLp(knapLp, { maxPivots: 100, traceBudget: 200 });
+    lpReports.push({ name: 'knapsack-lp', ...replayLp(knapLp, knapLpRes) });
+
+    // Feasible LP needing Phase I so Phase I pivots are also replayed.
+    const phase1Lp = {
+      name: 'Phase I Feasible',
+      variables: [
+        { name: 'x', lb: 0, ub: null, integer: false },
+        { name: 'y', lb: 0, ub: null, integer: false }
+      ],
+      constraints: [
+        { name: 'min_sum', terms: [['x', 1], ['y', 1]], lb: 2, ub: null },
+        { name: 'max_sum', terms: [['x', 1], ['y', 1]], lb: null, ub: 6 }
+      ],
+      objective: { sense: 'maximize', terms: [['x', 2], ['y', 3]], constant: 0 }
+    };
+    const p1Res = await engine.solveLp(phase1Lp, { maxPivots: 100, traceBudget: 200 });
+    lpReports.push({ name: 'phase1-lp', ...replayLp(phase1Lp, p1Res) });
+
+    // MIP independent replay: check every step's closure label and sentence against the raw tree node state.
+    const knapMip = (await engine.buildKnapsackMip(knap.values, knap.weights, knap.capacity, true)).model;
+    const mipRes = await engine.solveMip(knapMip, { maxNodes: 200, traceBudget: 200 });
+    const mipLesson = buildLpMipLesson(knapMip, mipRes);
+    const mipRaw = mipRes.trace.steps;
+    const mipErrors = [];
+
+    for (let i = 0; i < mipLesson.steps.length; i++) {
+      const st = mipLesson.steps[i];
+      const rawIdx = st.rawRange[1];
+      if (rawIdx < 0 || !mipRaw[rawIdx] || st.rawKind !== mipRaw[rawIdx].kind) continue;
+      const rp = mipRaw[rawIdx].payload || {};
+      const treeNode = (rp.tree || []).find((nd) => nd.id === rp.nodeId);
+      if (!treeNode) {
+        mipErrors.push({ step: i, err: 'missing_tree_node', nodeId: rp.nodeId });
+        continue;
+      }
+      if (st.nodeState !== treeNode.state) {
+        mipErrors.push({ step: i, err: 'state_mismatch', got: st.nodeState, exp: treeNode.state });
+      }
+      if (!st.sentence.includes(`Node #${rp.nodeId}`)) {
+        mipErrors.push({ step: i, err: 'missing_node_id', nodeId: rp.nodeId, sentence: st.sentence });
+      }
+      if (treeNode.state === 'branched') {
+        if (!/branch|split/i.test(st.sentence)) mipErrors.push({ step: i, err: 'bad_branch_label', sentence: st.sentence });
+      } else if (treeNode.state === 'incumbent' || treeNode.state === 'integer') {
+        const incStr = fmt3(rp.incumbentObjective ?? rp.lpBound);
+        if (!st.sentence.includes('whole-number feasible') || !st.sentence.includes(incStr)) {
+          mipErrors.push({ step: i, err: 'bad_incumbent_label', incStr, sentence: st.sentence });
+        }
+      } else if (treeNode.state === 'pruned_infeasible' || treeNode.state === 'infeasible') {
+        if (!st.sentence.includes('infeasible') || !st.sentence.includes('cut')) {
+          mipErrors.push({ step: i, err: 'bad_infeasible_label', sentence: st.sentence });
+        }
+      } else if (treeNode.state === 'pruned_bound' || treeNode.state === 'pruned') {
+        const bndStr = fmt3(rp.lpBound);
+        if (!st.sentence.includes('cannot beat') || !st.sentence.includes('cut') || !st.sentence.includes(bndStr)) {
+          mipErrors.push({ step: i, err: 'bad_bound_label', bndStr, sentence: st.sentence });
+        }
+      }
+    }
+
+    const finalRawTree = mipRaw.at(-1)?.payload?.tree || [];
+    return {
+      lpReports,
+      mipSteps: mipLesson.steps.length,
+      mipErrors,
+      finalRawTree: finalRawTree.map((nd) => ({ id: nd.id, state: nd.state }))
+    };
+  });
+
+  for (const r of report.lpReports) {
+    expect(r.pivotCount, `${r.name} pivots`).toBeGreaterThan(0);
+    expect(r.errors, `${r.name} replay errors`).toEqual([]);
+  }
+  expect(report.mipSteps).toBeGreaterThan(5);
+  expect(report.mipErrors).toEqual([]);
+
+  // Also verify rendered SVG closure labels on the final Knapsack MIP tree match the raw node states.
+  await page.locator('#lpmipLessonPicker button[data-lp-preset="knapsack_mip"]').click();
+  await expect.poll(
+    () => page.evaluate(() => window.ConstraintLab.getState().lesson?.lessonKind),
+    { timeout: 15_000 }
+  ).toBe('mip');
+  await page.locator('#btnStepEnd').click();
+
+  const expectedLabel = (state) => {
+    if (state === 'incumbent' || state === 'integer') return 'best plan';
+    if (state === 'pruned_bound' || state === 'pruned') return 'cut: bound';
+    if (state === 'pruned_infeasible' || state === 'infeasible') return 'cut: infeasible';
+    if (state === 'branched') return 'branched';
+    if (state === 'unbounded') return 'unbounded';
+    return 'open';
+  };
+  for (const nd of report.finalRawTree) {
+    const g = page.locator(`#visualStage g[data-mip-node="${nd.id}"]`);
+    await expect(g).toHaveAttribute('data-mip-state', nd.state);
+    await expect(g).toContainText(expectedLabel(nd.state));
+  }
+});
+
 test('LP and MIP cut-off traces with small traceBudget never reveal final answers early', async ({ page, baseURL }) => {
   await openLpMipReady(page, baseURL);
 

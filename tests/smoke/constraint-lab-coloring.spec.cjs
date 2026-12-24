@@ -107,6 +107,130 @@ test('Coloring lesson replay matches trace across all graphs and methods', async
   }
 });
 
+test('independent Coloring trace replay checks colorsSoFar, neighbor separation, and node/color naming on Petersen and Grotzsch', async ({ page, baseURL }) => {
+  await openColoringReady(page, baseURL);
+
+  const report = await page.evaluate(async () => {
+    const { engine, buildColoringLesson, loadAnchors } = window.ConstraintLab;
+    const anchors = await loadAnchors();
+
+    const PALETTE_NAMES = ['blue', 'amber', 'green', 'red', 'purple', 'teal', 'pink', 'indigo'];
+    const nameOfColor = (idx) => (idx < PALETTE_NAMES.length ? PALETTE_NAMES[idx] : `color ${idx + 1}`);
+
+    function replayColoring(model, rawSteps) {
+      const adj = Array.from({ length: model.numNodes }, () => []);
+      for (const [u, v] of model.edges) {
+        adj[u].push(v);
+        adj[v].push(u);
+      }
+      let colors = new Array(model.numNodes).fill(null);
+      const byRaw = new Map();
+      byRaw.set(-1, [...colors]);
+      const replayErrors = [];
+
+      for (let i = 0; i < rawSteps.length; i++) {
+        const st = rawSteps[i];
+        const p = st.payload || {};
+        if (st.kind === 'assign_color') {
+          const u = p.node;
+          const c = p.color;
+          if (colors[u] !== null) {
+            replayErrors.push({ rawIndex: i, err: 'recolored_node', u });
+          }
+          for (const nb of adj[u]) {
+            if (colors[nb] === c) {
+              replayErrors.push({ rawIndex: i, err: 'neighbor_same_color', u, nb, c });
+            }
+          }
+          colors[u] = c;
+          if (Array.isArray(p.colorsSoFar)) {
+            if (p.colorsSoFar.length !== colors.length || p.colorsSoFar.some((v, idx) => v !== colors[idx])) {
+              replayErrors.push({ rawIndex: i, err: 'colorsSoFar_mismatch', got: p.colorsSoFar, exp: [...colors] });
+            }
+          }
+        } else if (st.kind === 'try_k' || st.kind === 'solution') {
+          if (Array.isArray(p.colorsSoFar)) {
+            colors = [...p.colorsSoFar];
+            for (const [u, v] of model.edges) {
+              if (colors[u] !== null && colors[u] !== undefined && colors[u] === colors[v]) {
+                replayErrors.push({ rawIndex: i, err: 'edge_conflict', u, v, c: colors[u] });
+              }
+            }
+          }
+          if (st.kind === 'solution' && colors.some((c) => c === null || c === undefined)) {
+            replayErrors.push({ rawIndex: i, err: 'uncolored_in_solution' });
+          }
+        }
+        byRaw.set(i, [...colors]);
+      }
+      return { byRaw, replayErrors };
+    }
+
+    const targets = anchors.graphs.filter((g) => /petersen|grotzsch/i.test(g.name));
+    const out = [];
+
+    for (const g of targets) {
+      const model = { name: g.name, numNodes: g.nodes, edges: g.edges };
+      for (const m of ['greedy', 'dsatur', 'cp', 'sat']) {
+        const greedyOrder = g.greedyInterleavedOrder || Array.from({ length: g.nodes }, (_, i) => i);
+        const opt = m === 'greedy'
+          ? { method: { type: 'greedy', order: greedyOrder }, traceBudget: 200 }
+          : (m === 'dsatur' ? { method: { type: 'dsatur' }, traceBudget: 200 } : { method: { type: m, minimize: true }, traceBudget: 200 });
+        const res = await engine.solveColoring(model, opt);
+        const lesson = buildColoringLesson(model, res, { method: m, greedyOrder, triangles: g.triangles });
+        const rawSteps = res.trace.steps;
+        const { byRaw, replayErrors } = replayColoring(model, rawSteps);
+
+        const colorArrayMismatches = [];
+        const sentenceMismatches = [];
+
+        for (let i = 0; i < lesson.steps.length; i++) {
+          const st = lesson.steps[i];
+          const rawIdx = st.rawRange[1];
+          const expColors = byRaw.get(rawIdx);
+          if (!expColors || !Array.isArray(st.colorsSoFar) || st.colorsSoFar.length !== expColors.length
+            || st.colorsSoFar.some((v, idx) => v !== expColors[idx])) {
+            colorArrayMismatches.push({ i, rawIdx, got: st.colorsSoFar, exp: expColors });
+          }
+
+          if (rawIdx >= 0 && rawSteps[rawIdx] && st.rawKind === rawSteps[rawIdx].kind) {
+            const rp = rawSteps[rawIdx].payload || {};
+            if (st.rawKind === 'assign_color') {
+              const nodeTok = `v${rp.node}`;
+              const colorTok = nameOfColor(rp.color);
+              if (!st.sentence.includes(nodeTok) || !st.sentence.toLowerCase().includes(colorTok)) {
+                sentenceMismatches.push({ i, nodeTok, colorTok, sentence: st.sentence });
+              }
+            } else if (st.rawKind === 'try_k') {
+              const kTok = `k = ${rp.candidateK}`;
+              if (!st.sentence.includes(kTok)) {
+                sentenceMismatches.push({ i, kTok, sentence: st.sentence });
+              }
+            }
+          }
+        }
+
+        out.push({
+          name: `${g.name}-${m}`,
+          steps: lesson.steps.length,
+          replayErrors,
+          colorArrayMismatches,
+          sentenceMismatches
+        });
+      }
+    }
+    return out;
+  });
+
+  expect(report).toHaveLength(8);
+  for (const r of report) {
+    expect(r.steps, `${r.name} steps`).toBeGreaterThan(2);
+    expect(r.replayErrors, `${r.name} replayErrors`).toEqual([]);
+    expect(r.colorArrayMismatches, `${r.name} colorArrayMismatches`).toEqual([]);
+    expect(r.sentenceMismatches, `${r.name} sentenceMismatches`).toEqual([]);
+  }
+});
+
 test('Coloring cut-off trace with small traceBudget never reveals final coloring early', async ({ page, baseURL }) => {
   await openColoringReady(page, baseURL);
 
