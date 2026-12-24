@@ -45,6 +45,7 @@ module.exports = defineConfig({
     'constraint-lab.spec.cjs',
     'constraint-lab-lesson.spec.cjs',
     'constraint-lab-modes.spec.cjs',
+    'constraint-lab-sat.spec.cjs',
     'pdf-diff.spec.cjs',
     'ai-image-detector.spec.cjs',
     'toxicology-body-burden.spec.cjs',

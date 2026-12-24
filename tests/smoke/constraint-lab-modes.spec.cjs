@@ -115,6 +115,7 @@ test('SAT mode: verbatim SATLIB uf20/uuf50 with % trailer, PHP implication graph
 
   await page.locator('#tab-sat').click();
   await expect(page.locator('#cpSatBridgePanel')).toBeVisible();
+  await page.locator('#foldUnderHood > summary').click();
 
   // Pigeonhole PHP(4,3) UNSAT with verified RUP proof and implication graph on conflict step.
   await page.locator('#satPresetSelect').selectOption('php43');
@@ -125,8 +126,7 @@ test('SAT mode: verbatim SATLIB uf20/uuf50 with % trailer, PHP implication graph
   await expect(page.locator('#certBadge')).toHaveText('VERIFIED');
   await expect(page.locator('#certSummary')).toContainText('sat_rup_unsat_proof');
 
-  // Jump to conflict and verify implication graph SVG renders CONFLICT node.
-  await page.locator('#btnStepStart').click();
+  // Jump to conflict from lesson Step 1 and verify implication graph SVG renders CONFLICT node.
   await page.locator('#visualStage button', { hasText: /Jump to Conflict/i }).click();
   await expect(page.locator('#visualStage svg text', { hasText: /^CONFLICT$/ })).toBeVisible();
 
