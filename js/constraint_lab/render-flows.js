@@ -1,8 +1,9 @@
-// Renders Max Flow / Min Cut, Residual Graphs, Bipartite Matching (Konig cover),
-// Min-Cost Flow (potentials and reduced costs), and Linear Sum Assignment.
+// Renders Network Flow teaching lessons (Max Flow / Min Cut, Residual Graphs, Bipartite Matching,
+// Min-Cost Flow with potentials, and Linear Sum Assignment) with saturated-arc and cut highlights.
 
 import { el, svgEl, clear } from './dom.js';
 import { getFlowNodePositions } from './presets.js';
+import { displayFlowNode } from './lesson-flows.js';
 
 function pathHasArc(pathNodes, u, v) {
     if (!Array.isArray(pathNodes) || pathNodes.length < 2) return false;
@@ -12,7 +13,7 @@ function pathHasArc(pathNodes, u, v) {
     return false;
 }
 
-function drawCurvedArc(svg, a, b, curveOffset, attrs, labelText, labelColor) {
+function drawCurvedArc(svg, a, b, curveOffset, attrs, labelText, labelColor, extraData = null) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const dist = Math.hypot(dx, dy) || 1;
@@ -30,7 +31,11 @@ function drawCurvedArc(svg, a, b, curveOffset, attrs, labelText, labelColor) {
         ? `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`
         : `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
-    svg.appendChild(svgEl('path', { d, fill: 'none', ...attrs }));
+    const pathAttrs = { d, fill: 'none', ...attrs };
+    if (extraData) {
+        for (const [k, v] of Object.entries(extraData)) pathAttrs[k] = String(v);
+    }
+    svg.appendChild(svgEl('path', pathAttrs));
 
     if (labelText) {
         const lx = Math.abs(curveOffset) < 0.5 ? (x1 + x2) / 2 + nx * 11 : cx + nx * 9;
@@ -47,19 +52,22 @@ function drawCurvedArc(svg, a, b, curveOffset, attrs, labelText, labelColor) {
     }
 }
 
-export function renderFlowStage(container, { presetKey, model, result, stepIdx, flowViewMode }) {
+export function renderFlowStage(container, { presetKey, model, result, lesson, stepIdx, flowViewMode, onToggleFlowView }) {
     clear(container);
     if (!model || !result) return;
 
-    const steps = result.trace?.steps || [];
-    const curStep = stepIdx >= 0 && stepIdx < steps.length ? steps[stepIdx] : null;
-    const p = curStep?.payload || {};
-    const arcFlows = p.arcFlows || [];
-    const augPath = p.augmentingPath || null;
-    const isFinalCut = curStep?.kind === 'min_cut';
+    const isLesson = Boolean(lesson && lesson.isLesson);
+    const steps = isLesson ? (lesson.steps || []) : (result.trace?.steps || []);
+    const clampedIdx = steps.length > 0 ? Math.max(0, Math.min(steps.length - 1, stepIdx)) : -1;
+    const curStep = clampedIdx >= 0 ? steps[clampedIdx] : null;
+    const p = isLesson ? curStep : (curStep?.payload || {});
+    const arcFlows = p?.arcFlows || [];
+    const augPath = p?.augmentingPath || null;
+    const isFinalCut = isLesson ? Boolean(curStep?.isMinCut) : curStep?.kind === 'min_cut';
     const isBipartite = presetKey === 'bipartite';
     const isAssignment = presetKey === 'linear_assignment';
     const isMcf = presetKey === 'min_cost_flow';
+    const isCostFamily = isMcf || isAssignment;
     const showResidual = flowViewMode === 'residual' && !isAssignment;
 
     const posNorm = getFlowNodePositions(presetKey, model);
@@ -95,15 +103,21 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
         mkArrow('clFlowBack', 'var(--cl-warn-text)')
     ]));
 
-    const sourceSide = new Set(isFinalCut ? (result.solution?.sourceSide || []) : []);
+    // Derive cut strictly from trace step data so truncated traces never leak final cuts.
+    const sourceSide = new Set(isFinalCut ? (isLesson ? (curStep?.sourceSide || []) : (p?.reachableFromSource || [])) : []);
     const cutArcSet = new Set(
-        isFinalCut ? (result.solution?.cutArcs || []).map((a) => `${a.from}->${a.to}`) : []
+        isFinalCut
+            ? (isLesson
+                ? (curStep?.cutArcs || []).map((a) => `${a.from}->${a.to}`)
+                : arcFlows.filter((a) => sourceSide.has(a.from) && !sourceSide.has(a.to)).map((a) => `${a.from}->${a.to}`))
+            : []
     );
     const vertexCover = new Set(
-        isBipartite && isFinalCut ? (result.solution?.minimumVertexCover || []) : []
+        isBipartite && isFinalCut && (!isLesson || curStep?.isSolution)
+            ? (result.solution?.minimumVertexCover || [])
+            : []
     );
 
-    // Detect opposing arcs so labels do not collide
     const arcPairSet = new Set(arcFlows.map((a) => `${a.from}->${a.to}`));
 
     if (showResidual) {
@@ -150,10 +164,10 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
             const hasReverse = arcPairSet.has(`${arc.to}->${arc.from}`);
             const curve = hasReverse ? 14 : 0;
 
-            let stroke = arc.flow > 0 ? 'var(--cl-ok-text)' : 'var(--cl-edge-muted)';
-            let marker = arc.flow > 0 ? 'url(#clFlowSat)' : 'url(#clFlowDef)';
+            let stroke = arc.flow > 0 ? (isSat ? 'var(--cl-ok-text)' : 'var(--cl-info-text)') : 'var(--cl-edge-muted)';
+            let marker = arc.flow > 0 ? (isSat ? 'url(#clFlowSat)' : 'url(#clFlowFwd)') : 'url(#clFlowDef)';
             let dash = null;
-            let widthStroke = arc.flow > 0 ? 2.2 : 1.2;
+            let widthStroke = isSat ? 2.6 : (arc.flow > 0 ? 2 : 1.2);
 
             if (isCut) {
                 stroke = 'var(--cl-bad-text)';
@@ -163,28 +177,44 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
             } else if (onAug) {
                 stroke = 'var(--cl-focus)';
                 marker = 'url(#clFlowAug)';
-                widthStroke = 3;
+                widthStroke = 3.2;
             }
 
-            const label = isMcf
-                ? `${arc.flow}/${arc.capacity} ($${arc.unitCost})`
-                : (isAssignment
-                    ? `$${arc.unitCost}`
-                    : (isBipartite && (arc.from === '__source' || arc.to === '__sink')
-                        ? (arc.flow ? '1' : '')
-                        : `${arc.flow}/${arc.capacity}`));
+            let label;
+            if (isMcf) {
+                label = `${arc.flow}/${arc.capacity} ($${arc.unitCost})${isSat ? ' full' : ''}`;
+            } else if (isAssignment) {
+                label = `$${arc.unitCost}`;
+            } else if (isBipartite && (arc.from === '__source' || arc.to === '__sink')) {
+                label = arc.flow ? '1' : '';
+            } else {
+                label = `${arc.flow}/${arc.capacity}${isSat && !isBipartite ? ' full' : ''}`;
+            }
 
-            drawCurvedArc(svg, a, b, curve, {
-                stroke,
-                'stroke-width': widthStroke,
-                'stroke-dasharray': dash,
-                'marker-end': marker
-            }, label, isCut ? 'var(--cl-bad-text)' : (onAug ? 'var(--cl-focus)' : (isSat ? 'var(--cl-ok-text)' : 'var(--cl-svg-label)')));
+            drawCurvedArc(
+                svg,
+                a,
+                b,
+                curve,
+                {
+                    stroke,
+                    'stroke-width': widthStroke,
+                    'stroke-dasharray': dash,
+                    'marker-end': marker
+                },
+                label,
+                isCut ? 'var(--cl-bad-text)' : (onAug ? 'var(--cl-focus)' : (isSat ? 'var(--cl-ok-text)' : 'var(--cl-svg-label)')),
+                {
+                    'data-arc': `${arc.from}->${arc.to}`,
+                    'data-saturated': isSat ? 'true' : 'false',
+                    'data-on-aug': onAug ? 'true' : 'false',
+                    'data-cut': isCut ? 'true' : 'false'
+                }
+            );
         }
     }
 
-    // Draw nodes
-    const potentials = p.potentials || null;
+    const potentials = p?.potentials || null;
     for (const [name, pt] of Object.entries(pos)) {
         const inSource = sourceSide.has(name);
         const inCover = vertexCover.has(name);
@@ -202,7 +232,7 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
             stroke = 'var(--cl-focus)';
         }
 
-        const shortName = name === '__source' ? 'S' : (name === '__sink' ? 'T' : name);
+        const shortName = displayFlowNode(name);
         svg.appendChild(svgEl('circle', {
             cx: pt.x, cy: pt.y, r: 19,
             fill, stroke, 'stroke-width': onAug || inCover ? 2.5 : 1.6
@@ -217,7 +247,6 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
             text: shortName
         }));
 
-        // Place external node annotations outside the graph interior so no arc crosses them.
         const normPt = posNorm[name] || { x: 0.5, y: 0.5 };
         let labelX = pt.x;
         let labelY = pt.y + 32;
@@ -256,28 +285,85 @@ export function renderFlowStage(container, { presetKey, model, result, stepIdx, 
     }
 
     const box = el('div', { className: 'cl-subbox' });
-    const subtitle = showResidual
-        ? 'Solid blue = forward residual (cap - flow), Dashed amber = backward residual (flow)'
-        : (isFinalCut && !isBipartite
-            ? `Min cut separates S = {${[...sourceSide].join(', ')}} from T (dashed red cut arcs)`
-            : (isBipartite && isFinalCut
-                ? `Matching size = ${result.solution.matchingSize}; amber nodes = minimum vertex cover {${result.solution.minimumVertexCover.join(', ')}}`
-                : 'Green = positive flow, Amber = current augmenting path'));
+    const headerRight = !isAssignment && typeof onToggleFlowView === 'function'
+        ? el('div', { className: 'cl-seg', role: 'group', 'aria-label': 'Flow display view' }, [
+            el('button', {
+                type: 'button',
+                className: `cl-seg-btn${!showResidual ? ' active' : ''}`,
+                text: 'Flow / Capacity',
+                onClick: () => onToggleFlowView('flow')
+            }),
+            el('button', {
+                type: 'button',
+                className: `cl-seg-btn${showResidual ? ' active' : ''}`,
+                text: 'Residual Graph',
+                onClick: () => onToggleFlowView('residual')
+            })
+        ])
+        : el('span', { className: 'cl-meta', text: 'Potentials and active assignments' });
+
     box.appendChild(el('h3', { className: 'cl-subbox-title' }, [
         showResidual ? 'Residual Graph' : 'Flow Network',
-        el('span', { className: 'cl-meta', text: subtitle })
+        headerRight
     ]));
+
+    // Live status strip for the current lesson step
+    if (isLesson && curStep) {
+        if (isCostFamily) {
+            box.appendChild(el('div', { className: 'cl-bound-strip cl-lp-pivot-strip' }, [
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: 'Total Cost' }),
+                    el('span', { className: 'cl-bound-val', dataset: { flowMetric: 'totalCost' }, text: String(curStep.totalCost ?? 0) })
+                ]),
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: isAssignment ? 'Unassigned' : 'Supply Left' }),
+                    el('span', { className: 'cl-bound-val', dataset: { flowMetric: 'remainingExcess' }, text: String(curStep.remainingExcess ?? 0) })
+                ]),
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: 'Step Unit Cost' }),
+                    el('span', { className: 'cl-bound-val', dataset: { flowMetric: 'unitCost' }, text: curStep.pathUnitCost !== null && curStep.pathUnitCost !== undefined ? String(curStep.pathUnitCost) : '--' })
+                ])
+            ]));
+        } else {
+            box.appendChild(el('div', { className: 'cl-bound-strip cl-lp-pivot-strip' }, [
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: isBipartite ? 'Matched Pairs' : 'Total Flow' }),
+                    el('span', { className: 'cl-bound-val', dataset: { flowMetric: 'totalFlow' }, text: String(curStep.totalFlow ?? 0) })
+                ]),
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: 'Step Bottleneck' }),
+                    el('span', { className: 'cl-bound-val', dataset: { flowMetric: 'bottleneck' }, text: curStep.bottleneck !== null && curStep.bottleneck !== undefined ? `+${curStep.bottleneck}` : '--' })
+                ]),
+                el('div', { className: 'cl-bound-card' }, [
+                    el('span', { className: 'cl-bound-label', text: 'Saturated Arcs' }),
+                    el('span', { className: 'cl-bound-val', dataset: { flowMetric: 'saturatedCount' }, text: String(curStep.saturatedCount ?? 0) })
+                ])
+            ]));
+        }
+    }
+
     box.appendChild(svg);
-    if (isFinalCut && !isBipartite) {
+
+    if (showResidual) {
         box.appendChild(el('div', { className: 'cl-row cl-row-tight' }, [
-            el('span', { className: 'cl-status-pill is-info', text: 'Blue node: S-side (reachable from s)' }),
+            el('span', { className: 'cl-status-pill is-info', text: 'Solid blue: forward capacity (+cap)' }),
+            el('span', { className: 'cl-status-pill is-warn', text: 'Dashed amber: reverse pushback (-flow)' })
+        ]));
+    } else if (isFinalCut && !isBipartite) {
+        box.appendChild(el('div', { className: 'cl-row cl-row-tight' }, [
+            el('span', { className: 'cl-status-pill is-info', text: `S-side: {${[...sourceSide].map(displayFlowNode).join(', ')}}` }),
             el('span', { className: 'cl-status-pill', text: 'Purple node: T-side' }),
             el('span', { className: 'cl-status-pill is-bad', text: 'Dashed red: Min-cut arc' })
+        ]));
+    } else if (!isAssignment) {
+        box.appendChild(el('div', { className: 'cl-row cl-row-tight' }, [
+            el('span', { className: 'cl-status-pill is-warn', text: 'Amber: augmenting path' }),
+            el('span', { className: 'cl-status-pill is-ok', text: 'Green (full): saturated arc' }),
+            el('span', { className: 'cl-status-pill is-info', text: 'Blue: partial flow' })
         ]));
     }
     container.appendChild(box);
 
-    // Extra cost matrix for Linear Sum Assignment
     if (isAssignment && model.workers && model.tasks) {
         const chosenSet = new Set(
             arcFlows.filter((a) => a.flow > 0).map((a) => `${a.from}->${a.to}`)
