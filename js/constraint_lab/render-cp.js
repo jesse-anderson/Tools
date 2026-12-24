@@ -4,6 +4,7 @@
 import { el, svgEl, clear } from './dom.js';
 import { extractPrunedEntries } from './lesson.js';
 import { formatCellCompact, formatCellName, parseAssignVar } from './lesson-cp.js';
+import { renderNurseLessonBoard } from './render-nurse.js';
 
 // Reconstruct candidate domains and branch assignments up to stepIdx for non-Sudoku CP presets.
 // Never substitutes finalAssignment unless this exact step reached that solution or optimal incumbent.
@@ -288,23 +289,33 @@ function renderLessonSearchTree(lesson, currentLessonIdx, onSeek) {
             nodes.push(node);
             nodeById.set(id, node);
             depthStack.push(id);
-        } else if (st.kind === 'conflict' || st.kind === 'prune' || st.kind === 'incumbent' || (st.kind === 'solution' && lesson.lessonKind !== 'worker')) {
+        } else if (
+            st.kind === 'conflict'
+            || st.kind === 'prune'
+            || st.kind === 'incumbent'
+            || (st.kind === 'solution' && lesson.lessonKind !== 'worker' && !(lesson.lessonKind === 'nurse' && lesson.nurseGeom?.hasObjective))
+        ) {
             const curId = depthStack[depthStack.length - 1] ?? 0;
             const cur = nodeById.get(curId);
             if (cur) {
                 cur.kind = st.kind;
                 cur.endLessonIndex = st.index;
                 if (st.kind === 'incumbent' && st.incumbentValue !== undefined) {
-                    cur.badge = `cost ${st.incumbentValue}`;
+                    cur.badge = lesson.lessonKind === 'nurse'
+                        ? `${st.incumbentValue} met`
+                        : `cost ${st.incumbentValue}`;
                 }
             }
         }
     }
 
     if (nodes.length === 1) {
+        const isInfeasible = steps.some((s) => s.kind === 'infeasible');
         return el('p', {
             className: 'cl-tree-empty',
-            text: 'No guesses needed on this puzzle: narrowing rules alone solved every step.'
+            text: isInfeasible
+                ? 'No guesses needed: narrowing rules alone proved no valid roster exists.'
+                : 'No guesses needed on this puzzle: narrowing rules alone solved every step.'
         });
     }
 
@@ -1039,6 +1050,15 @@ export function renderCpStage(container, { presetKey, model, result, lesson, tra
                 el('span', { className: 'cl-meta', text: 'Lower total cost is better' })
             ]));
             boardBox.appendChild(renderWorkerLessonMatrix(lesson, lessonStep));
+        } else if (lesson.lessonKind === 'nurse' && lesson.nurseGeom) {
+            const hint = lesson.nurseGeom.hasObjective
+                ? 'Filled = assigned, crossed = ruled out, * = requested'
+                : 'Filled = assigned, crossed = ruled out';
+            boardBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
+                'Nurse Roster Grid',
+                el('span', { className: 'cl-meta', text: hint })
+            ]));
+            boardBox.appendChild(renderNurseLessonBoard(lesson, lessonStep));
         } else if (lesson.geom) {
             boardBox.appendChild(el('h3', { className: 'cl-subbox-title' }, [
                 `${lesson.geom.gridSize}x${lesson.geom.gridSize} Sudoku Board`,

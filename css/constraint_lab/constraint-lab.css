@@ -1593,6 +1593,305 @@
     color: var(--cl-bad-text);
 }
 
+/* Nurse Scheduling Sub-Bar & Roster Grid */
+.cl-nurse-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+}
+
+.cl-nurse-subbar-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.cl-nurse-toggle-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.cl-nurse-toggle-wrap input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--cl-primary-bg);
+    cursor: pointer;
+}
+
+.cl-nurse-frame {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+
+.cl-nurse-strip-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.cl-bound-card.is-conflict-card {
+    background: var(--cl-bad-bg);
+    border-color: var(--cl-bad-text);
+}
+
+.cl-nurse-dept-block {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cl-nurse-dept-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cl-nurse-dept-title {
+    margin: 0;
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.cl-nurse-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.cl-nurse-table.is-wide {
+    min-width: 560px;
+}
+
+.cl-nurse-table th {
+    background: var(--cl-surface-alt);
+    color: var(--text-primary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 6px 5px;
+}
+
+.cl-nurse-table td {
+    padding: 6px 4px;
+    vertical-align: middle;
+    background: var(--cl-canvas-bg);
+}
+
+.cl-nurse-col-name {
+    min-width: 72px;
+    text-align: left;
+}
+
+.cl-nurse-col-total {
+    min-width: 68px;
+}
+
+.cl-nurse-name-cell {
+    text-align: left;
+    white-space: nowrap;
+}
+
+.cl-nurse-name {
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.cl-nurse-role-tag {
+    display: inline-block;
+    margin-left: 5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    vertical-align: middle;
+}
+
+.cl-nurse-role-tag.is-float {
+    background: var(--cl-info-bg);
+    color: var(--cl-info-text);
+}
+
+.cl-nurse-role-tag.is-out {
+    background: var(--cl-bad-bg);
+    color: var(--cl-bad-text);
+}
+
+.cl-nurse-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+}
+
+.cl-nurse-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 24px;
+    padding: 3px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--cl-grid-line);
+    background: var(--cl-surface-alt);
+    color: var(--text-primary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1.15;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.cl-nurse-chip.is-requested {
+    border-color: var(--cl-info-text);
+    box-shadow: inset 0 0 0 1px var(--cl-info-text);
+}
+
+.cl-nurse-chip.is-chosen {
+    background: var(--cl-ok-bg);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+    font-weight: 700;
+}
+
+.cl-nurse-chip.is-chosen.is-guess {
+    background: var(--cl-purple-bg);
+    border-color: var(--cl-purple-text);
+    color: var(--cl-purple-text);
+}
+
+.cl-nurse-chip.is-forced {
+    background: var(--cl-cell-forced);
+    border-color: var(--cl-ok-text);
+    box-shadow: 0 0 0 1.5px var(--cl-ok-text);
+}
+
+.cl-nurse-chip.is-crossed {
+    background: var(--cl-cell-attacked);
+    border-color: var(--cl-grid-line);
+    color: var(--text-secondary);
+}
+
+.cl-nurse-chip.is-crossed .cl-nurse-chip-lbl {
+    text-decoration: line-through;
+}
+
+.cl-nurse-chip.is-out {
+    background: var(--cl-bad-bg);
+    border-color: var(--cl-bad-text);
+    color: var(--cl-bad-text);
+}
+
+.cl-nurse-chip.is-out .cl-nurse-chip-lbl {
+    text-decoration: line-through;
+}
+
+.cl-nurse-chip.is-pruned {
+    background: var(--cl-cell-pruned);
+    border-color: var(--cl-warn-text);
+    color: var(--cl-pm-removed);
+}
+
+.cl-nurse-chip.is-cause {
+    background: var(--cl-cell-cause);
+    border-color: var(--cl-info-text);
+    color: var(--cl-info-text);
+}
+
+.cl-nurse-chip.is-restored {
+    background: var(--cl-cell-restored);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+}
+
+.cl-nurse-chip.is-conflict {
+    background: var(--cl-cell-conflict);
+    border-color: var(--cl-bad-text);
+    color: var(--cl-bad-text);
+}
+
+.cl-req-mark,
+.cl-guess-mark {
+    font-size: 0.68rem;
+    font-weight: 700;
+}
+
+.cl-nurse-total-cell {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-align: center;
+    white-space: nowrap;
+}
+
+.cl-nurse-total-cell.is-out {
+    color: var(--cl-bad-text);
+}
+
+.cl-nurse-cov-row th,
+.cl-nurse-cov-row td {
+    background: var(--cl-surface-alt);
+    border-top: 2px solid var(--cl-grid-bold);
+}
+
+.cl-nurse-cov-label {
+    text-align: left;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+}
+
+.cl-cov-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 3px;
+}
+
+.cl-cov-chip {
+    display: inline-block;
+    padding: 2px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--cl-grid-line);
+    background: var(--cl-canvas-bg);
+    color: var(--text-secondary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.cl-cov-chip.is-covered {
+    background: var(--cl-ok-bg);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+}
+
+.cl-cov-chip.is-conflict {
+    background: var(--cl-bad-bg);
+    border-color: var(--cl-bad-text);
+    color: var(--cl-bad-text);
+}
+
+.cl-swatch.is-req-swatch {
+    background: var(--cl-surface-alt);
+    border: 2px solid var(--cl-info-text);
+}
+
 /* N-Queens Board */
 .cl-queens-grid {
     display: grid;
@@ -2375,8 +2674,30 @@ details[open] > .cl-step-guide-summary::before {
         font-size: 0.66rem;
     }
 
-    .cl-bound-strip {
+    .cl-bound-strip,
+    .cl-nurse-strip-4 {
         grid-template-columns: 1fr;
+    }
+
+    .cl-nurse-toggle-wrap {
+        margin-left: 0;
+    }
+
+    .cl-nurse-table th,
+    .cl-nurse-table td {
+        padding: 5px 3px;
+        font-size: 0.7rem;
+    }
+
+    .cl-nurse-chip {
+        padding: 2px 4px;
+        font-size: 0.68rem;
+        min-width: 20px;
+    }
+
+    .cl-cov-chip {
+        padding: 2px 4px;
+        font-size: 0.64rem;
     }
 
     .cl-worker-matrix th,
