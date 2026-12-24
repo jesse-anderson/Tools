@@ -10,6 +10,10 @@ const STEP_BADGES = {
     guess: { label: 'Guess', tone: 'is-learned' },
     conflict: { label: 'Dead end', tone: 'is-conflict' },
     backtrack: { label: 'Undo', tone: 'is-prune' },
+    incumbent: { label: 'New best', tone: 'is-solution' },
+    bound: { label: 'Cost bound', tone: 'is-prune' },
+    prune: { label: 'Bound cut', tone: 'is-conflict' },
+    infeasible: { label: 'No solution', tone: 'is-conflict' },
     solution: { label: 'Solved', tone: 'is-solution' },
     truncated: { label: 'Trace limit', tone: 'is-prune' }
 };
@@ -24,6 +28,29 @@ export function formatList(items, conj = 'and') {
     if (arr.length === 1) return arr[0];
     if (arr.length === 2) return `${arr[0]} ${conj} ${arr[1]}`;
     return `${arr.slice(0, -1).join(', ')}, ${conj} ${arr[arr.length - 1]}`;
+}
+
+// Expand payload.pruned and payload.prunedRanges into a Map<varName, number[]>.
+export function extractPrunedEntries(payload) {
+    const out = new Map();
+    if (Array.isArray(payload?.pruned)) {
+        for (const [vn, vals] of payload.pruned) {
+            if (!Array.isArray(vals)) continue;
+            if (!out.has(vn)) out.set(vn, []);
+            out.get(vn).push(...vals);
+        }
+    }
+    if (Array.isArray(payload?.prunedRanges)) {
+        for (const [vn, ranges] of payload.prunedRanges) {
+            if (!Array.isArray(ranges)) continue;
+            if (!out.has(vn)) out.set(vn, []);
+            const arr = out.get(vn);
+            for (const [lo, hi] of ranges) {
+                for (let v = lo; v <= hi; v++) arr.push(v);
+            }
+        }
+    }
+    return out;
 }
 
 export function createLessonTimeline({
