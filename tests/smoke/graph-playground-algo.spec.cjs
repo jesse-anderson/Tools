@@ -394,12 +394,13 @@ test('default pair targets pick a far node via the engine, give a multi-step Dij
   expect(problems).toEqual([]);
 });
 
-test('Tarjan return steps update toy-graph badges (B = 0, E = 3), verdicts, and root child copy', async ({ page }) => {
+test('Tarjan walkthroughs keep cut-node badges via rings, fold duplicate marks, and use accurate component wording', async ({ page }) => {
   const problems = await open(page);
 
+  // Toy graph with two triangles joined by bridge C-D, leaf G off F, plus a separate H-I component.
   const toyGraph = {
-    nodes: ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((name) => ({ label: 'Node', props: { name } })),
-    edges: [[0, 1], [1, 2], [2, 0], [2, 3], [3, 4], [4, 5], [5, 3], [5, 6]]
+    nodes: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map((name) => ({ label: 'Node', props: { name } })),
+    edges: [[0, 1], [1, 2], [2, 0], [2, 3], [3, 4], [4, 5], [5, 3], [5, 6], [7, 8]]
       .map(([from, to]) => ({ from, to, type: 'LINK', props: {} }))
   };
 
@@ -418,6 +419,10 @@ test('Tarjan return steps update toy-graph badges (B = 0, E = 3), verdicts, and 
     return out;
   });
 
+  const readDomRings = () => page.locator('#graph .gp-node[data-ring="cut"]').evaluateAll((nodes) => (
+    nodes.map((n) => n.dataset.node).sort()
+  ));
+
   const seekTo = async (stepIndex) => {
     await page.locator('#seek').evaluate((el, val) => {
       el.value = String(val);
@@ -425,12 +430,12 @@ test('Tarjan return steps update toy-graph badges (B = 0, E = 3), verdicts, and 
     }, stepIndex + 1);
   };
 
-  // Bridges on toy graph: end-of-trace badges have B = 0 and E = 3, with return sentences.
+  // Bridges on toy graph: 21 trace events fold 3 bridge marks into their return steps -> 18 player steps.
   await page.selectOption('#algoPick', 'gds.bridges.stream');
   await page.click('#algoRun');
   await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
   const bridgeCount = Number(await page.locator('#seek').getAttribute('max'));
-  expect(bridgeCount).toBe(17);
+  expect(bridgeCount).toBe(18);
 
   const bridgeTexts = [];
   for (let i = 0; i < bridgeCount; i++) {
@@ -440,52 +445,124 @@ test('Tarjan return steps update toy-graph badges (B = 0, E = 3), verdicts, and 
   const bridgeEndBadges = await readDomBadges();
   expect(bridgeEndBadges['1'], 'bridges B badge').toBe('0');
   expect(bridgeEndBadges['4'], 'bridges E badge').toBe('3');
-  expect(bridgeTexts.some((t) => t.includes('is a bridge') && t.includes('is greater than'))).toBe(true);
+  expect(bridgeEndBadges['5'], 'bridges F badge').toBe('3');
+  expect(bridgeTexts.some((t) => t.includes("lowers C's low-link to 0"))).toBe(true);
+  expect(bridgeTexts.some((t) => t.includes("lowers F's low-link to 3"))).toBe(true);
   expect(bridgeTexts.some((t) => t.includes('not a bridge') && t.includes("B's low-link becomes 0"))).toBe(true);
-  // Step 14 (index 13) is return C <- D (edge 3, bridge); edge 3 is highlighted as 'ret', not 'path'.
-  await seekTo(13);
-  await expect(page.locator('#graph .gp-edge[data-edge="3"]')).toHaveAttribute('data-state', 'ret');
-  await expect(page.locator('#sentence')).toContainText("Back at C from D: D's low-link 3 is greater than C's discovery 2, so C-D is a bridge.");
-  // Step 15 (index 14) is mark bridge C-D; sentence does not repeat the return step.
-  await seekTo(14);
-  const bridgeMarkText = await page.locator('#sentence').textContent();
-  expect(bridgeMarkText).not.toBe(bridgeTexts[13]);
-  expect(bridgeMarkText).toContain('Bridge found');
+  expect(bridgeTexts.some((t) => t.includes('removing F-G splits its component in two'))).toBe(true);
+  expect(bridgeTexts.some((t) => t.includes('removing C-D splits its component in two'))).toBe(true);
+  expect(bridgeTexts.some((t) => t.includes('removing H-I splits its component in two'))).toBe(true);
+  expect(bridgeTexts.some((t) => /disconnects the graph|splits the graph|Bridge found:/i.test(t))).toBe(false);
 
-  // Articulation points on toy graph: end-of-trace badges have B = 0 and E = 3, plus root_child.
+  // Return C <- D (folded bridge step) marks edge 3 as 'no' immediately; non-bridge return E <- F uses 'ret'.
+  const cdIdx = bridgeTexts.findIndex((t) => t.includes('so C-D is a bridge'));
+  expect(cdIdx).toBeGreaterThan(0);
+  await seekTo(cdIdx);
+  await expect(page.locator('#graph .gp-edge[data-edge="3"]')).toHaveAttribute('data-state', 'no');
+  await expect(page.locator('#sentence')).toContainText("Back at C from D: D's low-link 3 is greater than C's discovery 2, so C-D is a bridge; removing C-D splits its component in two.");
+  const notBridgeIdx = bridgeTexts.findIndex((t) => t.includes('Back at E from F'));
+  expect(notBridgeIdx).toBeGreaterThan(0);
+  await seekTo(notBridgeIdx);
+  await expect(page.locator('#graph .gp-edge[data-edge="5"]')).toHaveAttribute('data-state', 'ret');
+
+  // Cut nodes on toy graph: 21 trace events fold 3 cut-node marks into their return steps -> 18 player steps.
   await page.selectOption('#algoPick', 'gds.articulationPoints.stream');
   await page.click('#algoRun');
   await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
   const apCount = Number(await page.locator('#seek').getAttribute('max'));
   expect(apCount).toBe(18);
 
+  // Opening text introduces the term once, legend names the outer ring, and Result view uses rings without '!'.
+  const apOpening = await page.locator('#sentence').textContent();
+  expect(apOpening).toContain('cut node (also called an articulation point)');
+  await expect(page.locator('#legend')).toContainText('Cut node (outer ring, 3)');
+  expect(await readDomRings()).toEqual(['2', '3', '5']);
+  expect(Object.values(await readDomBadges())).not.toContain('!');
+
   const apTexts = [];
   for (let i = 0; i < apCount; i++) {
     await seekTo(i);
-    apTexts.push(await page.locator('#sentence').textContent());
+    const txt = await page.locator('#sentence').textContent();
+    apTexts.push(txt);
+    const stepBadges = await readDomBadges();
+    expect(Object.values(stepBadges), `no '!' badge on step ${i + 1}`).not.toContain('!');
   }
   const apEndBadges = await readDomBadges();
-  expect(apEndBadges['1'], 'articulation B badge').toBe('0');
-  expect(apEndBadges['4'], 'articulation E badge').toBe('3');
-  expect(apTexts.some((t) => t.includes('greater than or equal to') && t.includes('is a cut node'))).toBe(true);
+  expect(apEndBadges['1'], 'cut-node B badge').toBe('0');
+  expect(apEndBadges['4'], 'cut-node E badge').toBe('3');
+  expect(apEndBadges['5'], 'cut-node F badge').toBe('3');
+  expect(apTexts.some((t) => t.includes('removing F splits its component'))).toBe(true);
+  expect(apTexts.some((t) => t.includes('removing D splits its component'))).toBe(true);
+  expect(apTexts.some((t) => t.includes('removing C splits its component'))).toBe(true);
   expect(apTexts.some((t) => t.includes('start node A now has 1 DFS child; it is a cut node only with 2 or more'))).toBe(true);
+  expect(apTexts.some((t) => /articulation point|splits the graph|disconnects the graph|Cut node found:/i.test(t))).toBe(false);
 
-  // SCC on toy graph: last return step (before final SCC close) has B = 0 and E = 3.
+  // After F is marked as a cut node, F keeps both its outer ring and its low-link badge '3' on the next step.
+  const fCutIdx = apTexts.findIndex((t) => t.includes('so F is a cut node'));
+  expect(fCutIdx).toBeGreaterThan(0);
+  await seekTo(fCutIdx);
+  await expect(page.locator('#legend')).toContainText('Cut node (outer ring)');
+  expect(await readDomRings()).toContain('5');
+  expect((await readDomBadges())['5']).toBe('3');
+  await expect(page.locator('#graph .gp-node[data-node="5"] .gp-ring')).toHaveCount(1);
+
+  await seekTo(fCutIdx + 1);
+  expect(await readDomRings()).toContain('5');
+  expect((await readDomBadges())['5']).toBe('3');
+
+  // Measure AA contrast of the cut-node ring (non-text >= 3:1) and badge text (>= 4.5:1) in both themes.
+  const ringContrast = await page.evaluate(async () => {
+    const parseColor = (raw) => {
+      const m = raw.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+      if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+      const rgb = raw.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      return rgb ? [Number(rgb[1]) / 255, Number(rgb[2]) / 255, Number(rgb[3]) / 255] : [0, 0, 0];
+    };
+    const lum = ([r, g, b]) => {
+      const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const ratio = (a, b) => {
+      const [la, lb] = [lum(a), lum(b)].sort((x, y) => y - x);
+      return (la + 0.05) / (lb + 0.05);
+    };
+    const out = {};
+    for (const theme of ['light', 'dark']) {
+      document.documentElement.setAttribute('data-theme', theme);
+      await new Promise((r) => setTimeout(r, 350));
+      const bg = parseColor(getComputedStyle(document.querySelector('#graph')).backgroundColor);
+      const ring = parseColor(getComputedStyle(document.querySelector('#graph .gp-node[data-node="5"] .gp-ring')).stroke);
+      const shapeFill = parseColor(getComputedStyle(document.querySelector('#graph .gp-node[data-node="5"] .gp-shape')).fill);
+      const badgeFill = parseColor(getComputedStyle(document.querySelector('#graph .gp-node[data-node="5"] .gp-badge')).fill);
+      out[theme] = { ringVsCanvas: ratio(ring, bg), badgeVsShape: ratio(badgeFill, shapeFill) };
+    }
+    return out;
+  });
+  for (const theme of ['light', 'dark']) {
+    expect(ringContrast[theme].ringVsCanvas, `ring contrast ${theme}`).toBeGreaterThanOrEqual(3);
+    expect(ringContrast[theme].badgeVsShape, `badge contrast ${theme}`).toBeGreaterThanOrEqual(4.5);
+  }
+
+  // SCC on toy graph: last return step before closing SCC has B = 0 and E = 3.
   await page.selectOption('#algoPick', 'gds.scc.stream');
   await page.click('#algoRun');
   await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
   const sccCount = Number(await page.locator('#seek').getAttribute('max'));
-  expect(sccCount).toBe(18);
-
-  await seekTo(sccCount - 2);
+  await seekTo(sccCount - 1);
+  const sccTexts = [];
+  for (let i = 0; i < sccCount; i++) {
+    await seekTo(i);
+    sccTexts.push(await page.locator('#sentence').textContent());
+  }
+  const bcReturnIdx = sccTexts.findIndex((t) => t.includes("Back at B from C: B's low-link becomes 0."));
+  expect(bcReturnIdx).toBeGreaterThan(0);
+  await seekTo(bcReturnIdx);
   const sccReturnBadges = await readDomBadges();
-  expect(sccReturnBadges['1'], 'scc B badge on last return').toBe('0');
-  expect(sccReturnBadges['4'], 'scc E badge on last return').toBe('3');
-  await expect(page.locator('#graph .gp-edge[data-edge="0"]')).toHaveAttribute('data-state', 'ret');
-  await seekTo(sccCount - 3);
-  await expect(page.locator('#sentence')).toContainText("Back at B from C: B's low-link becomes 0.");
+  expect(sccReturnBadges['1'], 'scc B badge on return').toBe('0');
+  expect(sccReturnBadges['4'], 'scc E badge on return').toBe('3');
+  await expect(page.locator('#graph .gp-edge[data-edge="1"]')).toHaveAttribute('data-state', 'ret');
 
-  // Star graph tests root_child with 2+ DFS children and missing lowered treated as true.
+  // Star graph tests root_child (1, 2, and 3 DFS children), folded mark, and missing lowered treated as true.
   const starCheck = await page.evaluate(async () => {
     const { engine, readAlgoSteps, nodeName } = window.GraphPlayground;
     const star = {
@@ -496,7 +573,7 @@ test('Tarjan return steps update toy-graph badges (B = 0, E = 3), verdicts, and 
     const r = await engine.query("CALL gds.articulationPoints.stream({orientation: 'UNDIRECTED'})");
     const built = readAlgoSteps(r, star, nodeName);
 
-    // Synthetic relax without lowered field must be treated as lowered: true.
+    // Synthetic relax without lowered field must be treated as lowered: true and name the node.
     const synth = readAlgoSteps({
       columns: [],
       rows: [],
@@ -510,14 +587,25 @@ test('Tarjan return steps update toy-graph badges (B = 0, E = 3), verdicts, and 
       }
     }, star, nodeName);
     return {
-      rootTexts: built.steps.filter((s) => s.text.includes('start node A')).map((s) => s.text),
+      rawLen: r.trace.steps.length,
+      builtLen: built.steps.length,
+      rootSteps: built.steps.filter((s) => s.text.includes('start node A')).map((s) => ({
+        text: s.text,
+        hasRingA: Boolean(s.mark.rings?.has(0))
+      })),
       synthRelaxText: synth.steps[2].text,
       synthRelaxEdgeState: synth.steps[2].mark.edges.get(0)
     };
   });
-  expect(starCheck.rootTexts.some((t) => t.includes('1 DFS child; it is a cut node only with 2 or more'))).toBe(true);
-  expect(starCheck.rootTexts.some((t) => t.includes('2 DFS children, so A is a cut node'))).toBe(true);
-  expect(starCheck.synthRelaxText).toContain('lowers low-link to 0');
+  expect(starCheck.builtLen).toBe(starCheck.rawLen - 1);
+  expect(starCheck.rootSteps).toHaveLength(3);
+  expect(starCheck.rootSteps[0].text).toContain('1 DFS child; it is a cut node only with 2 or more');
+  expect(starCheck.rootSteps[0].hasRingA).toBe(false);
+  expect(starCheck.rootSteps[1].text).toContain('2 DFS children, so A is a cut node; removing A splits its component.');
+  expect(starCheck.rootSteps[1].hasRingA).toBe(true);
+  expect(starCheck.rootSteps[2].text).toContain('3 DFS children, and A is already a cut node.');
+  expect(starCheck.rootSteps[2].hasRingA).toBe(true);
+  expect(starCheck.synthRelaxText).toContain("lowers B's low-link to 0");
   expect(starCheck.synthRelaxEdgeState).toBe('path');
 
   expect(problems).toEqual([]);
@@ -539,6 +627,7 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
     let sawNotBridge = false;
     let sawAlreadyCut = false;
     let sawNoChangeRelax = false;
+    let sawFoldedMark = false;
     let totalStepsChecked = 0;
 
     for (const sample of SAMPLES) {
@@ -548,27 +637,53 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
         if (res.error) { failures.push(`${sample.id}/${label}: error ${res.error.message}`); continue; }
         if (res.trace.cut) failures.push(`${sample.id}/${label}: trace cut short`);
         const built = readAlgoSteps(res, sample.graph, nodeName);
-        if (built.steps.length !== res.trace.steps.length) {
-          failures.push(`${sample.id}/${label}: built ${built.steps.length} vs trace ${res.trace.steps.length}`);
-          continue;
+        const algo = res.trace.meta.algorithm;
+
+        if (algo === 'articulation_points' && !built.opening.text.includes('cut node (also called an articulation point)')) {
+          failures.push(`${sample.id}/${label}: missing opening cut-node intro`);
         }
 
-        // Independently rebuild low-links from visit, relax, and return alone.
+        // Independently rebuild low-links and folded mark count from raw trace events.
         const low = new Map();
         const foundAPs = new Set();
         const groupIds = new Map();
         const closedGroup = new Map();
-        const algo = res.trace.meta.algorithm;
+        let outIdx = 0;
 
         for (let i = 0; i < res.trace.steps.length; i++) {
           const raw = res.trace.steps[i];
-          const step = built.steps[i];
+          const step = built.steps[outIdx];
+          if (!step) {
+            failures.push(`${sample.id}/${label}#${i}: missing built step ${outIdx}`);
+            break;
+          }
           totalStepsChecked++;
 
-          if (raw.kind === 'visit') low.set(raw.node, raw.secondary);
-          else if (raw.kind === 'relax' && raw.lowered !== false) low.set(raw.from, raw.value);
-          else if (raw.kind === 'return') low.set(raw.parent, raw.parentLow);
-          else if (raw.kind === 'mark' && raw.tag === 'articulation') {
+          let foldedBridge = false;
+          if (raw.kind === 'visit') {
+            low.set(raw.node, raw.secondary);
+          } else if (raw.kind === 'relax' && raw.lowered !== false) {
+            low.set(raw.from, raw.value);
+          } else if (raw.kind === 'return') {
+            low.set(raw.parent, raw.parentLow);
+            const next = res.trace.steps[i + 1];
+            if (algo === 'bridges' && raw.verdict === 'bridge') {
+              foldedBridge = true;
+              if (next && next.kind === 'mark' && next.tag === 'bridge' && (next.edges ?? []).includes(raw.edge)) {
+                sawFoldedMark = true;
+                i++;
+              }
+            } else if (algo === 'articulation_points') {
+              if (raw.verdict === 'articulation' || (raw.verdict === 'root_child' && (raw.rootChildren ?? 0) >= 2)) {
+                foundAPs.add(raw.parent);
+              }
+              if (next && next.kind === 'mark' && next.tag === 'articulation' && (next.nodes ?? []).includes(raw.parent)) {
+                for (const n of next.nodes ?? []) foundAPs.add(n);
+                sawFoldedMark = true;
+                i++;
+              }
+            }
+          } else if (raw.kind === 'mark' && raw.tag === 'articulation') {
             for (const n of raw.nodes ?? []) foundAPs.add(n);
           } else if (raw.kind === 'mark' && raw.tag === 'scc') {
             const gid = raw.group ?? groupIds.size;
@@ -577,53 +692,73 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
             for (const n of raw.nodes ?? []) closedGroup.set(n, idx);
           }
 
-          // Check badge exactness against rebuilt low-links (or '!' / SCC index on marks).
+          // Check badge exactness against rebuilt low-links (never '!' on cut nodes).
           const expectedBadges = new Map();
           if (algo === 'scc' && raw.kind === 'mark') {
             for (const [n, g] of closedGroup) expectedBadges.set(n, String(g + 1));
           } else {
             for (const [n, l] of low) expectedBadges.set(n, String(l));
-            if (algo === 'articulation_points') {
-              for (const ap of foundAPs) expectedBadges.set(ap, '!');
-            }
           }
           const actualBadges = step.mark.badges ?? new Map();
           if (actualBadges.size !== expectedBadges.size) {
-            failures.push(`${sample.id}/${label}#${i}: badge count ${actualBadges.size} vs ${expectedBadges.size}`);
+            failures.push(`${sample.id}/${label}#${outIdx}: badge count ${actualBadges.size} vs ${expectedBadges.size}`);
           } else {
             for (const [n, exp] of expectedBadges) {
               if (actualBadges.get(n) !== exp) {
-                failures.push(`${sample.id}/${label}#${i}: node ${n} badge ${actualBadges.get(n)} vs ${exp}`);
+                failures.push(`${sample.id}/${label}#${outIdx}: node ${n} badge ${actualBadges.get(n)} vs ${exp}`);
                 break;
               }
             }
           }
 
-          // Check return edge state, non-lowering relax state, and copy hygiene.
-          if (raw.kind === 'return' && step.mark.edges.get(raw.edge) !== 'ret') {
-            failures.push(`${sample.id}/${label}#${i}: return edge ${raw.edge} state ${step.mark.edges.get(raw.edge)}`);
-          }
-          if (raw.kind === 'relax' && raw.lowered === false) {
-            sawNoChangeRelax = true;
-            if (step.mark.edges.get(raw.edge) !== 'keep') {
-              failures.push(`${sample.id}/${label}#${i}: no-change relax edge state ${step.mark.edges.get(raw.edge)}`);
-            }
-            if (!/can reach .+ \(discovery \d+\), but its low-link is already \d+\./.test(step.text)) {
-              failures.push(`${sample.id}/${label}#${i}: unexpected no-change text: ${step.text}`);
+          // Check cut-node rings match foundAPs exactly.
+          if (algo === 'articulation_points') {
+            const actualRings = step.mark.rings ?? new Set();
+            if (actualRings.size !== foundAPs.size || [...foundAPs].some((n) => !actualRings.has(n))) {
+              failures.push(`${sample.id}/${label}#${outIdx}: rings mismatch`);
             }
           }
-          if (i > 0 && raw.kind === 'mark' && res.trace.steps[i - 1].kind === 'return' && step.text === built.steps[i - 1].text) {
-            failures.push(`${sample.id}/${label}#${i}: mark repeated return sentence`);
+
+          // Check return edge state, relax naming, and copy hygiene.
+          if (raw.kind === 'return') {
+            const wantEdgeState = foldedBridge ? 'no' : 'ret';
+            if (step.mark.edges.get(raw.edge) !== wantEdgeState) {
+              failures.push(`${sample.id}/${label}#${outIdx}: return edge ${raw.edge} state ${step.mark.edges.get(raw.edge)} vs ${wantEdgeState}`);
+            }
+          }
+          if (raw.kind === 'relax') {
+            if (raw.lowered === false) {
+              sawNoChangeRelax = true;
+              if (step.mark.edges.get(raw.edge) !== 'keep') {
+                failures.push(`${sample.id}/${label}#${outIdx}: no-change relax edge state ${step.mark.edges.get(raw.edge)}`);
+              }
+              if (!/can reach .+ \(discovery \d+\), but .+'s low-link is already \d+\./.test(step.text)) {
+                failures.push(`${sample.id}/${label}#${outIdx}: unexpected no-change text: ${step.text}`);
+              }
+            } else if (!/lowers .+'s low-link to \d+/.test(step.text)) {
+              failures.push(`${sample.id}/${label}#${outIdx}: relax missing node name: ${step.text}`);
+            }
+          }
+          if (outIdx > 0 && step.text === built.steps[outIdx - 1].text) {
+            failures.push(`${sample.id}/${label}#${outIdx}: repeated previous sentence`);
+          }
+          if (/disconnects the graph|splits the graph|articulation point/i.test(step.text)) {
+            failures.push(`${sample.id}/${label}#${outIdx}: loose or inconsistent term in "${step.text}"`);
           }
           if (/[<>]|[\u2013\u2014]|undefined|NaN|#\d+/.test(step.text)) {
-            failures.push(`${sample.id}/${label}#${i}: disallowed symbol/token in "${step.text}"`);
+            failures.push(`${sample.id}/${label}#${outIdx}: disallowed symbol/token in "${step.text}"`);
           }
           if (step.text.includes('not a bridge')) sawNotBridge = true;
           if (step.text.includes('already a cut node')) sawAlreadyCut = true;
+          outIdx++;
+        }
+
+        if (outIdx !== built.steps.length || built.recordedSteps !== built.steps.length) {
+          failures.push(`${sample.id}/${label}: step count mismatch ${outIdx} vs ${built.steps.length}/${built.recordedSteps}`);
         }
       }
     }
-    return { failures, sawNotBridge, sawAlreadyCut, sawNoChangeRelax, totalStepsChecked };
+    return { failures, sawNotBridge, sawAlreadyCut, sawNoChangeRelax, sawFoldedMark, totalStepsChecked };
   });
 
   expect(replay.failures).toEqual([]);
@@ -631,6 +766,7 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
   expect(replay.sawNotBridge).toBe(true);
   expect(replay.sawAlreadyCut).toBe(true);
   expect(replay.sawNoChangeRelax).toBe(true);
+  expect(replay.sawFoldedMark).toBe(true);
 
   // Live UI check on transit (not a bridge + already a cut node + contrast + 390 px layout).
   await page.selectOption('#sample', 'transit');
@@ -671,6 +807,186 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
     await page.click(`[data-theme-toggle="${theme}"]`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `tarjan 390px ${theme}`).toBeLessThanOrEqual(0);
   }
+
+  expect(problems).toEqual([]);
+});
+
+test('large imported graph (1,500 nodes, 4,000 edges) completes bridges, cut nodes, and SCC and ends cut traces cleanly', async ({ page }) => {
+  const problems = await open(page);
+
+  // Build 3 directed cycles with intra-block chords (sizes 600, 450, 450 = 1,500 nodes;
+  // 4,000 edges total) joined by two one-way bridges added last: N0 -> N600 and N601 -> N1050.
+  // Ground truth: 2 bridges, 4 cut nodes (N0, N600, N601, N1050), 3 SCCs (600, 450, 450).
+  // Block 0 alone generates > 2,000 trace events before N0 explores N0 -> N600, so Blocks 1-2
+  // (900 nodes) and both bridges fall past the 2,000-event trace limit.
+  const csvLines = ['from,to,type'];
+  const addEdge = (u, v) => csvLines.push(`N${u},N${v},LINK`);
+  const blocks = [
+    { base: 0, size: 600, extraStride7: 600 },
+    { base: 600, size: 450, extraStride7: 200 },
+    { base: 1050, size: 450, extraStride7: 198 }
+  ];
+  let edgeCount = 0;
+  for (const { base, size, extraStride7 } of blocks) {
+    for (let i = 0; i < size; i++) { addEdge(base + i, base + ((i + 1) % size)); edgeCount++; }
+    for (let i = 0; i < size; i++) { addEdge(base + i, base + ((i + 2) % size)); edgeCount++; }
+    for (let i = 0; i < extraStride7; i++) { addEdge(base + i, base + ((i + 7) % size)); edgeCount++; }
+  }
+  addEdge(0, 600);
+  addEdge(601, 1050);
+  edgeCount += 2;
+  expect(edgeCount).toBe(4000);
+
+  await page.click('#mineOpen');
+  await page.setInputFiles('#importFiles', {
+    name: 'large-tarjan.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csvLines.join('\n'))
+  });
+  await expect(page.locator('#importState')).toHaveText('1,500 nodes and 4,000 relationships.', { timeout: 20000 });
+  await page.click('#importMake');
+  await expect(page.locator('#sample')).toHaveValue('loose');
+
+  await page.click('#modeAlgo');
+  await expect(page.locator('#algoBody')).toBeVisible();
+
+  const seekToMax = async () => {
+    const max = Number(await page.locator('#seek').getAttribute('max'));
+    await page.locator('#seek').evaluate((el, v) => {
+      el.value = String(v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, max);
+    return max;
+  };
+
+  // Verify the engine result and cut-trace invariants directly from the imported graph.
+  const verifyCutInvariants = async (queryText) => page.evaluate(async (q) => {
+    const { engine, current, readAlgoSteps, nodeName } = window.GraphPlayground;
+    const g = current().graph;
+    const r = await engine.query(q);
+    const built = readAlgoSteps(r, g, nodeName);
+
+    // Collect nodes touched within the recorded trace (up to the 2,000-event limit).
+    const visitedInTrace = new Set();
+    for (const s of r.trace.steps) {
+      if (s.kind === 'visit') visitedInTrace.add(s.node);
+      else if (s.kind === 'relax') { visitedInTrace.add(s.from); visitedInTrace.add(s.to); }
+      else if (s.kind === 'return') { visitedInTrace.add(s.parent); visitedInTrace.add(s.child); }
+      else if (s.kind === 'mark') for (const n of s.nodes ?? []) visitedInTrace.add(n);
+    }
+
+    const lastRecorded = built.steps[built.recordedSteps - 1];
+    const cutStep = built.steps[built.steps.length - 1];
+    const extraBadgeNodes = [...(cutStep.mark.badges?.keys() ?? [])].filter((n) => !visitedInTrace.has(n));
+    const extraRingNodes = [...(cutStep.mark.rings ?? [])].filter((n) => !visitedInTrace.has(n));
+    const sameBadges = cutStep.mark.badges.size === lastRecorded.mark.badges.size
+      && [...lastRecorded.mark.badges].every(([n, v]) => cutStep.mark.badges.get(n) === v);
+
+    return {
+      error: r.error ?? null,
+      rowCount: r.rows.length,
+      rows: r.rows,
+      columns: r.columns,
+      cut: Boolean(r.trace.cut),
+      rawStepCount: r.trace.steps.length,
+      recordedSteps: built.recordedSteps,
+      totalSteps: built.steps.length,
+      cutNotice: Boolean(cutStep.cutNotice),
+      cutText: cutStep.text,
+      visitedCount: visitedInTrace.size,
+      visitedIds: [...visitedInTrace],
+      totalNodes: g.nodes.length,
+      extraBadgeNodes,
+      extraRingNodes,
+      sameBadges,
+      names: g.nodes.map((n) => nodeName(n))
+    };
+  }, queryText);
+
+  const domBadgedNodes = () => page.locator('#graph .gp-node').evaluateAll((nodes) => (
+    nodes.filter((n) => n.querySelector('.gp-badge')).map((n) => Number(n.dataset.node))
+  ));
+
+  // 1. Bridges: exactly 2 bridges (N0-N600 and N601-N1050).
+  await page.selectOption('#algoPick', 'gds.bridges.stream');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#queryError')).toBeHidden();
+  const bCheck = await verifyCutInvariants(await page.inputValue('#query'));
+  expect(bCheck.error).toBeNull();
+  expect(bCheck.cut).toBe(true);
+  expect(bCheck.rawStepCount).toBe(2000);
+  expect(bCheck.totalSteps).toBe(bCheck.recordedSteps + 1);
+  expect(bCheck.cutNotice).toBe(true);
+  expect(bCheck.visitedCount).toBeLessThan(bCheck.totalNodes);
+  expect(bCheck.extraBadgeNodes).toEqual([]);
+  expect(bCheck.sameBadges).toBe(true);
+  const bridgePairs = bCheck.rows.map((row) => [bCheck.names[row[0].node], bCheck.names[row[1].node]].sort().join('-')).sort();
+  expect(bridgePairs).toEqual(['N0-N600', 'N1050-N601']);
+  expect(await cells(page)).toHaveLength(2);
+  await expect(page.locator('#sentence')).toContainText('before the trace limit');
+  const maxB = await seekToMax();
+  expect(maxB).toBe(bCheck.totalSteps);
+  await expect(page.locator('#sentence')).toContainText('Step-through stopped at the 2,000-event trace limit; the result table is complete.');
+  await expect(page.locator('#counts')).toContainText(`Stopped after ${bCheck.recordedSteps.toLocaleString('en-US')} steps (trace limit). Results are complete.`);
+  const bVisited = new Set(bCheck.visitedIds);
+  expect((await domBadgedNodes()).filter((id) => !bVisited.has(id))).toEqual([]);
+
+  // 2. Cut nodes: exactly 4 cut nodes (N0, N600, N601, N1050).
+  await page.selectOption('#algoPick', 'gds.articulationPoints.stream');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#queryError')).toBeHidden();
+  const aCheck = await verifyCutInvariants(await page.inputValue('#query'));
+  expect(aCheck.error).toBeNull();
+  expect(aCheck.cut).toBe(true);
+  expect(aCheck.rawStepCount).toBe(2000);
+  expect(aCheck.totalSteps).toBe(aCheck.recordedSteps + 1);
+  expect(aCheck.cutNotice).toBe(true);
+  expect(aCheck.visitedCount).toBeLessThan(aCheck.totalNodes);
+  expect(aCheck.extraBadgeNodes).toEqual([]);
+  expect(aCheck.extraRingNodes).toEqual([]);
+  expect(aCheck.sameBadges).toBe(true);
+  const cutNames = aCheck.rows.map((row) => aCheck.names[row[0].node]).sort();
+  expect(cutNames).toEqual(['N0', 'N1050', 'N600', 'N601']);
+  expect(await cells(page)).toHaveLength(4);
+  const maxA = await seekToMax();
+  expect(maxA).toBe(aCheck.totalSteps);
+  await expect(page.locator('#sentence')).toContainText('Step-through stopped at the 2,000-event trace limit; the result table is complete.');
+  await expect(page.locator('#counts')).toContainText('Results are complete.');
+  const aVisited = new Set(aCheck.visitedIds);
+  expect((await domBadgedNodes()).filter((id) => !aVisited.has(id))).toEqual([]);
+
+  // 3. SCC: all 1,500 nodes assigned to 3 exact SCCs (0..599, 600..1049, 1050..1499).
+  await page.selectOption('#algoPick', 'gds.scc.stream');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#queryError')).toBeHidden();
+  const sCheck = await verifyCutInvariants(await page.inputValue('#query'));
+  expect(sCheck.error).toBeNull();
+  expect(sCheck.cut).toBe(true);
+  expect(sCheck.rawStepCount).toBe(2000);
+  expect(sCheck.totalSteps).toBe(sCheck.recordedSteps + 1);
+  expect(sCheck.cutNotice).toBe(true);
+  expect(sCheck.visitedCount).toBeLessThan(sCheck.totalNodes);
+  expect(sCheck.extraBadgeNodes).toEqual([]);
+  expect(sCheck.sameBadges).toBe(true);
+  expect(sCheck.rowCount).toBe(1500);
+  const byBlock = [new Set(), new Set(), new Set()];
+  for (const row of sCheck.rows) {
+    const num = Number(sCheck.names[row[0].node].slice(1));
+    const blockIdx = num < 600 ? 0 : num < 1050 ? 1 : 2;
+    byBlock[blockIdx].add(row[1]);
+  }
+  expect(byBlock.map((s) => s.size)).toEqual([1, 1, 1]);
+  expect(new Set(byBlock.map((s) => [...s][0])).size).toBe(3);
+  await expect(page.locator('#resultSummary')).toContainText('1,500 rows');
+  const maxS = await seekToMax();
+  expect(maxS).toBe(sCheck.totalSteps);
+  await expect(page.locator('#sentence')).toContainText('Step-through stopped at the 2,000-event trace limit; the result table is complete.');
+  await expect(page.locator('#counts')).toContainText('Results are complete.');
+  const sVisited = new Set(sCheck.visitedIds);
+  expect((await domBadgedNodes()).filter((id) => !sVisited.has(id))).toEqual([]);
 
   expect(problems).toEqual([]);
 });
