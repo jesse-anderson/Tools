@@ -298,6 +298,102 @@ test('folds start closed, how-it-works updates, both themes pass WCAG AA contras
   expect(problems).toEqual([]);
 });
 
+test('default pair targets pick a far node via the engine, give a multi-step Dijkstra path on transit, and explain unreachable fallback', async ({ page }) => {
+  const problems = await open(page);
+
+  await page.selectOption('#sample', 'transit');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await expect(page.locator('#algoBody')).toBeVisible();
+
+  // Helper: ask the engine's own single-source BFS for the farthest reachable target.
+  const farthestFromEngine = (src, orient) => page.evaluate(async ({ s, o }) => {
+    const r = await window.GraphPlayground.engine.query(
+      `CALL gds.allShortestPaths.bfs.stream({orientation: '${o}', sourceNode: ${s}})`
+    );
+    const tCol = r.columns.indexOf('targetNode');
+    const cCol = r.columns.indexOf('totalCost');
+    let bestId = null;
+    let bestHops = 0;
+    for (const row of r.rows) {
+      const id = row[tCol]?.node;
+      const hops = typeof row[cCol] === 'number' ? row[cCol] : row[cCol]?.float;
+      if (id === undefined || id === s || !(hops > 0)) continue;
+      if (hops > bestHops || (hops === bestHops && id < bestId)) {
+        bestHops = hops;
+        bestId = id;
+      }
+    }
+    return bestId === null ? null : { target: bestId, hops: bestHops };
+  }, { s: src, o: orient });
+
+  // Dijkstra on transit defaults to a far node rather than an adjacent stop.
+  await page.selectOption('#algoPick', 'gds.shortestPath.dijkstra.stream');
+  const expectedNatural = await farthestFromEngine(0, 'NATURAL');
+  expect(expectedNatural).not.toBeNull();
+  expect(expectedNatural.hops).toBeGreaterThan(1);
+  await expect(page.locator('#algoTarget')).toHaveValue(String(expectedNatural.target));
+  await expect(page.locator('#algoTargetHint')).toContainText(`${expectedNatural.hops} hops`);
+
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#queryError')).toBeHidden();
+
+  const dijkstraQuery = await page.inputValue('#query');
+  const dijkstraCheck = await page.evaluate(async (text) => {
+    const r = await window.GraphPlayground.engine.query(text);
+    const nCol = r.columns.indexOf('nodeIds');
+    return {
+      pathNodes: r.rows[0]?.[nCol]?.length ?? 0,
+      steps: r.trace?.steps?.length ?? 0
+    };
+  }, dijkstraQuery);
+  expect(dijkstraCheck.pathNodes).toBeGreaterThan(2);
+  expect(dijkstraCheck.steps).toBeGreaterThan(3);
+
+  // Confirm the rendered table path and the step player reflect those counts.
+  const headers = await page.locator('#results thead th').allTextContents();
+  const nodeIdsCell = (await cells(page))[0][headers.indexOf('nodeIds')];
+  expect(nodeIdsCell.split(',').length).toBeGreaterThan(2);
+  await expect(page.locator('#player')).toBeVisible();
+  for (let s = 1; s <= 4; s++) {
+    await page.click('#stepOn');
+    await expect(page.locator('#counts')).toContainText(`Step ${s} of ${dijkstraCheck.steps}`);
+  }
+
+  // s-t minimum cut also defaults to far nodes, not neighbors.
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await expect(page.locator('#algoTarget')).toHaveValue(String(expectedNatural.target));
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#queryError')).toBeHidden();
+  const stQuery = await page.inputValue('#query');
+  expect(await cells(page)).toEqual((await engineTable(page, stQuery)).rows);
+
+  // Changing orientation recomputes the far target via the engine.
+  await page.selectOption('#algoPick', 'gds.shortestPath.dijkstra.stream');
+  await page.selectOption('#algoOrient', 'UNDIRECTED');
+  const expectedUndirected = await farthestFromEngine(0, 'UNDIRECTED');
+  expect(expectedUndirected).not.toBeNull();
+  expect(expectedUndirected.hops).toBeGreaterThan(1);
+  await expect(page.locator('#algoTarget')).toHaveValue(String(expectedUndirected.target));
+
+  // When nothing is reachable (Airport has no incoming edges in REVERSE), keep target and say so.
+  const targetBeforeReverse = await page.inputValue('#algoTarget');
+  await page.selectOption('#algoOrient', 'REVERSE');
+  await expect(page.locator('#algoRun')).toBeEnabled();
+  await expect(page.locator('#algoTarget')).toHaveValue(targetBeforeReverse);
+  await expect(page.locator('#algoTargetHint')).toContainText('No other node is reachable');
+
+  // Picking a target manually pins it across orientation changes.
+  await page.selectOption('#algoTarget', '3');
+  await expect(page.locator('#algoTargetHint')).toBeHidden();
+  await page.selectOption('#algoOrient', 'NATURAL');
+  await expect(page.locator('#algoTarget')).toHaveValue('3');
+
+  expect(problems).toEqual([]);
+});
+
 test('away from the site the Algorithms panel and op 6 refuse cleanly', async ({ page, baseURL }) => {
   await expectPageToLoadCleanly(page, baseURL, PAGE);
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
