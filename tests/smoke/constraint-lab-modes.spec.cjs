@@ -236,6 +236,7 @@ test('Coloring mode: Crown greedy=6 vs DSATUR/CP/SAT=2, Grotzsch=4, Petersen=3',
 test('LP & MIP mode: Wyndor 36 with duals [0, 1.5, 1], Knapsack 26.5 vs 23 vs 25, and INFEASIBLE_OR_UNBOUNDED', async ({ page, baseURL }) => {
   await openReady(page, baseURL);
   await page.locator('#tab-lpmip').click();
+  await page.locator('#foldUnderHood > summary').click();
 
   // Wyndor LP
   await expect.poll(
@@ -250,6 +251,7 @@ test('LP & MIP mode: Wyndor 36 with duals [0, 1.5, 1], Knapsack 26.5 vs 23 vs 25
   expect(wyndorSol.duals[1]).toBeCloseTo(ANCHORS.lp.duals[1], 6);
   expect(wyndorSol.duals[2]).toBeCloseTo(ANCHORS.lp.duals[2], 6);
 
+  await page.locator('#btnStepEnd').click();
   await expect(page.locator('#visualStage svg polygon')).toHaveCount(1);
   await expect(page.locator('#visualStage')).toContainText('plant_2: 1.5');
   await expect(page.locator('#visualStage')).toContainText('plant_3: 1');
@@ -289,6 +291,7 @@ test('LP & MIP mode: Wyndor 36 with duals [0, 1.5, 1], Knapsack 26.5 vs 23 vs 25
     () => page.evaluate(() => window.ConstraintLab.getState().result?.status),
     { timeout: 15_000 }
   ).toBe('INFEASIBLE_OR_UNBOUNDED');
+  await page.locator('#btnStepEnd').click();
   await expect(page.locator('#solveStatusBadge')).toHaveText('INFEASIBLE_OR_UNBOUNDED');
   await expect(page.locator('#visualStage')).toContainText('INFEASIBLE_OR_UNBOUNDED');
   await expect(page.locator('#certBadge')).toHaveText('VERIFIED');
