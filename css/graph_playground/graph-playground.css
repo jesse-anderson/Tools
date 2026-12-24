@@ -11,6 +11,8 @@
     --gp-try: #fbbf24;
     --gp-no: #f87171;
     --gp-wait: #60a5fa;
+    --gp-ret: #c084fc;
+    --gp-keep: #94a3b8;
     --gp-edge: #71717a;
     --gp-r0: #1e293b;
     --gp-r1: #164e63;
@@ -31,6 +33,8 @@
     --gp-try: #b45309;
     --gp-no: #b91c1c;
     --gp-wait: #1d4ed8;
+    --gp-ret: #7e22ce;
+    --gp-keep: #64748b;
     --gp-edge: #7c8aa0;
     --gp-r0: #e0f2fe;
     --gp-r1: #bae6fd;
@@ -173,6 +177,8 @@
 .gp-arrow-try { fill: var(--gp-try); }
 .gp-arrow-no { fill: var(--gp-no); }
 .gp-arrow-wait { fill: var(--gp-wait); }
+.gp-arrow-ret { fill: var(--gp-ret); }
+.gp-arrow-keep { fill: var(--gp-keep); }
 .gp-arrow-g0 { fill: var(--gp-c0); }
 .gp-arrow-g1 { fill: var(--gp-c1); }
 .gp-arrow-g2 { fill: var(--gp-c2); }
@@ -195,6 +201,12 @@
 
 .gp-node[data-state="wait"] .gp-shape { fill: color-mix(in srgb, var(--gp-wait) 22%, var(--bg-card)); stroke: var(--gp-wait); stroke-width: 3; stroke-dasharray: 2 3; }
 [data-state="wait"] .gp-line { stroke: var(--gp-wait); stroke-width: 2.5; stroke-dasharray: 2 4; marker-end: url(#gp-arrow-wait); }
+
+/* DFS tree-edge return uses dash-dot purple; non-lowering back-edge checks stay muted and dashed. */
+.gp-node[data-state="ret"] .gp-shape { fill: color-mix(in srgb, var(--gp-ret) 25%, var(--bg-card)); stroke: var(--gp-ret); stroke-width: 3.5; stroke-dasharray: 7 3 2 3; }
+[data-state="ret"] .gp-line { stroke: var(--gp-ret); stroke-width: 3.5; stroke-dasharray: 7 3 2 3; marker-end: url(#gp-arrow-ret); }
+.gp-node[data-state="keep"] .gp-shape { fill: color-mix(in srgb, var(--gp-keep) 20%, var(--bg-card)); stroke: var(--gp-keep); stroke-width: 3; stroke-dasharray: 3 5; }
+[data-state="keep"] .gp-line { stroke: var(--gp-keep); stroke-width: 2.5; stroke-dasharray: 3 5; marker-end: url(#gp-arrow-keep); }
 
 .gp-node[data-state="g0"] .gp-shape { fill: color-mix(in srgb, var(--gp-c0) 28%, var(--bg-card)); stroke: var(--gp-c0); stroke-width: 3.5; }
 .gp-node[data-state="g1"] .gp-shape { fill: color-mix(in srgb, var(--gp-c1) 28%, var(--bg-card)); stroke: var(--gp-c1); stroke-width: 3.5; }
@@ -234,6 +246,8 @@
 .gp-swatch[data-state="path"] { background: color-mix(in srgb, var(--gp-path) 35%, var(--bg-card)); border-color: var(--gp-path); }
 .gp-swatch[data-state="try"] { background: color-mix(in srgb, var(--gp-try) 35%, var(--bg-card)); border-color: var(--gp-try); }
 .gp-swatch[data-state="no"] { background: color-mix(in srgb, var(--gp-no) 35%, var(--bg-card)); border-color: var(--gp-no); }
+.gp-swatch[data-state="ret"] { background: color-mix(in srgb, var(--gp-ret) 35%, var(--bg-card)); border-color: var(--gp-ret); }
+.gp-swatch[data-state="keep"] { background: color-mix(in srgb, var(--gp-keep) 35%, var(--bg-card)); border-color: var(--gp-keep); }
 .gp-swatch[data-state="r0"] { background: var(--gp-r0); border-color: var(--gp-edge); }
 .gp-swatch[data-state="r1"] { background: var(--gp-r1); border-color: var(--gp-c0); }
 .gp-swatch[data-state="r2"] { background: var(--gp-r2); border-color: var(--gp-c0); }
