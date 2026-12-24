@@ -795,7 +795,7 @@ async function solveCpMode() {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
-    const n = Number($('cpNQueensN').value) || 8;
+    const n = Number($('cpNQueensN').value) || 6;
     const findAll = $('cpFindAll').checked && preset === 'nqueens';
     const allDifferentMode = $('cpAllDiffMode').value;
     const varOrdering = $('cpVarOrder').value;
@@ -841,7 +841,7 @@ async function runCpComparison(kind) {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
-    const n = Number($('cpNQueensN').value) || 8;
+    const n = Number($('cpNQueensN').value) || 6;
     const { built } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 

@@ -778,20 +778,20 @@ test('N-Queens lesson matches engine domainSizes at every step, shades exact att
     expect(r.badSentences, `${r.name} plain-English check`).toEqual([]);
   }
 
-  // Verify 8-Queens final solution independently (8 non-attacking queens on distinct rows, cols, diagonals).
+  // Verify default 6-Queens final solution independently (6 non-attacking queens on distinct rows, cols, diagonals).
   await page.locator('#btnStepEnd').click();
   await expect(page.locator('#traceStepKind')).toHaveText('Solved');
-  const q8 = await page.evaluate(() =>
+  const q6 = await page.evaluate(() =>
     Array.from(document.querySelectorAll('#visualStage .cl-nq-cell[data-queen-row]')).map((el) => ({
       r: Number(el.getAttribute('data-queen-row')),
       c: Number(el.getAttribute('data-queen-col'))
     }))
   );
-  expect(q8).toHaveLength(8);
-  expect(new Set(q8.map((q) => q.r)).size).toBe(8);
-  expect(new Set(q8.map((q) => q.c)).size).toBe(8);
-  expect(new Set(q8.map((q) => q.r + q.c)).size).toBe(8);
-  expect(new Set(q8.map((q) => q.r - q.c)).size).toBe(8);
+  expect(q6).toHaveLength(6);
+  expect(new Set(q6.map((q) => q.r)).size).toBe(6);
+  expect(new Set(q6.map((q) => q.c)).size).toBe(6);
+  expect(new Set(q6.map((q) => q.r + q.c)).size).toBe(6);
+  expect(new Set(q6.map((q) => q.r - q.c)).size).toBe(6);
 
   // Switch to 4-Queens and walk through row, column, diagonal shading, dead end, undo, and solution.
   await page.locator('#foldUnderHood > summary').click();
