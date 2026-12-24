@@ -73,10 +73,20 @@ function sortedVals(set) {
     return set ? [...set].sort((a, b) => a - b) : [];
 }
 
-function isSameSet(a, b) {
-    if (!a || !b || a.size !== b.size) return false;
-    for (const v of a) if (!b.has(v)) return false;
-    return true;
+function formatCellList(cells) {
+    const names = cells.map(formatCellName);
+    if (names.length === 0) return '';
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return `${names[0]} and ${names[1]}`;
+    return `${names.slice(0, -1).join('; ')}; and ${names[names.length - 1]}`;
+}
+
+function formatForcedList(forcedEntries) {
+    const parts = forcedEntries.map((f) => `${formatCellName(f.cell)} to ${f.value}`);
+    if (parts.length === 0) return '';
+    if (parts.length === 1) return parts[0];
+    if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+    return `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`;
 }
 
 function countGivens(model) {
@@ -297,7 +307,7 @@ function replaySudokuRawTrace(model, rawSteps, geom) {
     return { initDomains, givens, frames, exactnessIssues };
 }
 
-function buildSinglePropagateSentence(frame) {
+function buildSinglePropagateSentence(frame, geom) {
     const region = frame.region;
     const regionTitle = region ? region.title : 'This group';
     const regionLabel = region ? region.label : 'this group';
@@ -305,174 +315,121 @@ function buildSinglePropagateSentence(frame) {
     const allRemoved = [...new Set(prunedEntries.flatMap(([, vals]) => vals))].sort((a, b) => a - b);
     const usedRegin = String(frame.rawStep?.note || '').includes('Regin');
 
-    // Identify cause cells inside this region that already held the eliminated digits.
+    // Collect every cell already fixed in this group before this step, and those matching removed digits.
+    const allFixedBeforeCells = [];
+    const allFixedBeforeDigits = [];
     const causeCells = [];
-    const fixedBeforeDigits = new Set();
+    const fixedBeforeRemovedSet = new Set();
     if (region) {
         for (const vn of region.cells) {
             const dom = frame.domainsBefore.get(vn);
             if (dom && dom.size === 1) {
                 const digit = [...dom][0];
+                allFixedBeforeCells.push(vn);
+                allFixedBeforeDigits.push(digit);
                 if (allRemoved.includes(digit)) {
                     causeCells.push(vn);
-                    fixedBeforeDigits.add(digit);
+                    fixedBeforeRemovedSet.add(digit);
                 }
             }
         }
     }
+    allFixedBeforeDigits.sort((a, b) => a - b);
 
-    // In a single propagator call, a newly forced digit can immediately prune peers in the same group.
     const forcedByCell = new Map(frame.newlyForced.map((f) => [f.cell, f.value]));
     const forcedDigitsInStep = new Set(frame.newlyForced.map((f) => f.value));
-    const beforeTaken = allRemoved.filter((d) => fixedBeforeDigits.has(d));
-    const cascadeRemoved = allRemoved.filter((d) => !fixedBeforeDigits.has(d) && forcedDigitsInStep.has(d));
-    const isReginLockedGroup = usedRegin && allRemoved.some((d) => !fixedBeforeDigits.has(d) && !forcedDigitsInStep.has(d));
-
+    const narrowedOnlyCells = prunedEntries.map(([vn]) => vn).filter((vn) => !forcedByCell.has(vn));
+    const beforeTaken = allRemoved.filter((d) => fixedBeforeRemovedSet.has(d));
+    const cascadeRemoved = allRemoved.filter((d) => !fixedBeforeRemovedSet.has(d) && forcedDigitsInStep.has(d));
+    const isReginLockedGroup = usedRegin && allRemoved.some((d) => !fixedBeforeRemovedSet.has(d) && !forcedDigitsInStep.has(d));
     const digitList = formatList(allRemoved);
 
     let sentence = '';
+    let finalCauseCells = causeCells;
+
     if (isReginLockedGroup) {
         if (prunedEntries.length === 1) {
             const [cell, vals] = prunedEntries[0];
             const rem = sortedVals(frame.domains.get(cell));
-            const remText = rem.length === 1
-                ? `forcing ${formatCellName(cell)} to ${rem[0]}`
-                : `leaving ${formatList(rem, 'or')} in ${formatCellName(cell)}`;
-            sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and rules out ${formatList(vals)}, ${remText}.`;
+            if (rem.length === 1) {
+                sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${formatList(vals)}, so ${formatCellName(cell)} must be ${rem[0]}.`;
+            } else {
+                sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${formatList(vals)}, leaving ${formatList(rem, 'or')} in ${formatCellName(cell)}.`;
+            }
+        } else if (frame.newlyForced.length > 0 && narrowedOnlyCells.length > 0) {
+            const sep = frame.newlyForced.length > 1 ? ', and' : ' and';
+            sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}, forcing ${formatForcedList(frame.newlyForced)}${sep} narrowing ${formatCellList(narrowedOnlyCells)}.`;
+        } else if (frame.newlyForced.length > 0) {
+            sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList}, forcing ${formatForcedList(frame.newlyForced)}.`;
         } else {
-            const forcedText = frame.newlyForced.length > 0
-                ? `, forcing ${formatList(frame.newlyForced.slice(0, 3).map((f) => `${formatCellName(f.cell)} to ${f.value}`))}`
-                : '';
-            sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and rules out ${digitList} from ${prunedEntries.length} cells${forcedText}.`;
+            sentence = `Regin's stronger rule spots a locked group in ${regionLabel} and crosses off ${digitList} from ${formatCellList(narrowedOnlyCells)}.`;
         }
     } else if (cascadeRemoved.length > 0 && beforeTaken.length > 0) {
-        const triggerCells = frame.newlyForced.filter((f) => cascadeRemoved.includes(f.value));
-        const followCells = frame.newlyForced.filter((f) => !cascadeRemoved.includes(f.value));
-        const triggerText = triggerCells.length > 0
-            ? `forcing ${formatList(triggerCells.map((f) => `${formatCellName(f.cell)} to ${f.value}`))}`
-            : `forcing ${formatList(cascadeRemoved)}`;
-        const followText = followCells.length > 0
-            ? ` and forces ${formatList(followCells.slice(0, 2).map((f) => `${formatCellName(f.cell)} to ${f.value}`))}${followCells.length > 2 ? ` plus ${followCells.length - 2} more` : ''}`
-            : '';
-        sentence = `${regionTitle} already has ${formatList(beforeTaken)}, ${triggerText}, which also rules out ${formatList(cascadeRemoved)} in ${regionLabel}${followText}.`;
+        // Distinguish cells forced directly by already-placed digits from cells forced by the chain.
+        const initialTriggers = frame.newlyForced.filter((f) => {
+            const pruned = frame.prunedByCell.get(f.cell) || [];
+            return pruned.length > 0 && pruned.every((d) => fixedBeforeRemovedSet.has(d));
+        });
+        const triggerSet = new Set(initialTriggers.map((f) => f.cell));
+        const chainedForced = frame.newlyForced.filter((f) => !triggerSet.has(f.cell));
+        const triggers = initialTriggers.length > 0 ? initialTriggers : frame.newlyForced;
+        const followForced = initialTriggers.length > 0 ? chainedForced : [];
+        const hasMultiHop = chainedForced.some((f) => cascadeRemoved.includes(f.value));
+
+        if (hasMultiHop) {
+            const tailParts = [];
+            if (followForced.length > 0) tailParts.push(`force ${formatForcedList(followForced)}`);
+            if (narrowedOnlyCells.length > 0) tailParts.push(`narrow ${formatCellList(narrowedOnlyCells)}`);
+            const tail = tailParts.length > 0 ? ` to ${tailParts.join(' and ')}` : '';
+            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which cascades in ${regionLabel}${tail}.`;
+        } else if (followForced.length > 0 && narrowedOnlyCells.length > 0) {
+            const sep = followForced.length > 1 ? ', and' : ' and';
+            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which also rules out ${formatList(cascadeRemoved)} in ${regionLabel}, forcing ${formatForcedList(followForced)}${sep} narrowing ${formatCellList(narrowedOnlyCells)}.`;
+        } else if (followForced.length > 0) {
+            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which also rules out ${formatList(cascadeRemoved)} in ${regionLabel} and forces ${formatForcedList(followForced)}.`;
+        } else if (narrowedOnlyCells.length > 0) {
+            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)}, which also crosses ${formatList(cascadeRemoved)} off ${formatCellList(narrowedOnlyCells)}.`;
+        } else {
+            sentence = `${regionTitle} already has ${formatList(beforeTaken)}, forcing ${formatForcedList(triggers)} in ${regionLabel}.`;
+        }
     } else if (prunedEntries.length === 1) {
         const [cell, vals] = prunedEntries[0];
         const rem = sortedVals(frame.domains.get(cell));
-        const takenList = formatList(vals);
         if (rem.length === 1) {
-            sentence = `${regionTitle} already has ${takenList}, so ${formatCellName(cell)} must be ${rem[0]}.`;
+            if (allFixedBeforeDigits.length === geom.gridSize - 1) {
+                finalCauseCells = allFixedBeforeCells;
+                sentence = `${regionTitle} already has ${formatList(allFixedBeforeDigits)}, so ${formatCellName(cell)} must be ${rem[0]}.`;
+            } else {
+                sentence = `${regionTitle} already has ${formatList(vals)}, so ${formatCellName(cell)} must be ${rem[0]}.`;
+            }
         } else if (rem.length <= 4) {
-            sentence = `${regionTitle} already has ${takenList}, so ${formatCellName(cell)} can only be ${formatList(rem, 'or')}.`;
+            sentence = `${regionTitle} already has ${formatList(vals)}, so ${formatCellName(cell)} can only be ${formatList(rem, 'or')}.`;
         } else {
-            sentence = `${regionTitle} already has ${takenList}, narrowing ${formatCellName(cell)} to ${rem.length} choices (${formatList(rem, 'or')}).`;
+            const pronoun = vals.length === 1 ? 'it' : 'them';
+            sentence = `${regionTitle} already has ${formatList(vals)}, crossing ${pronoun} off ${formatCellName(cell)} (leaving ${formatList(rem, 'or')}).`;
         }
     } else {
-        const cellCount = prunedEntries.length;
-        const knownList = beforeTaken.length > 0 ? formatList(beforeTaken) : digitList;
-        const pronoun = (beforeTaken.length > 0 ? beforeTaken.length : allRemoved.length) === 1 ? 'it' : 'them';
-        if (frame.newlyForced.length === 1) {
-            const f = frame.newlyForced[0];
-            sentence = `${regionTitle} already has ${knownList}, ruling ${pronoun} out of ${cellCount} cells in ${regionLabel} and forcing ${formatCellName(f.cell)} to ${f.value}.`;
-        } else if (frame.newlyForced.length > 1) {
-            const listed = frame.newlyForced.slice(0, 2).map((f) => `${formatCellName(f.cell)} = ${f.value}`);
-            const extra = frame.newlyForced.length > 2 ? ` and ${frame.newlyForced.length - 2} more` : '';
-            sentence = `${regionTitle} already has ${knownList}, crossing ${pronoun} off ${cellCount} cells and forcing ${formatList(listed)}${extra}.`;
-        } else if (cellCount <= 2) {
-            const names = formatList(prunedEntries.map(([vn]) => formatCellName(vn)));
-            sentence = `${regionTitle} already has ${knownList}, ruling ${pronoun} out of ${names}.`;
+        const knownDigits = beforeTaken.length > 0 ? beforeTaken : allRemoved;
+        const knownList = formatList(knownDigits);
+        const pronoun = knownDigits.length === 1 ? 'it' : 'them';
+        if (frame.newlyForced.length > 0 && narrowedOnlyCells.length > 0) {
+            const sep = frame.newlyForced.length > 1 ? ', and' : ' and';
+            sentence = `${regionTitle} already has ${knownList}, forcing ${formatForcedList(frame.newlyForced)}${sep} crossing ${pronoun} off ${formatCellList(narrowedOnlyCells)}.`;
+        } else if (frame.newlyForced.length > 0) {
+            sentence = `${regionTitle} already has ${knownList}, forcing ${formatForcedList(frame.newlyForced)}.`;
         } else {
-            sentence = `${regionTitle} already has ${knownList}, ruling ${pronoun} out of ${cellCount} empty cells in ${regionLabel}.`;
+            sentence = `${regionTitle} already has ${knownList}, crossing ${pronoun} off ${formatCellList(narrowedOnlyCells)}.`;
         }
     }
 
     return {
         kind: frame.newlyForced.length > 0 ? 'forced' : 'narrow',
         sentence,
-        causeCells,
+        causeCells: finalCauseCells,
         regionCells: region ? region.cells : [],
-        regionLabel: region ? region.title : '',
+        regionKind: region ? region.kind : null,
+        regionLabel: region ? region.label : '',
         forcedByCell
-    };
-}
-
-function buildGroupedPropagateStep(groupFrames, labelOverride = null) {
-    const first = groupFrames[0];
-    const last = groupFrames[groupFrames.length - 1];
-    const prunedByCell = new Map();
-    const newlyForced = [];
-    const seenForced = new Set();
-    const regionLabels = [];
-    const regionLabelSet = new Set();
-    const regionCells = new Set();
-    const causeCells = new Set();
-
-    for (const f of groupFrames) {
-        if (f.region) {
-            if (!regionLabelSet.has(f.region.label)) {
-                regionLabelSet.add(f.region.label);
-                regionLabels.push(f.region.label);
-            }
-            for (const c of f.region.cells) regionCells.add(c);
-        }
-        for (const [vn, vals] of f.prunedByCell.entries()) {
-            const existing = prunedByCell.get(vn) || new Set();
-            for (const v of vals) existing.add(v);
-            prunedByCell.set(vn, existing);
-        }
-        for (const nf of f.newlyForced) {
-            if (!seenForced.has(nf.cell)) {
-                seenForced.add(nf.cell);
-                newlyForced.push(nf);
-            }
-        }
-    }
-
-    const prunedClean = new Map();
-    let totalRemoved = 0;
-    for (const [vn, set] of prunedByCell.entries()) {
-        const arr = sortedVals(set);
-        prunedClean.set(vn, arr);
-        totalRemoved += arr.length;
-    }
-
-    let sentence = '';
-    if (labelOverride) {
-        const forcedPart = newlyForced.length === 1
-            ? ` and forces ${formatCellName(newlyForced[0].cell)} to ${newlyForced[0].value}`
-            : (newlyForced.length > 1 ? ` and forces ${newlyForced.length} cells down to a single digit` : '');
-        sentence = `${labelOverride}: crosses off ${totalRemoved} impossible candidates across ${prunedClean.size} cells${forcedPart}.`;
-    } else {
-        const regionSummary = regionLabels.length <= 3
-            ? formatList(regionLabels)
-            : `${regionLabels.slice(0, 2).join(', ')}, and ${regionLabels.length - 2} other groups`;
-        if (newlyForced.length === 1) {
-            const f = newlyForced[0];
-            sentence = `Narrowing ${regionSummary} crosses off ${totalRemoved} candidates and forces ${formatCellName(f.cell)} to ${f.value}.`;
-        } else if (newlyForced.length > 1) {
-            const sample = newlyForced.slice(0, 2).map((f) => `${formatCellName(f.cell)} = ${f.value}`);
-            const more = newlyForced.length > 2 ? ` plus ${newlyForced.length - 2} more` : '';
-            sentence = `Narrowing ${regionSummary} crosses off ${totalRemoved} candidates and forces ${newlyForced.length} cells (${formatList(sample)}${more}).`;
-        } else {
-            sentence = `Narrowing ${regionSummary} crosses off ${totalRemoved} impossible candidates across ${prunedClean.size} cells.`;
-        }
-    }
-
-    return {
-        kind: newlyForced.length > 0 ? 'forced' : 'narrow',
-        sentence,
-        rawRange: [first.rawIndex, last.rawIndex],
-        domains: last.domains,
-        guesses: last.guesses,
-        prunedByCell: prunedClean,
-        newlyForced,
-        causeCells: [...causeCells],
-        regionCells: groupFrames.length === 1 ? [...regionCells] : [],
-        focusCells: newlyForced.map((f) => f.cell),
-        emptyCells: [],
-        restoredByCell: new Map(),
-        untracedCounts: last.untracedCounts,
-        activeVar: null,
-        depth: last.depth
     };
 }
 
@@ -576,21 +533,13 @@ export function buildSudokuLesson(model, result) {
         depth: 0
     });
 
-    const isLargeTrace = rawSteps.length > 180;
-    const isTinyPuzzle = geom.gridSize <= 4 || rawSteps.length <= 24;
-
-    // Group initial-clue sweeps on 9x9 puzzles: show Row 1, Column 1, and Box 1 individually,
-    // then summarize the remaining rows, columns, and boxes in that initial sweep.
-    let i = 0;
-    let shownFirstRow = false;
-    let shownFirstCol = false;
-    let shownFirstBox = false;
-    let inInitialSweep = !isTinyPuzzle;
-
+    // Emit one single-group lesson step per effective propagate event.
+    // Skip propagate events that remove nothing or only repeat removals already shown.
     const emitSinglePropagate = (f) => {
-        const info = buildSinglePropagateSentence(f);
+        const info = buildSinglePropagateSentence(f, geom);
         pushLessonStep({
             kind: info.kind,
+            rawKind: f.kind,
             sentence: info.sentence,
             rawRange: [f.rawIndex, f.rawIndex],
             domains: f.domains,
@@ -599,6 +548,8 @@ export function buildSudokuLesson(model, result) {
             newlyForced: f.newlyForced,
             causeCells: info.causeCells,
             regionCells: info.regionCells,
+            regionKind: info.regionKind,
+            regionLabel: info.regionLabel,
             focusCells: f.newlyForced.map((nf) => nf.cell),
             emptyCells: [],
             restoredByCell: new Map(),
@@ -608,76 +559,15 @@ export function buildSudokuLesson(model, result) {
         });
     };
 
-    while (i < frames.length) {
+    for (let i = 0; i < frames.length; i++) {
         const f = frames[i];
 
         if (f.kind === 'propagate') {
-            // Collect maximal contiguous run of propagate steps at the same depth.
-            const run = [];
-            while (i < frames.length && frames[i].kind === 'propagate' && frames[i].depth === f.depth) {
-                run.push(frames[i]);
-                i += 1;
-            }
-
-            if (isTinyPuzzle) {
-                for (const rf of run) emitSinglePropagate(rf);
+            if (f.prunedByCell.size === 0) {
+                rawToLessonIndex.set(f.rawIndex, Math.max(0, lessonSteps.length - 1));
                 continue;
             }
-
-            let cursor = 0;
-            if (inInitialSweep && f.depth === 0) {
-                // Split out initial row, column, and box sweeps.
-                const consumeKind = (regionKind, alreadyShown, batchLabel) => {
-                    const sub = [];
-                    while (cursor < run.length && run[cursor].region?.kind === regionKind) {
-                        sub.push(run[cursor]);
-                        cursor += 1;
-                    }
-                    if (sub.length === 0) return alreadyShown;
-                    if (!alreadyShown) {
-                        emitSinglePropagate(sub[0]);
-                        if (sub.length > 1) {
-                            pushLessonStep(buildGroupedPropagateStep(sub.slice(1), batchLabel));
-                        }
-                        return true;
-                    }
-                    pushLessonStep(buildGroupedPropagateStep(sub, batchLabel));
-                    return true;
-                };
-
-                if (cursor < run.length && run[cursor].region?.kind === 'row') {
-                    shownFirstRow = consumeKind('row', shownFirstRow, 'Finish clearing starting clues in rows 2 through 9');
-                }
-                if (cursor < run.length && run[cursor].region?.kind === 'col') {
-                    shownFirstCol = consumeKind('col', shownFirstCol, 'Finish clearing starting clues in columns 2 through 9');
-                }
-                if (cursor < run.length && run[cursor].region?.kind === 'box') {
-                    shownFirstBox = consumeKind('box', shownFirstBox, 'Finish clearing starting clues in boxes 2 through 9');
-                }
-                inInitialSweep = false;
-            }
-
-            const rest = run.slice(cursor);
-            if (rest.length === 0) continue;
-
-            if (isLargeTrace) {
-                // On hard puzzles (Inkala), collapse each inter-branch propagation cascade
-                // into 1 crisp summary step so the reader follows guesses and dead ends cleanly.
-                pushLessonStep(buildGroupedPropagateStep(rest));
-            } else if (rest.length <= 7) {
-                // Short cascade (such as right after a guess before a dead end): keep every step individual!
-                for (const rf of rest) emitSinglePropagate(rf);
-            } else {
-                // Show the first 2 deductions individually, then batch the rest in compact waves of 4.
-                emitSinglePropagate(rest[0]);
-                emitSinglePropagate(rest[1]);
-                const waveSize = 4;
-                for (let k = 2; k < rest.length; k += waveSize) {
-                    const chunk = rest.slice(k, k + waveSize);
-                    if (chunk.length === 1) emitSinglePropagate(chunk[0]);
-                    else pushLessonStep(buildGroupedPropagateStep(chunk));
-                }
-            }
+            emitSinglePropagate(f);
             continue;
         }
 
@@ -737,7 +627,6 @@ export function buildSudokuLesson(model, result) {
                 branchDepth: f.branchDepth
             });
             rawToLessonIndex.set(f.rawIndex, branchStepIdx);
-            i += 1;
             continue;
         }
 
@@ -760,7 +649,6 @@ export function buildSudokuLesson(model, result) {
                 activeVar: f.emptyCells[0] || null,
                 depth: f.depth
             });
-            i += 1;
             continue;
         }
 
@@ -783,11 +671,8 @@ export function buildSudokuLesson(model, result) {
                 depth: f.depth,
                 isSolution: true
             });
-            i += 1;
             continue;
         }
-
-        i += 1;
     }
 
     if (result?.trace?.truncated) {
