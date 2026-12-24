@@ -15,7 +15,7 @@ import {
 } from './presets.js';
 import { el, clear, fmtNum } from './dom.js';
 import { lessonBadgeInfo, renderRawTraceLog } from './lesson.js';
-import { buildSudokuLesson } from './lesson-cp.js';
+import { buildCpLesson, buildSudokuLesson, buildNQueensLesson, buildWorkerLesson } from './lesson-cp.js';
 import { renderCpStage, renderCpComparison, reconstructCpState } from './render-cp.js';
 import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
@@ -341,6 +341,10 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
         return;
     }
     const forcedBtn = $('btnJumpForced');
+    if (lesson.lessonKind === 'nqueens') forcedBtn.textContent = 'Jump to next forced queen';
+    else if (lesson.lessonKind === 'worker') forcedBtn.textContent = 'Jump to next forced pick';
+    else forcedBtn.textContent = 'Jump to next forced cell';
+
     const hasForced = lesson.steps.some((s) => s.kind === 'forced');
     const nextForcedIdx = lesson.steps.findIndex((s, i) => i > currentIdx && s.kind === 'forced');
     let anyVisible = false;
@@ -353,6 +357,25 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
         forcedBtn.hidden = true;
         forcedBtn.disabled = true;
         forcedBtn.dataset.targetStep = '-1';
+    }
+
+    const stepForwardJumps = [
+        { btn: $('btnJumpIncumbent'), match: (s) => s.kind === 'incumbent' },
+        { btn: $('btnJumpBound'), match: (s) => s.kind === 'bound' || s.kind === 'prune' }
+    ];
+    for (const j of stepForwardJumps) {
+        const hasAny = lesson.steps.some(j.match);
+        const nextIdx = lesson.steps.findIndex((s, i) => i > currentIdx && j.match(s));
+        if (hasAny) {
+            j.btn.hidden = false;
+            j.btn.disabled = nextIdx < 0;
+            j.btn.dataset.targetStep = String(nextIdx);
+            anyVisible = true;
+        } else {
+            j.btn.hidden = true;
+            j.btn.disabled = true;
+            j.btn.dataset.targetStep = '-1';
+        }
     }
 
     const targets = [
@@ -373,12 +396,30 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     wrap.hidden = !anyVisible;
 }
 
+function syncCpLessonCopy(presetKey) {
+    if (presetKey === 'nqueens') {
+        $('lessonHeading').textContent = 'How a Constraint Solver Solves N-Queens';
+        $('lessonLead').textContent = 'Each row needs one queen, and no two queens may share a column or diagonal. Step forward to watch each queen shade the squares it attacks, narrow the open squares in other rows, force rows with one safe square left, and undo dead ends.';
+    } else if (presetKey === 'worker_assignment') {
+        $('lessonHeading').textContent = 'How a Constraint Solver Solves Worker Assignment';
+        $('lessonLead').textContent = 'Assign each worker to one distinct task at the lowest total cost, while keeping the extra rule that Alice on Backend requires Dave on Docs. Step forward to watch choices cross out conflicting options, tighten the best total found so far, and cut branches that cannot beat it.';
+    } else {
+        $('lessonHeading').textContent = 'How a Constraint Solver Solves Sudoku';
+        $('lessonLead').textContent = 'Every empty cell starts with pencil marks for the digits still possible. Step forward to watch simple row, column, and box rules cross off impossible digits, make a guess when stuck, hit a dead end, and undo back to try the other choice.';
+    }
+    const isCp = state.mode === 'cp';
+    const isSudokuPreset = presetKey !== 'nqueens' && presetKey !== 'worker_assignment';
+    $('cpDemoNote').hidden = !(isCp && isSudokuPreset);
+    $('cpReginCallout').hidden = !(isCp && presetKey !== 'worker_assignment');
+}
+
 function syncCpLessonPicker(presetKey) {
     document.querySelectorAll('#cpLessonPicker .cl-pick-btn').forEach((btn) => {
         const active = btn.dataset.cpPreset === presetKey;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
+    syncCpLessonCopy(presetKey);
 }
 
 function handlePlayerUpdate({ step, index, count, playing, meta }) {
@@ -468,9 +509,13 @@ function renderActiveStage(stepIdx) {
     const res = state.currentResult;
     const msText = res?.elapsedMs !== undefined ? `Worker solve: ${res.elapsedMs.toFixed(1)} ms` : '--';
     $('visualSubMeta').textContent = msText;
-    $('visualHeading').textContent = (state.mode === 'cp' && state.currentLesson?.isLesson)
-        ? 'Sudoku Board & Search Tree'
-        : 'Solver State';
+    let visualTitle = 'Solver State';
+    if (state.mode === 'cp' && state.currentLesson?.isLesson) {
+        if (state.currentLesson.lessonKind === 'nqueens') visualTitle = 'N-Queens Board & Search Tree';
+        else if (state.currentLesson.lessonKind === 'worker') visualTitle = 'Cost Matrix & Search Tree';
+        else visualTitle = 'Sudoku Board & Search Tree';
+    }
+    $('visualHeading').textContent = visualTitle;
 
     if (state.mode === 'cp') {
         renderCpStage(stage, {
@@ -605,15 +650,13 @@ function buildCpTraceForPlayer(res) {
     return { ...trace, steps: [...rawSteps, truncStep] };
 }
 
-function loadCpResultIntoPlayer(model, res, isSudoku) {
-    if (isSudoku) {
-        const lesson = buildSudokuLesson(model, res);
+function loadCpResultIntoPlayer(presetKey, model, res) {
+    const lesson = buildCpLesson(presetKey, model, res);
+    if (lesson) {
         state.currentLesson = lesson;
-        updateLessonJumpButtons(lesson);
-        if (lesson) {
-            player.load(lesson, false);
-            return;
-        }
+        updateLessonJumpButtons(lesson, 0);
+        player.load(lesson, false);
+        return;
     }
     state.currentLesson = null;
     updateLessonJumpButtons(null);
@@ -631,7 +674,7 @@ async function solveCpMode() {
     const valOrdering = $('cpValOrder').value;
 
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
-    const { built, isSudoku, english } = await buildCpPreset(preset, n);
+    const { built, english } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
     state.currentModel = built.model;
@@ -663,7 +706,7 @@ async function solveCpMode() {
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
-    loadCpResultIntoPlayer(built.model, res, isSudoku);
+    loadCpResultIntoPlayer(preset, built.model, res);
 }
 
 async function runCpComparison(kind) {
@@ -671,7 +714,7 @@ async function runCpComparison(kind) {
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
     const n = Number($('cpNQueensN').value) || 8;
-    const { built, isSudoku } = await buildCpPreset(preset, n);
+    const { built } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
 
     setStatusBadge($('solveStatusBadge'), 'COMPARING', 'is-info');
@@ -697,7 +740,7 @@ async function runCpComparison(kind) {
         renderCertificate(regin.certificate);
         const pyCode = await engine.exportCpOrtools(built.json);
         renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }]);
-        loadCpResultIntoPlayer(built.model, regin, isSudoku);
+        loadCpResultIntoPlayer(preset, built.model, regin);
     } else {
         const [ff, inp] = await Promise.all([
             engine.solveCp(built.json, { allDifferentMode: $('cpAllDiffMode').value, varOrdering: 'firstFail', traceBudget: CP_TRACE_BUDGET }),
@@ -714,7 +757,7 @@ async function runCpComparison(kind) {
         state.currentResult = ff;
         setStatusBadge($('solveStatusBadge'), ff.status, statusTone(ff.status));
         renderCertificate(ff.certificate);
-        loadCpResultIntoPlayer(built.model, ff, isSudoku);
+        loadCpResultIntoPlayer(preset, built.model, ff);
     }
 
     state.secondaryData = { kind, title, rows, takeaway };
@@ -1285,8 +1328,7 @@ async function switchMode(mode, autoSolve = true) {
     });
     $('cpSatBridgePanel').hidden = mode !== 'sat';
     $('cpLessonHeader').hidden = mode !== 'cp';
-    $('cpDemoNote').hidden = mode !== 'cp';
-    $('cpReginCallout').hidden = mode !== 'cp';
+    syncCpLessonCopy($('cpPresetSelect').value);
     $('modeHowToLink').setAttribute('href', `#guide-${mode}`);
     if (mode !== 'cp') {
         state.currentLesson = null;
@@ -1376,7 +1418,7 @@ function wireEvents() {
         });
     });
 
-    for (const id of ['btnJumpForced', 'btnJumpGuess', 'btnJumpConflict', 'btnJumpBacktrack']) {
+    for (const id of ['btnJumpForced', 'btnJumpIncumbent', 'btnJumpBound', 'btnJumpGuess', 'btnJumpConflict', 'btnJumpBacktrack']) {
         $(id).addEventListener('click', () => {
             const idx = Number($(id).dataset.targetStep);
             if (Number.isInteger(idx) && idx >= 0) {
@@ -1616,7 +1658,10 @@ window.ConstraintLab = {
     get version() { return state.version; },
     engine,
     player,
+    buildCpLesson,
     buildSudokuLesson,
+    buildNQueensLesson,
+    buildWorkerLesson,
     buildCpTraceForPlayer,
     reconstructCpState,
     loadAnchors,

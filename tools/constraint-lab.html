@@ -114,7 +114,7 @@ Last Updated: December 2026
                     <div class="cl-panel-head cl-lesson-head">
                         <div>
                             <h2 class="cl-h2" id="lessonHeading">How a Constraint Solver Solves Sudoku</h2>
-                            <p class="cl-lead">Every empty cell starts with pencil marks for the digits still possible. Step forward to watch simple row, column, and box rules cross off impossible digits, make a guess when stuck, hit a dead end, and undo back to try the other choice.</p>
+                            <p class="cl-lead" id="lessonLead">Every empty cell starts with pencil marks for the digits still possible. Step forward to watch simple row, column, and box rules cross off impossible digits, make a guess when stuck, hit a dead end, and undo back to try the other choice.</p>
                         </div>
                     </div>
 
@@ -136,6 +136,8 @@ Last Updated: December 2026
                             <span class="cl-meta" id="traceStepMeta">No trace loaded</span>
                             <div class="cl-jump-row" id="cpLessonJumps" hidden>
                                 <button type="button" class="cl-btn cl-btn-small" id="btnJumpForced">Jump to next forced cell</button>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnJumpIncumbent" hidden>Jump to next best plan</button>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnJumpBound" hidden>Jump to cost bound</button>
                                 <button type="button" class="cl-btn cl-btn-small" id="btnJumpGuess">Jump to guess</button>
                                 <button type="button" class="cl-btn cl-btn-small" id="btnJumpConflict">Jump to dead end</button>
                                 <button type="button" class="cl-btn cl-btn-small" id="btnJumpBacktrack">Jump to undo</button>
