@@ -430,22 +430,58 @@ test('Tarjan walkthroughs keep cut-node badges via rings, fold duplicate marks, 
     }, stepIndex + 1);
   };
 
+  // Helper: independently rebuild expected disc/low badges at each player step from raw trace events.
+  const replayToyBadges = (queryText) => page.evaluate(async (q) => {
+    const { engine } = window.GraphPlayground;
+    const r = await engine.query(q);
+    const algo = r.trace.meta.algorithm;
+    const disc = new Map();
+    const low = new Map();
+    const perStep = [];
+    for (let i = 0; i < r.trace.steps.length; i++) {
+      const s = r.trace.steps[i];
+      if (s.kind === 'visit') {
+        disc.set(s.node, s.value);
+        low.set(s.node, s.secondary);
+      } else if (s.kind === 'relax') {
+        low.set(s.from, s.value);
+      } else if (s.kind === 'return') {
+        low.set(s.parent, s.parentLow);
+        const next = r.trace.steps[i + 1];
+        if (algo === 'bridges' && s.verdict === 'bridge' && next?.kind === 'mark' && next.tag === 'bridge' && (next.edges ?? []).includes(s.edge)) {
+          i++;
+        } else if (algo === 'articulation_points' && (s.verdict === 'articulation' || s.verdict === 'root_child') && next?.kind === 'mark' && next.tag === 'articulation' && (next.nodes ?? []).includes(s.parent)) {
+          i++;
+        }
+      }
+      const snap = {};
+      for (const [n, d] of disc) snap[String(n)] = `${d}/${low.get(n)}`;
+      perStep.push(snap);
+    }
+    return perStep;
+  }, queryText);
+
   // Bridges on toy graph: 21 trace events fold 3 bridge marks into their return steps -> 18 player steps.
   await page.selectOption('#algoPick', 'gds.bridges.stream');
   await page.click('#algoRun');
   await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const bridgeExpectedBadges = await replayToyBadges(await page.inputValue('#query'));
   const bridgeCount = Number(await page.locator('#seek').getAttribute('max'));
   expect(bridgeCount).toBe(18);
+  expect(bridgeExpectedBadges).toHaveLength(bridgeCount);
 
   const bridgeTexts = [];
   for (let i = 0; i < bridgeCount; i++) {
     await seekTo(i);
     bridgeTexts.push(await page.locator('#sentence').textContent());
+    expect(await readDomBadges(), `bridges step ${i + 1} badges`).toEqual(bridgeExpectedBadges[i]);
   }
+  await expect(page.locator('#legend')).toContainText('Discovery / low-link');
+  await expect(page.locator('#legend')).toContainText('Direction ignored in this run');
   const bridgeEndBadges = await readDomBadges();
-  expect(bridgeEndBadges['1'], 'bridges B badge').toBe('0');
-  expect(bridgeEndBadges['4'], 'bridges E badge').toBe('3');
-  expect(bridgeEndBadges['5'], 'bridges F badge').toBe('3');
+  expect(bridgeEndBadges['1'], 'bridges B badge').toBe('1/0');
+  expect(bridgeEndBadges['4'], 'bridges E badge').toBe('4/3');
+  expect(bridgeEndBadges['5'], 'bridges F badge').toBe('5/3');
   expect(bridgeTexts.some((t) => t.includes("lowers C's low-link to 0"))).toBe(true);
   expect(bridgeTexts.some((t) => t.includes("lowers F's low-link to 3"))).toBe(true);
   expect(bridgeTexts.some((t) => t.includes('not a bridge') && t.includes("B's low-link becomes 0"))).toBe(true);
@@ -469,13 +505,16 @@ test('Tarjan walkthroughs keep cut-node badges via rings, fold duplicate marks, 
   await page.selectOption('#algoPick', 'gds.articulationPoints.stream');
   await page.click('#algoRun');
   await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const apExpectedBadges = await replayToyBadges(await page.inputValue('#query'));
   const apCount = Number(await page.locator('#seek').getAttribute('max'));
   expect(apCount).toBe(18);
+  expect(apExpectedBadges).toHaveLength(apCount);
 
   // Opening text introduces the term once, legend names the outer ring, and Result view uses rings without '!'.
   const apOpening = await page.locator('#sentence').textContent();
   expect(apOpening).toContain('cut node (also called an articulation point)');
   await expect(page.locator('#legend')).toContainText('Cut node (outer ring, 3)');
+  await expect(page.locator('#legend')).toContainText('Direction ignored in this run');
   expect(await readDomRings()).toEqual(['2', '3', '5']);
   expect(Object.values(await readDomBadges())).not.toContain('!');
 
@@ -485,32 +524,35 @@ test('Tarjan walkthroughs keep cut-node badges via rings, fold duplicate marks, 
     const txt = await page.locator('#sentence').textContent();
     apTexts.push(txt);
     const stepBadges = await readDomBadges();
+    expect(stepBadges, `cut-node step ${i + 1} badges`).toEqual(apExpectedBadges[i]);
     expect(Object.values(stepBadges), `no '!' badge on step ${i + 1}`).not.toContain('!');
   }
   const apEndBadges = await readDomBadges();
-  expect(apEndBadges['1'], 'cut-node B badge').toBe('0');
-  expect(apEndBadges['4'], 'cut-node E badge').toBe('3');
-  expect(apEndBadges['5'], 'cut-node F badge').toBe('3');
+  expect(apEndBadges['1'], 'cut-node B badge').toBe('1/0');
+  expect(apEndBadges['4'], 'cut-node E badge').toBe('4/3');
+  expect(apEndBadges['5'], 'cut-node F badge').toBe('5/3');
   expect(apTexts.some((t) => t.includes('removing F splits its component'))).toBe(true);
   expect(apTexts.some((t) => t.includes('removing D splits its component'))).toBe(true);
   expect(apTexts.some((t) => t.includes('removing C splits its component'))).toBe(true);
   expect(apTexts.some((t) => t.includes('start node A now has 1 DFS child; it is a cut node only with 2 or more'))).toBe(true);
   expect(apTexts.some((t) => /articulation point|splits the graph|disconnects the graph|Cut node found:/i.test(t))).toBe(false);
 
-  // After F is marked as a cut node, F keeps both its outer ring and its low-link badge '3' on the next step.
+  // After F is marked as a cut node, F keeps both its outer ring and its disc/low badge '5/3' on the next step.
   const fCutIdx = apTexts.findIndex((t) => t.includes('so F is a cut node'));
   expect(fCutIdx).toBeGreaterThan(0);
   await seekTo(fCutIdx);
   await expect(page.locator('#legend')).toContainText('Cut node (outer ring)');
+  await expect(page.locator('#legend')).toContainText('Discovery / low-link');
   expect(await readDomRings()).toContain('5');
-  expect((await readDomBadges())['5']).toBe('3');
+  expect((await readDomBadges())['5']).toBe('5/3');
   await expect(page.locator('#graph .gp-node[data-node="5"] .gp-ring')).toHaveCount(1);
+  await expect(page.locator('#graph .gp-node[data-node="5"] .gp-badge-bg')).toHaveCount(1);
 
   await seekTo(fCutIdx + 1);
   expect(await readDomRings()).toContain('5');
-  expect((await readDomBadges())['5']).toBe('3');
+  expect((await readDomBadges())['5']).toBe('5/3');
 
-  // Measure AA contrast of the cut-node ring (non-text >= 3:1) and badge text (>= 4.5:1) in both themes.
+  // Measure AA contrast of the cut-node ring (non-text >= 3:1) and badge text on pill/shape (>= 4.5:1) in both themes.
   const ringContrast = await page.evaluate(async () => {
     const parseColor = (raw) => {
       const m = raw.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
@@ -533,33 +575,42 @@ test('Tarjan walkthroughs keep cut-node badges via rings, fold duplicate marks, 
       const bg = parseColor(getComputedStyle(document.querySelector('#graph')).backgroundColor);
       const ring = parseColor(getComputedStyle(document.querySelector('#graph .gp-node[data-node="5"] .gp-ring')).stroke);
       const shapeFill = parseColor(getComputedStyle(document.querySelector('#graph .gp-node[data-node="5"] .gp-shape')).fill);
+      const pillFill = parseColor(getComputedStyle(document.querySelector('#graph .gp-node[data-node="5"] .gp-badge-bg')).fill);
       const badgeFill = parseColor(getComputedStyle(document.querySelector('#graph .gp-node[data-node="5"] .gp-badge')).fill);
-      out[theme] = { ringVsCanvas: ratio(ring, bg), badgeVsShape: ratio(badgeFill, shapeFill) };
+      out[theme] = {
+        ringVsCanvas: ratio(ring, bg),
+        badgeVsPill: ratio(badgeFill, pillFill),
+        badgeVsShape: ratio(badgeFill, shapeFill)
+      };
     }
     return out;
   });
   for (const theme of ['light', 'dark']) {
     expect(ringContrast[theme].ringVsCanvas, `ring contrast ${theme}`).toBeGreaterThanOrEqual(3);
-    expect(ringContrast[theme].badgeVsShape, `badge contrast ${theme}`).toBeGreaterThanOrEqual(4.5);
+    expect(ringContrast[theme].badgeVsPill, `badge pill contrast ${theme}`).toBeGreaterThanOrEqual(4.5);
+    expect(ringContrast[theme].badgeVsShape, `badge shape contrast ${theme}`).toBeGreaterThanOrEqual(4.5);
   }
 
-  // SCC on toy graph: last return step before closing SCC has B = 0 and E = 3.
+  // SCC on toy graph: every step shows trace disc/low, and return B <- C has B = 1/0 and E = 4/3.
   await page.selectOption('#algoPick', 'gds.scc.stream');
   await page.click('#algoRun');
   await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const sccExpectedBadges = await replayToyBadges(await page.inputValue('#query'));
   const sccCount = Number(await page.locator('#seek').getAttribute('max'));
-  await seekTo(sccCount - 1);
+  expect(sccExpectedBadges).toHaveLength(sccCount);
   const sccTexts = [];
   for (let i = 0; i < sccCount; i++) {
     await seekTo(i);
     sccTexts.push(await page.locator('#sentence').textContent());
+    expect(await readDomBadges(), `scc step ${i + 1} badges`).toEqual(sccExpectedBadges[i]);
   }
+  await expect(page.locator('#legend')).toContainText('Discovery / low-link');
   const bcReturnIdx = sccTexts.findIndex((t) => t.includes("Back at B from C: B's low-link becomes 0."));
   expect(bcReturnIdx).toBeGreaterThan(0);
   await seekTo(bcReturnIdx);
   const sccReturnBadges = await readDomBadges();
-  expect(sccReturnBadges['1'], 'scc B badge on return').toBe('0');
-  expect(sccReturnBadges['4'], 'scc E badge on return').toBe('3');
+  expect(sccReturnBadges['1'], 'scc B badge on return').toBe('1/0');
+  expect(sccReturnBadges['4'], 'scc E badge on return').toBe('4/3');
   await expect(page.locator('#graph .gp-edge[data-edge="1"]')).toHaveAttribute('data-state', 'ret');
 
   // Star graph tests root_child (1, 2, and 3 DFS children), folded mark, and missing lowered treated as true.
@@ -643,11 +694,10 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
           failures.push(`${sample.id}/${label}: missing opening cut-node intro`);
         }
 
-        // Independently rebuild low-links and folded mark count from raw trace events.
+        // Independently rebuild discovery/low-links and folded mark count from raw trace events.
+        const disc = new Map();
         const low = new Map();
         const foundAPs = new Set();
-        const groupIds = new Map();
-        const closedGroup = new Map();
         let outIdx = 0;
 
         for (let i = 0; i < res.trace.steps.length; i++) {
@@ -661,6 +711,7 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
 
           let foldedBridge = false;
           if (raw.kind === 'visit') {
+            disc.set(raw.node, raw.value);
             low.set(raw.node, raw.secondary);
           } else if (raw.kind === 'relax' && raw.lowered !== false) {
             low.set(raw.from, raw.value);
@@ -685,20 +736,11 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
             }
           } else if (raw.kind === 'mark' && raw.tag === 'articulation') {
             for (const n of raw.nodes ?? []) foundAPs.add(n);
-          } else if (raw.kind === 'mark' && raw.tag === 'scc') {
-            const gid = raw.group ?? groupIds.size;
-            if (!groupIds.has(gid)) groupIds.set(gid, groupIds.size);
-            const idx = groupIds.get(gid);
-            for (const n of raw.nodes ?? []) closedGroup.set(n, idx);
           }
 
-          // Check badge exactness against rebuilt low-links (never '!' on cut nodes).
+          // Check badge exactness against rebuilt disc/low pairs at every step (never '!' on cut nodes).
           const expectedBadges = new Map();
-          if (algo === 'scc' && raw.kind === 'mark') {
-            for (const [n, g] of closedGroup) expectedBadges.set(n, String(g + 1));
-          } else {
-            for (const [n, l] of low) expectedBadges.set(n, String(l));
-          }
+          for (const [n, d] of disc) expectedBadges.set(n, `${d}/${low.get(n)}`);
           const actualBadges = step.mark.badges ?? new Map();
           if (actualBadges.size !== expectedBadges.size) {
             failures.push(`${sample.id}/${label}#${outIdx}: badge count ${actualBadges.size} vs ${expectedBadges.size}`);
@@ -797,6 +839,34 @@ test('Tarjan low-link replay matches every step on every sample graph, with cont
     if (txt.includes('already a cut node')) { foundAlreadyCut = true; break; }
   }
   expect(foundAlreadyCut).toBe(true);
+
+  // Badge pills do not collide with each other, their own labels, or visible edge labels on transit.
+  await page.evaluate(() => document.fonts.ready);
+  const pillOverlap = await page.evaluate(() => {
+    const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const nodes = [...document.querySelectorAll('#graph .gp-node')];
+    const pills = nodes.map((n) => n.querySelector('.gp-badge-bg')?.getBoundingClientRect()).filter(Boolean);
+    const edgeLabels = [...document.querySelectorAll('#graph .gp-edge-text')]
+      .filter((e) => e.style.visibility !== 'hidden')
+      .map((e) => e.getBoundingClientRect());
+    let vsPill = 0;
+    let vsOwnName = 0;
+    let vsEdgeLabel = 0;
+    for (let i = 0; i < pills.length; i++) {
+      for (let j = i + 1; j < pills.length; j++) if (overlap(pills[i], pills[j])) vsPill++;
+      for (const er of edgeLabels) if (overlap(pills[i], er)) vsEdgeLabel++;
+    }
+    for (const n of nodes) {
+      const p = n.querySelector('.gp-badge-bg')?.getBoundingClientRect();
+      const t = n.querySelector('.gp-node-text')?.getBoundingClientRect();
+      if (p && t && overlap(p, t)) vsOwnName++;
+    }
+    return { pillCount: pills.length, vsPill, vsOwnName, vsEdgeLabel };
+  });
+  expect(pillOverlap.pillCount).toBeGreaterThan(0);
+  expect(pillOverlap.vsPill).toBe(0);
+  expect(pillOverlap.vsOwnName).toBe(0);
+  expect(pillOverlap.vsEdgeLabel).toBe(0);
 
   // Both themes pass WCAG AA contrast on Tarjan step copy, legend, and metadata.
   await expectContrastAA(page, '#sentence, #counts, #legend span, #algoResultMeta span, #resultSummary');
@@ -987,6 +1057,147 @@ test('large imported graph (1,500 nodes, 4,000 edges) completes bridges, cut nod
   await expect(page.locator('#counts')).toContainText('Results are complete.');
   const sVisited = new Set(sCheck.visitedIds);
   expect((await domBadgedNodes()).filter((id) => !sVisited.has(id))).toEqual([]);
+
+  expect(problems).toEqual([]);
+});
+
+test('edge arrows match run orientation: none on UNDIRECTED, reversed on REVERSE, arrows on NATURAL and normal view', async ({ page }) => {
+  const problems = await open(page);
+
+  await page.selectOption('#sample', 'transit');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+
+  const inspectEdges = () => page.evaluate(() => {
+    const svg = document.querySelector('#graph');
+    const lines = [...document.querySelectorAll('#graph .gp-line')];
+    const markers = lines.map((l) => getComputedStyle(l).markerEnd);
+    const parseEndpoints = (d) => {
+      const m = /^M([-\d.]+)\s+([-\d.]+)Q([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)$/.exec(d || '');
+      return m ? { start: [Number(m[1]), Number(m[2])], end: [Number(m[5]), Number(m[6])] } : null;
+    };
+    return {
+      attr: svg.getAttribute('data-orientation'),
+      total: lines.length,
+      noneCount: markers.filter((m) => m === 'none').length,
+      arrowCount: markers.filter((m) => m.includes('gp-arrow-')).length,
+      first: parseEndpoints(lines[0]?.getAttribute('d'))
+    };
+  });
+
+  // Normal graph view outside an algorithm run keeps single-headed arrows.
+  const normal = await inspectEdges();
+  expect(normal.attr).toBeNull();
+  expect(normal.total).toBeGreaterThan(0);
+  expect(normal.arrowCount).toBe(normal.total);
+  expect(normal.noneCount).toBe(0);
+
+  // UNDIRECTED bridges run draws no arrowheads in Result view, walkthrough steps, and row selection.
+  await page.click('#modeAlgo');
+  await page.selectOption('#algoPick', 'gds.bridges.stream');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+
+  const bridgesResult = await inspectEdges();
+  expect(bridgesResult.attr).toBe('UNDIRECTED');
+  expect(bridgesResult.noneCount).toBe(bridgesResult.total);
+  expect(bridgesResult.arrowCount).toBe(0);
+  await expect(page.locator('#legend')).toContainText('Direction ignored in this run');
+
+  await page.click('#stepOn');
+  const bridgesStep = await inspectEdges();
+  expect(bridgesStep.attr).toBe('UNDIRECTED');
+  expect(bridgesStep.noneCount).toBe(bridgesStep.total);
+  expect(bridgesStep.arrowCount).toBe(0);
+  await expect(page.locator('#legend')).toContainText('Direction ignored in this run');
+
+  await page.locator('#results tbody tr').first().click();
+  const bridgesRow = await inspectEdges();
+  expect(bridgesRow.attr).toBe('UNDIRECTED');
+  expect(bridgesRow.noneCount).toBe(bridgesRow.total);
+  await expect(page.locator('#legend')).toContainText('Direction ignored in this run');
+
+  // Changing the algorithm/orientation dropdown without running leaves the displayed UNDIRECTED run alone.
+  await page.selectOption('#algoPick', 'gds.scc.stream');
+  await page.selectOption('#algoOrient', 'NATURAL');
+  expect((await inspectEdges()).noneCount).toBe(bridgesResult.total);
+
+  // NATURAL SCC draws single-headed arrows and omits the undirected legend note.
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const sccNat = await inspectEdges();
+  expect(sccNat.attr).toBe('NATURAL');
+  expect(sccNat.arrowCount).toBe(sccNat.total);
+  expect(sccNat.noneCount).toBe(0);
+  expect(sccNat.first.start).toEqual(normal.first.start);
+  expect(sccNat.first.end).toEqual(normal.first.end);
+  await expect(page.locator('#legend')).not.toContainText('Direction ignored in this run');
+
+  await page.click('#stepOn');
+  const sccNatStep = await inspectEdges();
+  expect(sccNatStep.arrowCount).toBe(sccNatStep.total);
+  expect(sccNatStep.noneCount).toBe(0);
+
+  // REVERSE SCC keeps single-headed arrows and reverses their drawn direction.
+  await page.selectOption('#algoOrient', 'REVERSE');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const sccRev = await inspectEdges();
+  expect(sccRev.attr).toBe('REVERSE');
+  expect(sccRev.arrowCount).toBe(sccRev.total);
+  expect(sccRev.noneCount).toBe(0);
+  // Start of reversed path is near the normal end, and end of reversed path is near the normal start.
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  expect(dist(sccRev.first.start, normal.first.end)).toBeLessThan(dist(sccRev.first.start, normal.first.start));
+  expect(dist(sccRev.first.end, normal.first.start)).toBeLessThan(dist(sccRev.first.end, normal.first.end));
+  await expect(page.locator('#legend')).toContainText('Arrows reversed in this run');
+
+  // UNDIRECTED PageRank and manual UNDIRECTED Dijkstra query also drop arrowheads from the run's orientation.
+  await page.selectOption('#algoPick', 'gds.pageRank.stream');
+  await page.selectOption('#algoOrient', 'UNDIRECTED');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const prUndir = await inspectEdges();
+  expect(prUndir.attr).toBe('UNDIRECTED');
+  expect(prUndir.noneCount).toBe(prUndir.total);
+  await expect(page.locator('#legend')).toContainText('PageRank');
+  await expect(page.locator('#legend')).toContainText('Direction ignored in this run');
+
+  await page.fill('#query', "CALL gds.shortestPath.dijkstra.stream({orientation: 'UNDIRECTED', relationshipWeightProperty: 'minutes', sourceNode: 0, targetNode: 5})");
+  await page.click('#run');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const manualUndir = await inspectEdges();
+  expect(manualUndir.attr).toBe('UNDIRECTED');
+  expect(manualUndir.noneCount).toBe(manualUndir.total);
+  await expect(page.locator('#legend')).toContainText('Direction ignored in this run');
+
+  // Contrast AA in both themes and 390 px layout with undirected legend active.
+  await expectContrastAA(page, '#legend span, #sentence, #counts, #algoResultMeta span');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.click(`[data-theme-toggle="${theme}"]`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `undirected 390px ${theme}`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Leaving algorithm mode (Walk tab or a normal MATCH query) restores normal single-headed arrows.
+  await page.click('#modeWalk');
+  const afterWalk = await inspectEdges();
+  expect(afterWalk.attr).toBeNull();
+  expect(afterWalk.arrowCount).toBe(afterWalk.total);
+  expect(afterWalk.noneCount).toBe(0);
+
+  await page.click('#modeAlgo');
+  const backToAlgo = await inspectEdges();
+  expect(backToAlgo.attr).toBe('UNDIRECTED');
+  expect(backToAlgo.noneCount).toBe(backToAlgo.total);
+
+  await page.fill('#query', 'MATCH (a:Station)-[r]->(b:Station) RETURN a.name, b.name LIMIT 5');
+  await page.click('#run');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const afterMatch = await inspectEdges();
+  expect(afterMatch.attr).toBeNull();
+  expect(afterMatch.arrowCount).toBe(afterMatch.total);
+  expect(afterMatch.noneCount).toBe(0);
 
   expect(problems).toEqual([]);
 });
