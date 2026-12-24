@@ -2800,7 +2800,8 @@ details[open] > .cl-step-guide-summary::before {
 }
 
 .cl-oven-job-row.is-conflict .cl-oven-row-label {
-    background: var(--cl-bad-bg);
+    background: var(--cl-surface-alt);
+    box-shadow: inset 3px 0 0 var(--cl-bad-text);
 }
 
 .cl-oven-job-name {
