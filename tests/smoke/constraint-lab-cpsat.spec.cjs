@@ -602,6 +602,15 @@ test('timeline cells do not overlap, fit their text, align under clock hours, an
     expect(report, `${label} geometry issues`).toEqual([]);
   }
 
+  async function expectWholeDayVisible(label) {
+    const over = await page.locator('#visualStage .cl-cpsat-timeline').evaluate((el) => {
+      let box = el.parentElement;
+      while (box && !/auto|scroll|hidden/.test(getComputedStyle(box).overflowX)) box = box.parentElement;
+      return el.getBoundingClientRect().right - (box ?? document.documentElement).getBoundingClientRect().right;
+    });
+    expect(over, `${label}: hours past the visible edge`).toBeLessThanOrEqual(1);
+  }
+
   for (const width of [1280, 800, 390]) {
     await page.setViewportSize({ width, height: 900 });
 
@@ -614,6 +623,7 @@ test('timeline cells do not overlap, fit their text, align under clock hours, an
     await assertTimelineGeometry(`three_jobs start @ ${width}px`);
     await page.locator('#btnStepEnd').click();
     await assertTimelineGeometry(`three_jobs solved @ ${width}px`);
+    if (width === 1280) await expectWholeDayVisible('three_jobs');
 
     // 5-job example
     await page.locator('#cpsatLessonPicker [data-cpsat-preset="five_jobs"]').click();
@@ -622,6 +632,9 @@ test('timeline cells do not overlap, fit their text, align under clock hours, an
       { timeout: 20_000 }
     ).toBe('five_jobs');
     await assertTimelineGeometry(`five_jobs @ ${width}px`);
+    await page.locator('#btnStepEnd').click();
+    await assertTimelineGeometry(`five_jobs solved @ ${width}px`);
+    if (width === 1280) await expectWholeDayVisible('five_jobs');
 
     // 6-job full-day schedule from 8:00 to 22:00 (offsets 0..14)
     await page.locator('#cpsatLessonPicker [data-cpsat-preset="custom"]').click();

@@ -3642,8 +3642,8 @@ details[open] > .cl-step-guide-summary::before {
 .cl-cpsat-timeline {
     display: grid;
     gap: 4px;
-    width: max-content;
-    min-width: 100%;
+    width: 100%;
+    min-width: min-content;
 }
 
 .cl-cpsat-row {
@@ -3777,11 +3777,13 @@ details[open] > .cl-step-guide-summary::before {
 }
 
 .cl-cpsat-solid-bar {
+    /* Sized by its hours, never by its label, so the whole day fits when it can. */
+    container-type: inline-size;
     z-index: 2;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 4px 6px;
+    padding: 4px 3px;
     border-radius: 6px;
     border: 1.5px solid var(--cl-ok-text);
     background: var(--cl-ok-bg);
@@ -3803,6 +3805,17 @@ details[open] > .cl-step-guide-summary::before {
     font-family: 'JetBrains Mono', monospace;
     font-size: 0.66rem;
     line-height: 1.15;
+}
+
+/* The job's own row below still shows the start time. */
+@container (max-width: 74px) {
+    .cl-cpsat-bar-time {
+        display: none;
+    }
+
+    .cl-cpsat-bar-name {
+        font-size: 0.68rem;
+    }
 }
 
 .cl-cpsat-solid-bar.is-job-ok,
