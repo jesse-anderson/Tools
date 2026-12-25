@@ -36,7 +36,7 @@ export const ALGO_GUIDE = {
         how: 'Runs Tarjan depth-first search ignoring direction. A non-root node is a cut node (also called an articulation point) when at least one child subtree cannot reach above it without passing through that node, so removing it splits its component; a root is one if it has two or more independent DFS children.'
     },
     stoer_wagner: {
-        how: 'Repeatedly grows a tightly connected set by adding the most strongly linked node until two nodes remain, records the cut separating the last node, and merges the last two nodes into one. The smallest cut seen across all phases is the global minimum cut.',
+        how: 'Repeatedly grows a tightly connected set by adding the most strongly linked node until two nodes remain, records the cut separating the last node, and merges the last two nodes into one. Merging is safe because no cut that separates those two weighs less than the one just recorded. The smallest cut seen across all phases is the global minimum cut.',
         uniqueness: 'A graph can have several minimum cuts with the same cut value; this shows one optimal cut.'
     },
     st_min_cut: {
@@ -1119,7 +1119,7 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
                     if (mergedSet.has(e.from) !== mergedSet.has(e.to)) edges.set(eId, 'no');
                 }
 
-                const explain = `The last group added is ${xLabel}; its links to everything else weigh ${fmtNum(s.cutWeight)}, which is this phase's cut${s.best ? ' (new best minimum cut)' : ''}; ${xLabel} and ${yLabel} were the last two added, so they merge.`;
+                const explain = `The last group added is ${xLabel}; its links to everything else weigh ${fmtNum(s.cutWeight)}, which is this phase's cut${s.best ? ' (new best minimum cut)' : ''}. ${xLabel} and ${yLabel} were the last two added, and no cut that separates them weighs less than ${fmtNum(s.cutWeight)}, so they merge.`;
                 const text = !hasOrder
                     ? `Phase ${phase}: addition order was left out for this phase. ${explain}`
                     : showAdditions

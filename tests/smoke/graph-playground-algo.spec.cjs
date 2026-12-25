@@ -1342,7 +1342,7 @@ test('Stoer-Wagner additions and merges match independent graph replay, toggle c
           for (const [modeLabel, st] of [['detailed', dContract], ['compact', cContract]]) {
             if (!st) { failures.push(`${cfg.id} p${phase} ${modeLabel}: missing contract step`); continue; }
             if (/contract into/i.test(st.text)) failures.push(`${cfg.id} p${phase} ${modeLabel}: old "contract into" wording`);
-            if (!st.text.includes('last group added') || !st.text.includes('last two added, so they merge')) {
+            if (!st.text.includes('last group added') || !st.text.includes(`were the last two added, and no cut that separates them weighs less than`) || !st.text.endsWith('so they merge.')) {
               failures.push(`${cfg.id} p${phase} ${modeLabel}: missing plain-words merge reason in "${st.text}"`);
             }
             if (!st.text.includes(String(rebuiltCut.total))) {
@@ -1443,7 +1443,7 @@ test('Stoer-Wagner additions and merges match independent graph replay, toggle c
   await expect(page.locator('#seek')).toHaveAttribute('max', '14');
   await page.click('#stepOn');
   await expect(page.locator('#sentence')).toContainText('Phase 1: order ');
-  await expect(page.locator('#sentence')).toContainText('last two added, so they merge');
+  await expect(page.locator('#sentence')).toContainText('no cut that separates them weighs less than');
   await expect(page.locator('#graph .gp-edge[data-state="no"]')).toHaveCount(2);
 
   // Re-check restores 118 steps.
