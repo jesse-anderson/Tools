@@ -80,7 +80,8 @@ const SECTIONS = [
     expectedSteps: 5,
     sentences: [
       "Build the normalized adjacency matrix S = D^(-1/2) A D^(-1/2): each edge's entry divided by the square roots of its two endpoints' degrees.",
-      'Finding the eigenvectors takes time that grows with the cube of the node count, which is why the tool offers spectral only on graphs of up to 200 nodes.'
+      'Finding the eigenvectors takes time that grows with the cube of the node count, which is why the tool offers spectral only on graphs of up to 200 nodes.',
+      "The Line view places each node at its value in the second eigenvector divided by the square root of its degree. Cutting that line at 0 splits the graph in two. The slider tries every other place to cut the line and scores each one with the normalized cut: for each side, the links cut divided by the sum of that side's degrees, added together. A low score means few links cut and neither side tiny."
     ]
   }
 ];
