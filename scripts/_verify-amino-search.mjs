@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 const ROOT = process.argv[2];
-const { SEARCH_ROWS, GROUP_SLUGS, SEARCH_COLUMNS } = await import('file:///' + ROOT.replace(/\\/g,'/') + '/js/amino_acid_lab/amino-acid-search.js');
+const { rows: SEARCH_ROWS, groupSlugs: GROUP_SLUGS, columns: SEARCH_COLUMNS } = JSON.parse(fs.readFileSync(ROOT + '/js/amino_acid_lab/amino-acid-search.json', 'utf8'));
 const { FOOD_GROUPS } = await import('file:///' + ROOT.replace(/\\/g,'/') + '/js/amino_acid_lab/amino-acid-foods.js');
 
 // independent CSV read

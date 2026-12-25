@@ -1,6 +1,6 @@
 // Search view and lazy food loader for Amino Acid Lab.
 //
-// Dynamically imports amino-acid-search.js (390 KiB) on first search or JSON
+// Loads the name index (amino-acid-search.js, 400 KiB of JSON) on first search or JSON
 // import rather than at page load, renders at most 50 deterministic matches,
 // and loads only the selected food's group module with per-group caching.
 
