@@ -410,7 +410,7 @@ async function starter(i) {
 
 function clearAnswer() {
     run = null;
-    for (const id of ['queryError', 'starterNotice', 'sqlPair', 'patternText', 'algoResultMeta']) $(id).hidden = true;
+    for (const id of ['queryError', 'starterNotice', 'sqlPair', 'patternText', 'algoResultMeta', 'algoSwRow']) $(id).hidden = true;
     for (const id of ['queryNotes', 'results', 'sqlNotes', 'algoResultMeta']) $(id).replaceChildren();
     $('picked').textContent = '';
     $('resultSummary').textContent = 'Run a query to see its rows.';
@@ -468,7 +468,7 @@ async function ask({ stayInMode = false } = {}) {
         const sql = result.error ? null : await engine.sql(text);
         if (asked !== turn) return false;
         if (result.error) { showError(result.error); return false; }
-        const algo = result.trace ? readAlgoSteps(result, graph, nodeName) : null;
+        const algo = result.trace ? readAlgoSteps(result, graph, nodeName, { showAdditions: $('algoShowAdditions').checked }) : null;
         run = { text, result, sql, steps: algo ? [] : readSteps(result, text, graph, nodeName), algo };
         showResults();
         showSql();
@@ -608,8 +608,13 @@ function showSql() {
 
 const player = createPlayer((i) => mode.step(i));
 
+function syncSwToggle() {
+    $('algoSwRow').hidden = !(run?.algo?.meta?.algorithm === 'stoer_wagner' && (mode === modes.modeAlgo || mode === modes.modeSteps));
+}
+
 function showPlayer(length, stops = null) {
     $('player').hidden = length === 0 && mode !== modes.modeSearch;
+    syncSwToggle();
     player.load(length, stops);
 }
 
@@ -779,6 +784,7 @@ const chooseMode = tabList($('modes'), (tab) => {
     unmarkRows();
     $('picked').textContent = '';
     $('player').hidden = true;
+    $('algoSwRow').hidden = true;
     $('frontierBox').hidden = mode !== modes.modeSearch;
     if (mode !== modes.modeAlgo && mode !== modes.modeSteps) legend();
     mode.enter();
@@ -854,6 +860,12 @@ async function init() {
     $('query').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); chooseMode($('modeSteps')); ask(); } });
     $('query').addEventListener('input', () => { for (const b of $('starters').children) b.setAttribute('aria-pressed', 'false'); });
     $('startEnd').addEventListener('change', ask);
+    $('algoShowAdditions').addEventListener('change', () => {
+        if (!run?.algo || run.algo.meta.algorithm !== 'stoer_wagner') return;
+        run.algo = readAlgoSteps(run.result, state.graph, nodeName, { showAdditions: $('algoShowAdditions').checked });
+        showPlayer(run.algo.steps.length);
+        if (!run.algo.steps.length) stepAlgo(-1);
+    });
     $('zoomIn').addEventListener('click', () => view.zoom(0.8));
     $('zoomOut').addEventListener('click', () => view.zoom(1.25));
     $('zoomFit').addEventListener('click', () => view.fit());

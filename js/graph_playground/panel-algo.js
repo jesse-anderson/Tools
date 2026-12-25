@@ -5,7 +5,9 @@
 import { $, count, fillSelect, make } from './dom.js';
 import {
     ALGO_GUIDE,
+    WEIGHT_MEANING,
     buildAlgoCypher,
+    defaultWeightChoice,
     describeOrientation,
     edgeWeightProps,
     formatOrientation,
@@ -18,6 +20,7 @@ export function algoPanel(ctx) {
     let source = 0;
     let target = 1;
     let targetPinned = false;  // Keeps a reader-chosen target until the graph changes.
+    let weightPinned = false;  // Keeps a reader-chosen weight until the graph changes.
     let targetHint = '';
     let setTarget = false;     // Alternates source/target on node clicks.
     let active = false;
@@ -46,7 +49,7 @@ export function algoPanel(ctx) {
         const types = [...new Set(edges.map((e) => e.type))].sort();
         const checkList = (items) => items.map((val) => {
             const box = make('input', { type: 'checkbox', value: val });
-            box.addEventListener('change', () => { refreshWeightDefaults(false); syncUi({ highlightMissing: true, refreshTarget: true }); });
+            box.addEventListener('change', () => { refreshWeightDefaults(!weightPinned); syncUi({ highlightMissing: true, refreshTarget: true }); });
             return make('label', { className: 'gp-check' }, box, val);
         });
         $('algoLabels').replaceChildren(...(labels.length ? checkList(labels) : [make('span', { className: 'gp-hint', textContent: 'No labels' })]));
@@ -137,14 +140,9 @@ export function algoPanel(ctx) {
         const props = edgeWeightProps(ctx.graph, scope);
         $('algoWeightProps').replaceChildren(...props.map((p) => make('option', { value: p.name })));
         if (!resetChoice) return;
-        const complete = props.find((p) => p.total > 0 && p.numeric === p.total);
-        if (complete) {
-            $('algoWeightProp').value = complete.name;
-            $('algoUnitWeight').checked = false;
-        } else {
-            $('algoWeightProp').value = props[0]?.name ?? '';
-            $('algoUnitWeight').checked = true;
-        }
+        const choice = defaultWeightChoice(currentSpec()?.algorithm, props);
+        $('algoWeightProp').value = choice.weightProp;
+        $('algoUnitWeight').checked = choice.assumeUnitWeight;
     }
 
     function currentOptions(spec) {
@@ -183,6 +181,9 @@ export function algoPanel(ctx) {
             if (highlightMissing && active && !ctx.currentRun()?.algo) { ctx.view.mark(); ctx.setLegend(null); }
             return;
         }
+        const meaning = WEIGHT_MEANING[spec.algorithm] ?? '';
+        $('algoWeightMeaning').textContent = meaning;
+        $('algoWeightMeaning').hidden = !meaning;
         const unit = $('algoUnitWeight').checked;
         $('algoWeightProp').disabled = unit;
         const scope = selectedScope();
@@ -302,6 +303,7 @@ export function algoPanel(ctx) {
 
     $('algoPick').addEventListener('change', () => {
         setTarget = false;
+        if (!weightPinned) refreshWeightDefaults(true);
         syncUi({ highlightMissing: true, resetOrientation: true, refreshTarget: true });
     });
     $('algoOrient').addEventListener('change', () => syncUi({ refreshTarget: true }));
@@ -318,8 +320,8 @@ export function algoPanel(ctx) {
         resolvingTarget = false;
         syncUi();
     });
-    $('algoWeightProp').addEventListener('input', () => syncUi({ highlightMissing: true }));
-    $('algoUnitWeight').addEventListener('change', () => syncUi({ highlightMissing: true }));
+    $('algoWeightProp').addEventListener('input', () => { weightPinned = true; syncUi({ highlightMissing: true }); });
+    $('algoUnitWeight').addEventListener('change', () => { weightPinned = true; syncUi({ highlightMissing: true }); });
     for (const id of ['algoDamping', 'algoMaxIter', 'algoTolerance']) {
         $(id).addEventListener('input', () => syncUi());
     }
@@ -330,6 +332,7 @@ export function algoPanel(ctx) {
         setCatalog(list) {
             catalog = Array.isArray(list) ? list : [];
             fillSelect($('algoPick'), catalog.map((a) => [a.procedure, a.label]), catalog[0]?.procedure);
+            if (!weightPinned) refreshWeightDefaults(true);
             syncUi();
         },
         enter() {
@@ -341,6 +344,7 @@ export function algoPanel(ctx) {
                 source = 0;
                 target = 1;
                 targetPinned = false;
+                weightPinned = false;
                 targetHint = '';
                 setTarget = false;
                 fillScopeChecks();
@@ -372,6 +376,7 @@ export function algoPanel(ctx) {
                 source = 0;
                 target = 1;
                 targetPinned = false;
+                weightPinned = false;
                 targetHint = '';
                 setTarget = false;
                 fillScopeChecks();

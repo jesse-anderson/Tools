@@ -9,6 +9,14 @@ export const ORIENTATION_INFO = {
     UNDIRECTED: { short: 'Ignoring direction (UNDIRECTED)', brief: 'Treats every relationship as two-way' }
 };
 
+export const WEIGHT_MEANING = {
+    stoer_wagner: 'Larger weight means harder to cut (higher capacity or stronger link).',
+    st_min_cut: 'Larger weight means harder to cut (higher capacity).',
+    pagerank: 'Larger weight means a stronger pull when passing rank.',
+    dijkstra: 'Larger weight means a longer trip (higher cost to cross).',
+    dijkstra_all: 'Larger weight means a longer trip (higher cost to cross).'
+};
+
 export const ALGO_GUIDE = {
     wcc: {
         how: 'Starts at an unvisited node and walks across every connected relationship in either direction until nothing more can be reached, then repeats for any remaining nodes. Every node reached in one sweep shares a component ID.'
@@ -32,7 +40,7 @@ export const ALGO_GUIDE = {
         uniqueness: 'A graph can have several minimum cuts with the same cut value; this shows one optimal cut.'
     },
     st_min_cut: {
-        how: 'Pushes flow from source to target along augmenting paths (Dinic blocking flow) until no path with spare capacity remains. Nodes still reachable from the source in the residual network form the source side, and the saturated edges leaving it form a minimum s-t cut whose capacity equals the maximum flow.',
+        how: 'Pushes flow from source to target along augmenting paths (Dinic blocking flow) until no path with spare capacity remains. Along the way, a later path can send flow back against an earlier push, undoing part or all of it so the search can repair an earlier choice and route more total flow. Nodes still reachable from the source in the residual network form the source side, and the saturated edges leaving it form a minimum s-t cut whose capacity equals the maximum flow.',
         uniqueness: 'Several s-t cuts can tie for the minimum capacity; this shows the cut closest to the source.'
     },
     pagerank: {
@@ -156,6 +164,21 @@ export function edgeWeightProps(graph, scope = {}) {
         }
     }
     return [...counts.values()].sort((a, b) => b.numeric - a.numeric || a.name.localeCompare(b.name));
+}
+
+/** Pick the default weight setting for an algorithm on the current relationship scope. */
+export function defaultWeightChoice(algorithm, props) {
+    const complete = props.filter((p) => p.total > 0 && p.numeric === p.total);
+    if (algorithm === 'stoer_wagner' || algorithm === 'st_min_cut') {
+        const cap = complete.find((p) => p.name.toLowerCase() === 'capacity');
+        if (cap) return { weightProp: cap.name, assumeUnitWeight: false };
+        return { weightProp: props[0]?.name ?? '', assumeUnitWeight: true };
+    }
+    if (algorithm === 'pagerank') {
+        return { weightProp: props[0]?.name ?? '', assumeUnitWeight: true };
+    }
+    if (complete.length) return { weightProp: complete[0].name, assumeUnitWeight: false };
+    return { weightProp: props[0]?.name ?? '', assumeUnitWeight: true };
 }
 
 /** Check which relationships in scope lack a valid numeric value for weightProp. */
@@ -627,10 +650,12 @@ function buildAlgoOverviewCore(result, graph, name) {
  * Turn result.trace into a list of step states for the existing step player.
  * Each step has { text, mark, focus, legend }.
  */
-export function readAlgoSteps(result, graph, name) {
+export function readAlgoSteps(result, graph, name, opts = {}) {
     const trace = result.trace;
     if (!trace) return null;
+    const showAdditions = opts.showAdditions !== false;
     const algo = trace.meta.algorithm;
+    const scopeEdges = edgesInScope(graph, trace.meta);
     const who = (i) => (graph.nodes[i] ? name(graph.nodes[i]) : `#${i}`);
     const edgeText = (id) => {
         const e = graph.edges[id];
@@ -662,6 +687,21 @@ export function readAlgoSteps(result, graph, name) {
     const getGroup = (rep) => {
         if (!mergedSets.has(rep)) mergedSets.set(rep, new Set([rep]));
         return mergedSets.get(rep);
+    };
+
+    const groupName = (members) => {
+        if (members.length <= 1) return who(members[0]);
+        if (members.length <= 4) return `{${members.map(who).join(', ')}}`;
+        return `{${members.slice(0, 4).map(who).join(', ')} and ${members.length - 4} more}`;
+    };
+
+    const swAddLegend = {
+        kind: 'stoer_wagner',
+        items: [
+            { state: 'wait', label: 'Set so far' },
+            { state: 'try', label: 'Added group and links' },
+            { badge: '1', label: 'Order added' }
+        ]
     };
 
     const tarjanNoChangeText = (s) => {
@@ -1015,22 +1055,96 @@ export function readAlgoSteps(result, graph, name) {
         if (algo === 'stoer_wagner') {
             if (s.kind === 'contract') {
                 phase++;
+                const hasOrder = !s.orderOmitted
+                    && Array.isArray(s.order)
+                    && s.order.length > 0
+                    && Array.isArray(s.weights)
+                    && s.weights.length === s.order.length;
+                const inSet = new Set();
+                const orderBadges = new Map();
+                const orderParts = [];
+
+                if (hasOrder) {
+                    const phaseTotal = s.order.length;
+                    for (let k = 0; k < phaseTotal; k++) {
+                        const rep = s.order[k];
+                        const members = [...getGroup(rep)];
+                        const memberSet = new Set(members);
+                        const gLabel = groupName(members);
+                        for (const n of members) orderBadges.set(n, String(k + 1));
+                        orderParts.push(k === 0 ? `${gLabel} (start)` : `${gLabel} (${fmtNum(s.weights[k])})`);
+
+                        if (showAdditions) {
+                            const nodes = new Map();
+                            for (const n of inSet) nodes.set(n, 'wait');
+                            for (const n of members) nodes.set(n, 'try');
+                            const edges = new Map();
+                            if (k > 0) {
+                                for (const eId of scopeEdges) {
+                                    const e = graph.edges[eId];
+                                    if ((memberSet.has(e.from) && inSet.has(e.to)) || (memberSet.has(e.to) && inSet.has(e.from))) {
+                                        edges.set(eId, 'try');
+                                    }
+                                }
+                            }
+                            const text = k === 0
+                                ? `Phase ${phase} (1 of ${phaseTotal}): start the set with ${gLabel}.`
+                                : `Phase ${phase} (${k + 1} of ${phaseTotal}): add ${gLabel}; its links to the set so far weigh ${fmtNum(s.weights[k])}, and no remaining group has more.`;
+                            steps.push({
+                                text,
+                                focus: members.slice(0, 12),
+                                mark: { nodes, edges, badges: new Map(orderBadges), dim: true },
+                                legend: swAddLegend
+                            });
+                        }
+                        for (const n of members) inSet.add(n);
+                    }
+                }
+
                 const mergedMembers = [...getGroup(s.merged)];
                 const intoSet = getGroup(s.into);
+                const intoMembers = [...intoSet];
+                const mergedSet = new Set(mergedMembers);
+                const xLabel = groupName(mergedMembers);
+                const yLabel = groupName(intoMembers);
+
                 const nodes = new Map();
-                for (const n of intoSet) nodes.set(n, 'wait');
+                if (hasOrder) for (const n of inSet) nodes.set(n, 'wait');
+                for (const n of intoMembers) nodes.set(n, 'g0');
                 for (const n of mergedMembers) nodes.set(n, s.best ? 'path' : 'try');
+
+                const edges = new Map();
+                for (const eId of scopeEdges) {
+                    const e = graph.edges[eId];
+                    if (mergedSet.has(e.from) !== mergedSet.has(e.to)) edges.set(eId, 'no');
+                }
+
+                const explain = `The last group added is ${xLabel}; its links to everything else weigh ${fmtNum(s.cutWeight)}, which is this phase's cut${s.best ? ' (new best minimum cut)' : ''}; ${xLabel} and ${yLabel} were the last two added, so they merge.`;
+                const text = !hasOrder
+                    ? `Phase ${phase}: addition order was left out for this phase. ${explain}`
+                    : showAdditions
+                        ? `Phase ${phase}: ${explain}`
+                        : `Phase ${phase}: order ${orderParts.join(', ')}. ${explain}`;
+
+                const contractLegend = {
+                    kind: 'stoer_wagner',
+                    items: [
+                        { state: s.best ? 'path' : 'try', label: s.best ? 'Last added (new best cut)' : 'Last added (merges)' },
+                        { state: 'g0', label: 'Second-to-last (merges)' },
+                        { state: 'no', label: `Phase cut (${fmtNum(s.cutWeight)})` },
+                        ...(hasOrder ? [{ badge: '1', label: 'Order added' }] : [])
+                    ]
+                };
+
+                steps.push({
+                    text,
+                    focus: [...mergedMembers.slice(0, 6), ...intoMembers.slice(0, 6)],
+                    mark: { nodes, edges, badges: hasOrder ? new Map(orderBadges) : new Map(), dim: true },
+                    legend: contractLegend
+                });
+
                 for (const n of mergedMembers) intoSet.add(n);
                 mergedSets.delete(s.merged);
-                const cutDesc = mergedMembers.length === 1
-                    ? who(s.merged)
-                    : `{${mergedMembers.slice(0, 3).map(who).join(', ')}${mergedMembers.length > 3 ? ` +${mergedMembers.length - 3}` : ''}}`;
-                steps.push({
-                    text: `Phase ${phase}: cut around ${cutDesc} weighs ${fmtNum(s.cutWeight)}${s.best ? ' (new best minimum cut)' : ''}; contract into ${who(s.into)}.`,
-                    focus: [...mergedMembers.slice(0, 6), s.into],
-                    mark: { nodes, edges: new Map(), dim: true },
-                    legend: overview.legend
-                });
             } else if (s.kind === 'cut') {
                 const nodes = new Map();
                 const badges = new Map();
@@ -1049,18 +1163,62 @@ export function readAlgoSteps(result, graph, name) {
 
         if (algo === 'st_min_cut') {
             if (s.kind === 'augment') {
-                const nodes = new Map((s.nodes ?? []).map((n) => [n, 'path']));
-                if ((s.nodes ?? []).length) {
-                    nodes.set(s.nodes[0], 'try');
-                    nodes.set(s.nodes[s.nodes.length - 1], 'wait');
+                const pathNodes = s.nodes ?? [];
+                const pathEdges = s.edges ?? [];
+                const undoneArr = Array.isArray(s.undone) ? s.undone : [];
+                const flow = s.flow ?? 0;
+                const eps = Math.abs(flow) * 1e-9;
+
+                const nodes = new Map(pathNodes.map((n) => [n, 'path']));
+                if (pathNodes.length) {
+                    nodes.set(pathNodes[0], 'try');
+                    nodes.set(pathNodes[pathNodes.length - 1], 'wait');
                 }
-                const edges = new Map((s.edges ?? []).map((e) => [e, 'path']));
-                const route = (s.nodes ?? []).map(who).join(' -> ');
+                const edges = new Map();
+                const undoClauses = [];
+                let hasNew = false;
+                let hasFullUndo = false;
+                let hasPartUndo = false;
+
+                for (let k = 0; k < pathEdges.length; k++) {
+                    const edgeId = pathEdges[k];
+                    const u = pathNodes[k];
+                    const v = pathNodes[k + 1];
+                    const rawUndone = typeof undoneArr[k] === 'number' ? undoneArr[k] : 0;
+                    if (rawUndone <= eps) {
+                        hasNew = true;
+                        edges.set(edgeId, 'path');
+                    } else if (flow - rawUndone <= eps) {
+                        hasFullUndo = true;
+                        edges.set(edgeId, 'undo');
+                        undoClauses.push(`sends ${fmtNum(flow)} back along ${who(u)} to ${who(v)}, undoing earlier flow`);
+                    } else {
+                        hasPartUndo = true;
+                        edges.set(edgeId, 'undo-mix');
+                        undoClauses.push(`sends ${fmtNum(rawUndone)} back along ${who(u)} to ${who(v)}, undoing earlier flow, and sends ${fmtNum(flow - rawUndone)} new flow`);
+                    }
+                }
+
+                const route = pathNodes.map(who).join(' -> ');
+                const baseText = `Push flow ${fmtNum(s.flow)} along ${route} (total flow now ${fmtNum(s.totalFlow)}).`;
+                const text = undoClauses.length
+                    ? `${baseText} Takes flow back: ${undoClauses.join('; ')}${hasNew ? '; other links on the path carry new flow' : ''}.`
+                    : baseText;
+                const stepLegend = {
+                    kind: 'augment',
+                    items: [
+                        { state: 'try', label: 'Source' },
+                        { state: 'wait', label: 'Target' },
+                        ...(hasNew || !undoClauses.length ? [{ line: 'flow', label: 'New flow' }] : []),
+                        ...(hasFullUndo ? [{ line: 'undo', label: 'Undoing earlier flow (dashed)' }] : []),
+                        ...(hasPartUndo ? [{ line: 'undo-mix', label: 'Partly undoing, partly new (dash-dot)' }] : [])
+                    ]
+                };
                 steps.push({
-                    text: `Push flow ${fmtNum(s.flow)} along ${route} (total flow now ${fmtNum(s.totalFlow)}).`,
-                    focus: s.nodes ?? [],
+                    text,
+                    focus: pathNodes,
                     mark: { nodes, edges, dim: true },
-                    legend: overview.legend
+                    legend: stepLegend
                 });
             } else if (s.kind === 'cut') {
                 const nodes = new Map();
