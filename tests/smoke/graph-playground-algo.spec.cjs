@@ -1833,14 +1833,33 @@ test('s-t cut shows flow over capacity on every pipe, and the type names return 
     await expect(page.locator('#legend')).toContainText('Flow / capacity');
   }
   await expectContrastAA(page, '#legend .gp-swatch-text');
+  // Each number has a box the color of the drawing between it and its pipe, so no line
+  // crosses it, and enough of the pipe stays in view, its arrow end included.
+  const loose = () => page.evaluate(() => {
+    const back = getComputedStyle(document.getElementById('graph')).backgroundColor;
+    return [...document.querySelectorAll('.gp-edge[data-flow]')].flatMap((g) => {
+      const [line, box, text] = ['.gp-line', '.gp-flow-bg', '.gp-edge-text'].map((s) => g.querySelector(s));
+      const [b, t] = [box.getBBox(), text.getBBox()];
+      const covers = b.x <= t.x && b.x + b.width >= t.x + t.width && getComputedStyle(box).fill === back;
+      const above = Boolean(line.compareDocumentPosition(box) & 4) && Boolean(box.compareDocumentPosition(text) & 4);
+      const len = line.getTotalLength();
+      const seen = Array.from({ length: 101 }, (_, k) => line.getPointAtLength(len * k / 100)).map((p) => p.x < b.x || p.x > b.x + b.width || p.y < b.y || p.y > b.y + b.height);
+      const inView = seen.filter(Boolean).length / 101;
+      return covers && above && seen[100] && inView > 0.4 ? [] : [{ edge: g.dataset.edge, covers, above, tip: seen[100], inView }];
+    });
+  });
+  expect(await loose()).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
   const compact = Object.fromEntries(Object.entries(want[3]).map(([k, v]) => [k, v.replaceAll(' ', '')]));
   await expect.poll(pipes).toEqual(compact);
+  expect(await loose()).toEqual([]);
   // On a phone the numbers stay a readable height on screen.
   const height = await page.evaluate(() => Math.min(...[...document.querySelectorAll('.gp-edge[data-flow] .gp-edge-text')].map((t) => t.getBoundingClientRect().height)));
   expect(height).toBeGreaterThan(8);
   await page.selectOption('#algoPick', 'gds.minCut.stoerWagner.stream');
   await page.click('#algoRun');
   await expect.poll(async () => [...new Set(Object.values(await pipes()))].sort().at(-1)).toBe('PIPE');
+  await expect(page.locator('.gp-flow-bg')).toHaveCount(0);
+  await expect(page.locator('#algoHowText')).toContainText('until every node has been added');
   expect(problems).toEqual([]);
 });

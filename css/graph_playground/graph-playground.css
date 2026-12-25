@@ -248,7 +248,8 @@
 .gp-dim .gp-edge:not([data-state]):not([data-flow]),
 .gp-dim .gp-edge[data-flow]:not([data-state]) .gp-line { opacity: 0.35; }
 /* Flow over capacity stays readable while its link is faded. */
-.gp-edge[data-flow] .gp-edge-text { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; fill: var(--text-primary); stroke: var(--bg-card); stroke-width: 5px; stroke-linejoin: round; paint-order: stroke; }
+.gp-edge[data-flow] .gp-edge-text { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; fill: var(--text-primary); stroke: none; }
+.gp-flow-bg { fill: var(--bg-secondary); pointer-events: none; }
 .gp-swatch-text { font: 600 0.75rem 'JetBrains Mono', monospace; color: var(--text-primary); }
 
 .gp-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.875rem; color: var(--text-secondary); }

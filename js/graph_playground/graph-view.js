@@ -61,6 +61,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let scale = 1;
     let nodeW = [];   // Measured label widths, so collision tests need no reflow.
     let edgeW = [];
+    let mids = [];    // Middle of each drawn relationship, where its label goes.
     let labeled = false;
     let linkText = null;   // Flow over capacity by relationship, while a cut run is on show.
     let marked = new Set();
@@ -106,12 +107,38 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             } else {
                 d = `M${trim(ax, ay, rFrom + 2).join(' ')}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${trim(bx, by, rTo + headRoom).join(' ')}`;
             }
-            mid = [(ax + bx) / 4 + cx / 2, (ay + by) / 4 + cy / 2];
+            mid = [(ax + bx) / 4 + cx / 2, (ay + by) / 4 + cy / 2, ux, uy, gap - rFrom - rTo];
         }
         line.setAttribute('d', d);
         hit.setAttribute('d', d);
-        text?.setAttribute('x', mid[0].toFixed(1));
-        text?.setAttribute('y', (mid[1] - 4).toFixed(1));
+        mids[i] = mid;
+        if (text) placeText(i);
+    }
+
+    /**
+     * Middle of a flow label. It sits on its line, in a box that hides the line, or
+     * just above it when the box would leave too little of a short link in view.
+     */
+    function flowSpot(i) {
+        const [x, y, ux = 1, uy = 0, room = 0] = mids[i];
+        const [w, h] = [(edgeW[i] || 0) + 6 * scale, 15 * scale];
+        const covered = Math.min(w / Math.max(Math.abs(ux), 0.01), h / Math.max(Math.abs(uy), 0.01));
+        if (room - covered >= 26 * scale) return { x, y, w, h };
+        const off = (Math.abs(uy) * w + Math.abs(ux) * h) / 2 + scale;
+        const up = ux < 0 ? -1 : 1;
+        return { x: x + uy * up * off, y: y - ux * up * off, w, h };
+    }
+
+    /** A type name sits above its line. */
+    function placeText(i) {
+        const { g, text } = edgeEls[i];
+        const flow = g.hasAttribute('data-flow');
+        const { x, y, w, h } = flow ? flowSpot(i) : { x: mids[i][0], y: mids[i][1] };
+        text.setAttribute('x', x.toFixed(1));
+        text.setAttribute('y', (flow ? y + 4 * scale : y - 4).toFixed(1));
+        const bg = g.querySelector('.gp-flow-bg');
+        if (!bg) return;
+        for (const [k, v] of Object.entries({ x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 3 * scale })) bg.setAttribute(k, v.toFixed(1));
     }
 
     function setBox() {
@@ -139,6 +166,9 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         text.textContent = next;
         text.style.fontSize = size;
         edgeW[i] = text.getComputedTextLength();
+        g.querySelector('.gp-flow-bg')?.remove();
+        if (flow) g.insertBefore(el('rect', { class: 'gp-flow-bg' }), text);
+        placeText(i);
     }
 
     function sizeBadgeBg(g) {
@@ -179,15 +209,18 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const boxFor = (i) => {
             const { g, text: t } = edgeEls[i];
             const flow = g.hasAttribute('data-flow');
-            return boxOf(Number(t.getAttribute('x')), Number(t.getAttribute('y')), (edgeW[i] || 0) - (flow ? 4 * pad : 0), flow ? 8 * scale : 9);
+            return boxOf(Number(t.getAttribute('x')), Number(t.getAttribute('y')) - (flow ? 4 * scale : 0), (edgeW[i] || 0) - (flow ? 4 * pad : 0), flow ? 8 * scale : 9);
+        };
+        const show = (i, on) => {
+            for (const e of [edgeEls[i].text, edgeEls[i].g.querySelector('.gp-flow-bg')]) if (e) e.style.visibility = on ? '' : 'hidden';
         };
         const lit = (i) => { const st = edgeEls[i].g.getAttribute('data-state'); return Boolean(st && st !== 'wait'); };
-        for (const i of withText) if (lit(i)) { edgeEls[i].text.style.visibility = ''; boxes.push(boxFor(i)); }
+        for (const i of withText) if (lit(i)) { show(i, true); boxes.push(boxFor(i)); }
         for (const i of withText) {
             if (lit(i)) continue;
             const b = boxFor(i);
             const hidden = clash(b);
-            edgeEls[i].text.style.visibility = hidden ? 'hidden' : '';
+            show(i, !hidden);
             if (!hidden) boxes.push(b);
         }
     }
@@ -259,6 +292,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         const labels = [...new Set(graph.nodes.map((n) => n.label))];
         labeled = drawnEdges.length <= MAX_EDGE_LABELS;
         edgeW = [];
+        mids = [];
         nodeW = [];
         edgeEls = [];
         for (const i of drawnEdges) {
@@ -303,7 +337,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             if (!edgeEls.length && !nodeEls.length) return;
             for (const i of drawnNodes) sizeBadgeBg(nodeEls[i]);
             if (!labeled) return;
-            for (const i of drawnEdges) if (edgeEls[i]?.text) edgeW[i] = edgeEls[i].text.getComputedTextLength();
+            for (const i of drawnEdges) if (edgeEls[i]?.text) { edgeW[i] = edgeEls[i].text.getComputedTextLength(); placeText(i); }
             for (const i of drawnNodes) { const t = nodeEls[i]?.querySelector('.gp-node-text'); if (t) nodeW[i] = t.getComputedTextLength(); }
             placeLabels();
         });
