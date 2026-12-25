@@ -44,6 +44,7 @@ module.exports = defineConfig({
     'graph-clustering-spectral-lpa.spec.cjs',
     'graph-clustering-guide.spec.cjs',
     'graph-clustering-cut.spec.cjs',
+    'graph-clustering-rounds.spec.cjs',
     'constraint-lab.spec.cjs',
     'constraint-lab-lesson.spec.cjs',
     'constraint-lab-modes.spec.cjs',
