@@ -138,7 +138,8 @@ export function drawGraphCanvas(canvas, options) {
         lastRemovedEdge = null,
         disconnectedCommunities = new Set(),
         hoverNode = -1,
-        showLabels = true
+        showLabels = true,
+        cutOverlay = null
     } = options;
 
     const { ctx, width, height } = prepareCanvas(canvas);
@@ -148,7 +149,7 @@ export function drawGraphCanvas(canvas, options) {
     ctx.fillRect(0, 0, width, height);
 
     if (!graph || !graph.n) {
-        return { hasEdgeScores: false, scoredEdges: [], placedEdgeLabels: [] };
+        return { hasEdgeScores: false, scoredEdges: [], placedEdgeLabels: [], cutOverlay: null };
     }
 
     const pad = Math.max(24, Math.min(40, Math.min(width, height) * 0.08));
@@ -198,8 +199,44 @@ export function drawGraphCanvas(canvas, options) {
 
     const m = graph.edges.length / 2;
     const scoredEdgesDrawn = [];
+    const hasCutOverlay = Boolean(cutOverlay && cutOverlay.leftMask && cutOverlay.leftMask.length >= graph.n);
+    const cutEdgesDrawn = [];
 
-    if (hasEdgeScores) {
+    if (hasCutOverlay) {
+        const leftMask = cutOverlay.leftMask;
+
+        // 1. Uncut edges within the same side of the line cut.
+        ctx.save();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = theme.edgeIntra;
+        ctx.beginPath();
+        for (let e = 0; e < m; e++) {
+            const u = graph.edges[e * 2];
+            const v = graph.edges[e * 2 + 1];
+            if (leftMask[u] !== leftMask[v]) continue;
+            ctx.moveTo(coords[u].x, coords[u].y);
+            ctx.lineTo(coords[v].x, coords[v].y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. Cut links crossing between left (A) and right (B).
+        ctx.save();
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = theme.danger;
+        ctx.setLineDash([6, 3]);
+        ctx.beginPath();
+        for (let e = 0; e < m; e++) {
+            const u = graph.edges[e * 2];
+            const v = graph.edges[e * 2 + 1];
+            if (leftMask[u] === leftMask[v]) continue;
+            ctx.moveTo(coords[u].x, coords[u].y);
+            ctx.lineTo(coords[v].x, coords[v].y);
+            cutEdgesDrawn.push([u, v]);
+        }
+        ctx.stroke();
+        ctx.restore();
+    } else if (hasEdgeScores) {
         // 0. Edges already gone before the last removal (score is null).
         ctx.save();
         ctx.lineWidth = 1.0;
@@ -365,13 +402,20 @@ export function drawGraphCanvas(canvas, options) {
     ctx.textBaseline = 'middle';
 
     const nodeBoxes = [];
+    let leftNodeCount = 0;
+    let rightNodeCount = 0;
     for (let i = 0; i < graph.n; i++) {
         const { x, y } = coords[i];
-        const comm = membership ? membership[i] : 0;
+        const sideId = hasCutOverlay ? (cutOverlay.leftMask[i] ? 0 : 1) : null;
+        if (hasCutOverlay) {
+            if (sideId === 0) leftNodeCount++;
+            else rightNodeCount++;
+        }
+        const comm = hasCutOverlay ? sideId : (membership ? membership[i] : 0);
         const fill = getCommunityColor(comm, theme.light);
-        const isFocus = focusNodeSet.has(i);
+        const isFocus = !hasCutOverlay && focusNodeSet.has(i);
         const isHover = i === hoverNode;
-        const isDisconnected = disconnectedCommunities.has(comm);
+        const isDisconnected = !hasCutOverlay && disconnectedCommunities.has(comm);
         const r = isFocus ? baseRadius * 1.18 : isHover ? baseRadius * 1.12 : baseRadius;
 
         nodeBoxes.push({ x1: x - r - 3, y1: y - r - 3, x2: x + r + 3, y2: y + r + 3 });
@@ -387,7 +431,18 @@ export function drawGraphCanvas(canvas, options) {
             ctx.restore();
         }
 
-        if (isFocus) {
+        if (hasCutOverlay && sideId === 1) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, r + 3.2, 0, Math.PI * 2);
+            ctx.strokeStyle = fill;
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([2.5, 2]);
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        if (isFocus || (hasCutOverlay && isHover)) {
             ctx.save();
             ctx.beginPath();
             ctx.arc(x, y, r + 7, 0, Math.PI * 2);
@@ -404,7 +459,7 @@ export function drawGraphCanvas(canvas, options) {
         ctx.fillStyle = fill;
         ctx.fill();
         ctx.lineWidth = isFocus || isHover ? 2.5 : 1.5;
-        ctx.strokeStyle = isFocus ? theme.focus : theme.canvasBg;
+        ctx.strokeStyle = isFocus || (hasCutOverlay && isHover) ? theme.focus : theme.canvasBg;
         ctx.stroke();
 
         if (drawTextLabels) {
@@ -415,6 +470,45 @@ export function drawGraphCanvas(canvas, options) {
             ctx.fillStyle = brightFill ? theme.nodeTextOnFillLight : theme.nodeTextOnFill;
             ctx.fillText(shortLabel, x, y + 0.5);
         }
+    }
+
+    if (hasCutOverlay) {
+        ctx.save();
+        ctx.font = '600 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const ly = 14;
+        let lx = 10;
+        const leftColor = getCommunityColor(0, theme.light);
+        const rightColor = getCommunityColor(1, theme.light);
+
+        ctx.fillStyle = leftColor;
+        ctx.beginPath();
+        ctx.arc(lx + 4, ly, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = theme.textSecondary;
+        ctx.fillText(`Left (${leftNodeCount})`, lx + 12, ly);
+        lx += 12 + ctx.measureText(`Left (${leftNodeCount})`).width + 12;
+
+        ctx.fillStyle = rightColor;
+        ctx.beginPath();
+        ctx.arc(lx + 4, ly, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = theme.textSecondary;
+        ctx.fillText(`Right (${rightNodeCount})`, lx + 12, ly);
+        lx += 12 + ctx.measureText(`Right (${rightNodeCount})`).width + 12;
+
+        ctx.strokeStyle = theme.danger;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 2]);
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + 14, ly);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = theme.textSecondary;
+        ctx.fillText(`Cut (${cutEdgesDrawn.length})`, lx + 18, ly);
+        ctx.restore();
     }
 
     // 5. Collision-free edge betweenness value labels when space permits.
@@ -511,7 +605,16 @@ export function drawGraphCanvas(canvas, options) {
     return {
         hasEdgeScores,
         scoredEdges: scoredEdgesDrawn,
-        placedEdgeLabels
+        placedEdgeLabels,
+        cutOverlay: hasCutOverlay
+            ? {
+                j: cutOverlay.j,
+                leftCount: leftNodeCount,
+                rightCount: rightNodeCount,
+                cutEdgeCount: cutEdgesDrawn.length,
+                cutEdges: cutEdgesDrawn
+            }
+            : null
     };
 }
 
