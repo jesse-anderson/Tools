@@ -299,3 +299,62 @@ test('step-by-step fold clears WCAG AA contrast in both themes and holds layout 
   expect(layout.formulaClipped).toBe(false);
   expect(runtimeErrors).toEqual([]);
 });
+
+test('guide copy and live spectral phase descriptions match the two spectral views and smallest-Laplacian wording', async ({ page, baseURL }) => {
+  await openReady(page, baseURL);
+
+  // Open the step-by-step fold and spectral section so full page copy is visible.
+  await page.locator('#algoStepGuide > summary').click();
+  await page.locator('#guide-spectral > summary').click();
+
+  const bodyText = await page.locator('body').innerText();
+  expect(bodyText.toLowerCase()).not.toContain('top k laplacian');
+  expect(bodyText.toLowerCase()).not.toContain('top k normalized laplacian');
+  expect(bodyText).not.toContain('k-means centroids projected onto eigenvectors 2 and 3');
+  expect(bodyText).not.toContain('The picture of the embedding uses the second and third eigenvectors');
+
+  const spectralCard = page.locator('.gc-guide-card', { hasText: 'Spectral Clustering' });
+  await expect(spectralCard).toContainText('smallest eigenvalues of the normalized Laplacian');
+  await expect(spectralCard).toContainText('average position');
+
+  const spectralSection = page.locator('#guide-spectral');
+  await expect(spectralSection).toContainText('smallest eigenvalues of the normalized Laplacian');
+  await expect(spectralSection).toContainText('unit circle at k = 2');
+  await expect(spectralSection).toContainText('average position');
+
+  // Step through live spectral embed and iterate phases and check phase descriptions and inertia wording.
+  await page.click('#algoSpectral');
+  await waitForIdle(page);
+
+  const phaseTexts = await page.evaluate(() => {
+    const api = window.GraphClustering;
+    const frames = api.getState().trace.frames;
+    const embedIdx = frames.findIndex((f) => f.phase === 'embed');
+    const iterIdx = frames.findIndex((f) => f.phase === 'iterate');
+
+    api.stepTo(embedIdx);
+    const embedExplain = document.getElementById('phaseExplain').textContent;
+
+    api.stepTo(iterIdx);
+    const iterExplain = document.getElementById('phaseExplain').textContent;
+    const iterMetric = document.getElementById('frameMetric').textContent;
+    const iterNote = document.getElementById('frameNote').textContent;
+
+    api.setSpectralView('eigen');
+    const eigenNote = document.getElementById('embeddingViewNote').textContent;
+    const eigenReadout = document.getElementById('embeddingReadout').textContent;
+
+    return { embedExplain, iterExplain, iterMetric, iterNote, eigenNote, eigenReadout };
+  });
+
+  expect(phaseTexts.embedExplain.toLowerCase()).not.toContain('top k');
+  expect(phaseTexts.embedExplain).toContain('smallest-eigenvalue normalized Laplacian');
+  expect(phaseTexts.embedExplain).toContain('D^(-1/2) A D^(-1/2)');
+  expect(phaseTexts.iterExplain).toContain('before the move');
+  expect(phaseTexts.iterMetric).toContain('before centroid move');
+  expect(phaseTexts.iterNote).toContain('before move');
+  expect(phaseTexts.eigenNote).toContain('k-means did not use this picture');
+  expect(phaseTexts.eigenNote).toContain('average');
+  expect(phaseTexts.eigenReadout).toContain('average');
+  expect(phaseTexts.eigenReadout).not.toContain('centroids');
+});

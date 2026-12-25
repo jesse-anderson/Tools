@@ -3,7 +3,7 @@
 // Reference modularity and partition values are anchored against networkx girvan_newman
 // and closed-form invariants rather than read back from the engine.
 const { test, expect } = require('@playwright/test');
-const { expectPageToLoadCleanly } = require('./helpers.cjs');
+const { expectPageToLoadCleanly, expectContrastAA } = require('./helpers.cjs');
 
 const PAGE = '/tools/graph-clustering.html';
 
@@ -431,4 +431,243 @@ test('Girvan-Newman teaching copy is accurate, theme switch redraws dendrogram, 
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth
   );
   expect(overflow).toBeLessThanOrEqual(1);
+});
+
+// Plain Brandes (2001) unweighted undirected edge betweenness, independent of WASM and UI.
+function plainBrandesEdgeBetweenness(n, edgePairs) {
+  const adj = Array.from({ length: n }, () => []);
+  const scores = new Map();
+  const keyOf = (u, v) => `${Math.min(u, v)}:${Math.max(u, v)}`;
+  for (const [u, v] of edgePairs) {
+    adj[u].push(v);
+    adj[v].push(u);
+    scores.set(keyOf(u, v), 0);
+  }
+
+  for (let s = 0; s < n; s++) {
+    const stack = [];
+    const pred = Array.from({ length: n }, () => []);
+    const sigma = new Float64Array(n);
+    const dist = new Int32Array(n).fill(-1);
+    sigma[s] = 1;
+    dist[s] = 0;
+    const queue = [s];
+    for (let head = 0; head < queue.length; head++) {
+      const v = queue[head];
+      stack.push(v);
+      for (const w of adj[v]) {
+        if (dist[w] < 0) {
+          queue.push(w);
+          dist[w] = dist[v] + 1;
+        }
+        if (dist[w] === dist[v] + 1) {
+          sigma[w] += sigma[v];
+          pred[w].push(v);
+        }
+      }
+    }
+    const delta = new Float64Array(n);
+    while (stack.length > 0) {
+      const w = stack.pop();
+      for (const v of pred[w]) {
+        const contrib = (sigma[v] / sigma[w]) * (1 + delta[w]);
+        const k = keyOf(v, w);
+        scores.set(k, scores.get(k) + contrib);
+        delta[v] += contrib;
+      }
+    }
+  }
+  for (const [k, val] of scores.entries()) {
+    scores.set(k, val / 2);
+  }
+  return scores;
+}
+
+test('Girvan-Newman betweenness table matches independent Brandes, reports cycle ties and none on tie-free graphs, marks coarse steps, and clears AA contrast at 390 px', async ({ page, baseURL }) => {
+  await openReady(page, baseURL);
+
+  // 1. Cycle C6 (6 edges, all tied at 4.5 on step 1; step 2 is path P6 with unique max 9.0 at (3, 4)).
+  const c6Pairs = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]];
+  await page.selectOption('#sampleSelect', 'custom');
+  await page.fill('#edgeListInput', c6Pairs.map(([u, v]) => `${u},${v}`).join('\n'));
+  await page.click('#applyCustomBtn');
+  await page.evaluate(() => {
+    window.GraphClustering.setParams({ algorithm: 'girvan_newman', granularity: 1 });
+  });
+  await waitForIdle(page);
+
+  // Step 1: all 6 edges tied at 4.50, engine removes first in edge order (0, 1).
+  await page.evaluate(() => { window.GraphClustering.stepTo(1); });
+  await expect(page.locator('#gnTieNotice')).toBeVisible();
+  await expect(page.locator('#gnTieNotice')).toContainText('6 edges tied');
+  await expect(page.locator('#gnTieNotice')).toContainText('first in edge order');
+  await expect(page.locator('#gnCoarseNotice')).toBeHidden();
+
+  await page.locator('#gnBetweennessSummary').click();
+  await expect(page.locator('#gnBetweennessFold')).toHaveAttribute('open', '');
+
+  const step1Brandes = plainBrandesEdgeBetweenness(6, c6Pairs);
+  const step1Ui = await page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('#gnBetweennessBody tr')).map((tr) => ({
+      u: Number(tr.dataset.u),
+      v: Number(tr.dataset.v),
+      score: Number(tr.dataset.score),
+      removed: tr.dataset.removed === 'true',
+      tied: tr.dataset.tied === 'true',
+      text: tr.innerText
+    }));
+    const render = window.GraphClustering.getState().graphRender;
+    // Check pairwise overlap of placed edge labels.
+    let overlaps = 0;
+    const labels = render?.placedEdgeLabels || [];
+    for (let i = 0; i < labels.length; i++) {
+      for (let j = i + 1; j < labels.length; j++) {
+        const a = labels[i], b = labels[j];
+        if (!(a.x2 <= b.x1 || a.x1 >= b.x2 || a.y2 <= b.y1 || a.y1 >= b.y2)) overlaps++;
+      }
+    }
+    return { rows, scoredCount: render?.scoredEdges?.length || 0, labelCount: labels.length, overlaps };
+  });
+
+  expect(step1Ui.rows.length).toBe(6);
+  expect(step1Ui.scoredCount).toBe(6);
+  expect(step1Ui.labelCount).toBeGreaterThan(0);
+  expect(step1Ui.overlaps).toBe(0);
+  expect(step1Ui.rows[0].removed).toBe(true);
+  expect(step1Ui.rows[0].u).toBe(0);
+  expect(step1Ui.rows[0].v).toBe(1);
+  expect(step1Ui.rows.filter((r) => r.removed).length).toBe(1);
+  for (const r of step1Ui.rows) {
+    const key = `${Math.min(r.u, r.v)}:${Math.max(r.u, r.v)}`;
+    expect(r.score).toBeCloseTo(step1Brandes.get(key), 6);
+    expect(r.tied).toBe(true);
+  }
+
+  // Step 2: after (0, 1) is gone, remaining 5 edges form P6 with unique max 9.0 on (3, 4), no tie.
+  await page.evaluate(() => { window.GraphClustering.stepTo(2); });
+  await expect(page.locator('#gnTieNotice')).toBeHidden();
+  await expect(page.locator('#gnCoarseNotice')).toBeHidden();
+
+  const p6Pairs = c6Pairs.filter(([u, v]) => !(u === 0 && v === 1));
+  const step2Brandes = plainBrandesEdgeBetweenness(6, p6Pairs);
+  const step2Ui = await page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('#gnBetweennessBody tr')).map((tr) => ({
+      u: Number(tr.dataset.u),
+      v: Number(tr.dataset.v),
+      score: Number(tr.dataset.score),
+      removed: tr.dataset.removed === 'true',
+      tied: tr.dataset.tied === 'true'
+    }));
+    const render = window.GraphClustering.getState().graphRender;
+    return { rows, scoredEdges: render?.scoredEdges || [] };
+  });
+
+  expect(step2Ui.rows.length).toBe(5);
+  expect(step2Ui.rows[0]).toMatchObject({ u: 3, v: 4, removed: true, tied: false });
+  for (let i = 0; i < step2Ui.rows.length; i++) {
+    const r = step2Ui.rows[i];
+    const key = `${Math.min(r.u, r.v)}:${Math.max(r.u, r.v)}`;
+    expect(r.score).toBeCloseTo(step2Brandes.get(key), 6);
+    if (i > 0) expect(r.score).toBeLessThanOrEqual(step2Ui.rows[i - 1].score + 1e-9);
+  }
+  const widthOf = (u, v) => step2Ui.scoredEdges.find((e) => e.u === u && e.v === v)?.width;
+  expect(widthOf(3, 4)).toBeGreaterThan(widthOf(2, 3));
+  expect(widthOf(2, 3)).toBeGreaterThan(widthOf(1, 2));
+
+  // Coarse step on C6: step 1 covers 2 removals and says scores are those behind the last removal.
+  await page.evaluate(() => {
+    window.GraphClustering.setParams({ algorithm: 'girvan_newman', granularity: 0 });
+  });
+  await waitForIdle(page);
+  await page.evaluate(() => { window.GraphClustering.stepTo(1); });
+  await expect(page.locator('#gnCoarseNotice')).toBeVisible();
+  await expect(page.locator('#gnCoarseNotice')).toContainText('2 edge removals');
+  await expect(page.locator('#gnCoarseNotice')).toContainText('last removal');
+  await expect(page.locator('#gnTieNotice')).toBeHidden();
+
+  const coarseRows = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#gnBetweennessBody tr')).map((tr) => ({
+      u: Number(tr.dataset.u),
+      v: Number(tr.dataset.v),
+      score: Number(tr.dataset.score),
+      removed: tr.dataset.removed === 'true'
+    }))
+  );
+  expect(coarseRows.length).toBe(5);
+  expect(coarseRows[0]).toMatchObject({ u: 3, v: 4, removed: true });
+  for (const r of coarseRows) {
+    const key = `${Math.min(r.u, r.v)}:${Math.max(r.u, r.v)}`;
+    expect(r.score).toBeCloseTo(step2Brandes.get(key), 6);
+  }
+
+  // Contrast check in both themes with coarse notice + open table, and tie notice on fine step 1.
+  await expectContrastAA(page, '#gnCoarseNotice, #gnBetweennessSummary, #gnBetweennessMeta, #gnBetweennessTable th, #gnBetweennessTable td, .gc-edge-badge');
+
+  await page.evaluate(() => {
+    window.GraphClustering.setParams({ algorithm: 'girvan_newman', granularity: 1 });
+  });
+  await waitForIdle(page);
+  await page.evaluate(() => { window.GraphClustering.stepTo(1); });
+  await expectContrastAA(page, '#gnTieNotice, #gnBetweennessTable td, .gc-edge-badge');
+
+  // 390 px responsive layout check with tie notice and open betweenness table.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const layout390 = await page.evaluate(() => {
+    const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+    const fold = document.getElementById('gnBetweennessFold').getBoundingClientRect();
+    const tie = document.getElementById('gnTieNotice').getBoundingClientRect();
+    return {
+      overflow,
+      clientWidth: document.documentElement.clientWidth,
+      foldFits: fold.right <= document.documentElement.clientWidth + 1,
+      tieFits: tie.right <= document.documentElement.clientWidth + 1
+    };
+  });
+  expect(layout390.overflow).toBeLessThanOrEqual(1);
+  expect(layout390.foldFits).toBe(true);
+  expect(layout390.tieFits).toBe(true);
+
+  // 2. Tie-free graph: K4 (0..3) + leaf 0-7 bridged via unique cut-edge 3-4 to K3 (4..6).
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const bridgePairs = [
+    [0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3],
+    [0, 7],
+    [3, 4],
+    [4, 5], [4, 6], [5, 6]
+  ];
+  await page.fill('#edgeListInput', bridgePairs.map(([u, v]) => `${u},${v}`).join('\n'));
+  await page.click('#applyCustomBtn');
+  await page.evaluate(() => {
+    window.GraphClustering.setParams({ algorithm: 'girvan_newman', granularity: 1 });
+  });
+  await waitForIdle(page);
+
+  await page.evaluate(() => { window.GraphClustering.stepTo(1); });
+  await expect(page.locator('#gnTieNotice')).toBeHidden();
+  await expect(page.locator('#gnCoarseNotice')).toBeHidden();
+
+  // Map custom node labels ("0".."7") to internal IDs assigned by parseEdgeList in appearance order.
+  const bridgeCheck = await page.evaluate(() => {
+    const st = window.GraphClustering.getState();
+    const labels = st.graph.labels;
+    const rows = Array.from(document.querySelectorAll('#gnBetweennessBody tr')).map((tr) => ({
+      lu: Number(labels[Number(tr.dataset.u)]),
+      lv: Number(labels[Number(tr.dataset.v)]),
+      score: Number(tr.dataset.score),
+      removed: tr.dataset.removed === 'true',
+      tied: tr.dataset.tied === 'true'
+    }));
+    return rows;
+  });
+  const bridgeBrandes = plainBrandesEdgeBetweenness(8, bridgePairs);
+  expect(bridgeCheck.length).toBe(bridgePairs.length);
+  expect(bridgeCheck[0].removed).toBe(true);
+  expect(bridgeCheck[0].tied).toBe(false);
+  expect([Math.min(bridgeCheck[0].lu, bridgeCheck[0].lv), Math.max(bridgeCheck[0].lu, bridgeCheck[0].lv)]).toEqual([3, 4]);
+  expect(bridgeCheck[0].score).toBeCloseTo(15.0, 6);
+  for (const r of bridgeCheck) {
+    const key = `${Math.min(r.lu, r.lv)}:${Math.max(r.lu, r.lv)}`;
+    expect(r.score).toBeCloseTo(bridgeBrandes.get(key), 6);
+    expect(r.tied).toBe(false);
+  }
 });
