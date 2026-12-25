@@ -876,8 +876,8 @@ test('s-t cut residual search steps match independent replay across karate, wate
 
   // Omitted link list and early stop during search.
   expect(check.omittedFirstText).toContain('No more flow fits');
-  expect(check.omittedFirstText).toContain('omitted from the trace');
-  expect(check.omittedSecondText).toContain('omitted from the trace');
+  expect(check.omittedFirstText).toContain('its size limit');
+  expect(check.omittedSecondText).toContain('its size limit');
   expect(check.earlyStopCutNotice).toBe(true);
   expect(check.earlyStopText).toContain('trace limit');
   expect(check.earlyStopHasCutScore).toBe(false);

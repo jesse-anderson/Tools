@@ -78,8 +78,8 @@ export function buildCutSearchStep(step, reachedSoFar, { who, labels, flowLegend
     let text;
     if (omitted) {
         text = isFirst
-            ? `No more flow fits, so search from ${nodeName} along every link that still has room; whatever is reached is the source side. Its link list was omitted from the trace because this node has too many links.`
-            : `Search from ${nodeName}: its link list was omitted from the trace because this node has too many links.`;
+            ? `No more flow fits, so search from ${nodeName} along every link that still has room; whatever is reached is the source side. Its links are not listed, because the recording reached its size limit.`
+            : `Search from ${nodeName}: its links are not listed, because the recording reached its size limit.`;
     } else {
         const parts = [];
         const reachedLabels = reached.map((l) => (
