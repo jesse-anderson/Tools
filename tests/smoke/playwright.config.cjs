@@ -34,6 +34,7 @@ module.exports = defineConfig({
     'lamport-timestamps.spec.cjs',
     'graph-playground.spec.cjs',
     'graph-playground-algo.spec.cjs',
+    'graph-playground-cuts.spec.cjs',
     'graph-playground-tools.spec.cjs',
     'graph-playground-import.spec.cjs',
     'graph-playground-samples.spec.cjs',
