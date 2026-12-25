@@ -6,7 +6,8 @@ import {
     scorePartitionCut,
     buildLineCutModel,
     compareCutWithKmeans,
-    formatKmeansDiffNote
+    formatKmeansDiffNote,
+    formatZeroNodesNote
 } from './cut-line.js';
 
 const LINE_PAD = { left: 22, right: 22, top: 24, bottom: 38 };
@@ -372,7 +373,7 @@ export function drawCutLineCanvas(canvas, options) {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const cutTag = cut.spansZero ? 'cut = 0' : `cut j=${safeJ}`;
+    const cutTag = cut.spansZero ? 'cut = 0' : `cut ${safeJ}`;
     ctx.font = '700 10px "JetBrains Mono", monospace';
     const tagW = ctx.measureText(cutTag).width;
     const clampedTagX = Math.max(plot.x + 48, Math.min(plot.x + plot.w - 58, cutScreenX));
@@ -642,9 +643,9 @@ export function drawCutSweepChart(canvas, options) {
 
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    ctx.fillText('j = 1', plot.x, plot.y + plot.h + 6);
+    ctx.fillText('cut 1', plot.x, plot.y + plot.h + 6);
     ctx.textAlign = 'right';
-    ctx.fillText(`j = ${count}`, plot.x + plot.w, plot.y + plot.h + 6);
+    ctx.fillText(`cut ${count}`, plot.x + plot.w, plot.y + plot.h + 6);
 
     ctx.textBaseline = 'bottom';
     ctx.textAlign = 'left';
@@ -707,7 +708,7 @@ export function createCutLineController(hooks) {
         const pos = model.positions[hoverNode];
         const side = model.rank[hoverNode] < currentJ ? 'left (A)' : 'right (B)';
         const km = kmeansMembership ? kmeansMembership[hoverNode] : 0;
-        dom.cutLineReadout.textContent = `Node ${label} (id ${hoverNode}) | pos = ${pos.toFixed(4)} | cut side: ${side} | k-means group ${km}`;
+        dom.cutLineReadout.textContent = `Node ${label} | position ${pos.toFixed(4)} | cut side: ${side} | k-means group ${km}`;
     }
 
     function render(ctx) {
@@ -771,21 +772,28 @@ export function createCutLineController(hooks) {
         if (dom.lineActiveBody) dom.lineActiveBody.hidden = false;
 
         if (dom.embeddingMeta) {
-            dom.embeddingMeta.textContent = 'k = 2 | Line (v2 / sqrt(degree))';
+            dom.embeddingMeta.textContent = 'k = 2 | Line';
         }
         if (dom.embeddingViewNote) {
+            const anchorLabel = graph.labels[model.anchorNode] ?? String(model.anchorNode);
             dom.embeddingViewNote.hidden = false;
-            dom.embeddingViewNote.textContent = `Horizontal position is v2 / sqrt(degree), flipped so node 0 is negative. Vertical spread only separates overlapping nodes and means nothing. Node color is the k-means group. ${formatKmeansDiffNote(diff)}`;
+            dom.embeddingViewNote.textContent = `Horizontal position is the second eigenvector divided by the square root of the degree, flipped so node ${anchorLabel} is negative. Vertical spread only separates overlapping nodes and means nothing. Node color is the k-means group. ${formatKmeansDiffNote(diff)}`;
         }
         if (dom.lineDegenerateNote) {
             dom.lineDegenerateNote.hidden = !model.degenerateSecond;
             dom.lineDegenerateNote.textContent = model.degenerateNote;
+        }
+        if (dom.lineZeroNote) {
+            const zeroNote = formatZeroNodesNote(model.zeroNodes, graph.labels);
+            dom.lineZeroNote.hidden = !zeroNote;
+            dom.lineZeroNote.textContent = zeroNote;
         }
 
         if (dom.cutSlider) {
             dom.cutSlider.min = '1';
             dom.cutSlider.max = String(model.cuts.length);
             dom.cutSlider.value = String(currentJ);
+            dom.cutSlider.setAttribute('aria-valuetext', `Cut ${currentJ} of ${model.cuts.length}`);
             dom.cutSlider.disabled = model.cuts.length <= 1;
         }
         if (dom.cutAtZeroBtn) {
@@ -803,7 +811,7 @@ export function createCutLineController(hooks) {
             const ncutExpr = cut.ncut === null
                 ? 'Normalized cut is undefined'
                 : `${cut.cutLinks}/${cut.volumeA} + ${cut.cutLinks}/${cut.volumeB} = ${cut.ncut.toFixed(4)}`;
-            dom.cutSweepReadout.textContent = `Cut j = ${currentJ} / ${model.cuts.length}${tagText} | Links cut: ${cut.cutLinks} | Volumes: ${cut.volumeA} and ${cut.volumeB} | ${ncutExpr}`;
+            dom.cutSweepReadout.textContent = `Cut ${currentJ} of ${model.cuts.length}${tagText} | Links cut: ${cut.cutLinks} | Volumes: ${cut.volumeA} and ${cut.volumeB} | ${ncutExpr}`;
         }
 
         if (dom.cutTieNotice) {
