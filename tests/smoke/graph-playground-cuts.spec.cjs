@@ -1012,3 +1012,406 @@ test('search steps work by keyboard, Play, saved SVG, guide copy, and contrast o
 
   expect(problems).toEqual([]);
 });
+
+test('small cut samples match small-graphs.js, verify every starter notice, and match page sample counts', async ({ page }) => {
+  const problems = await open(page);
+
+  // Page disclaimer and license comment counts must match SAMPLES exactly.
+  const html = fs.readFileSync(path.join(ROOT, 'tools', 'graph-playground.html'), 'utf8');
+  const disclaimerText = await page.locator('p.disclaimer').first().textContent();
+  const countWords = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+  const totalMatch = disclaimerText.match(/The (\w+) samples are for learning, and (\w+) are invented:/);
+  const pubMatch = disclaimerText.match(/The other (\w+) \(([^)]+)\) come from published data/);
+  expect(totalMatch, 'disclaimer total and invented counts').not.toBeNull();
+  expect(pubMatch, 'disclaimer published count').not.toBeNull();
+
+  const totalCount = countWords[totalMatch[1].toLowerCase()];
+  const inventedCount = countWords[totalMatch[2].toLowerCase()];
+  const publishedCount = countWords[pubMatch[1].toLowerCase()];
+  expect(inventedCount + publishedCount).toBe(totalCount);
+  expect(pubMatch[2]).toContain("Zachary's karate club");
+  expect(disclaimerText).toContain('the toy graph');
+  expect(disclaimerText).toContain('the two weighted triangles');
+  expect(disclaimerText).toContain('the office');
+  expect(html).toContain('a toy graph, two weighted triangles, an office');
+
+  const check = await page.evaluate(async () => {
+    const sg = await import('/js/algo_viz_common/small-graphs.js');
+    const { SAMPLES, engine } = window.GraphPlayground;
+    const byId = (id) => SAMPLES.find((s) => s.id === id);
+
+    async function inspectSample(id, expectedNodes, expectedLinks, expectedLabel, expectedType, weighted = false) {
+      const s = byId(id);
+      await engine.load(s.graph);
+      const rowsByTitle = {};
+      for (const q of s.queries) {
+        const r = await engine.query(q.text);
+        const sql = await engine.sql(q.text);
+        rowsByTitle[q.title] = { rows: r.rows, notice: q.notice, error: r.error ?? null, hasSql: Boolean(sql.sql) };
+      }
+      const names = s.graph.nodes.map((n) => n.props.name);
+      const edgeTuples = s.graph.edges.map((e) => [names[e.from], names[e.to], ...(weighted ? [e.props.capacity] : [])]);
+      return {
+        name: s.name,
+        about: s.about,
+        hasPlaces: Array.isArray(s.places) && s.places.length === s.graph.nodes.length,
+        namesMatch: JSON.stringify(names) === JSON.stringify(expectedNodes),
+        labelsMatch: s.graph.nodes.every((n) => n.label === expectedLabel),
+        typesMatch: s.graph.edges.every((e) => e.type === expectedType),
+        orderAndWeightsMatch: JSON.stringify(edgeTuples) === JSON.stringify(expectedLinks),
+        noEdgeProps: s.graph.edges.every((e) => Object.keys(e.props ?? {}).length === 0),
+        teams: id === 'office' ? Object.fromEntries(s.graph.nodes.map((n) => [n.props.name, n.props.team])) : null,
+        queryCount: s.queries.length,
+        rowsByTitle
+      };
+    }
+
+    return {
+      sampleCount: SAMPLES.length,
+      firstId: SAMPLES[0].id,
+      sampleIds: SAMPLES.map((s) => s.id),
+      toy: await inspectSample('toy', sg.TOY_NODES, sg.TOY_LINKS, 'Node', 'LINK', false),
+      office: await inspectSample('office', sg.OFFICE_NODES, sg.OFFICE_LINKS, 'Person', 'KNOWS', false),
+      triangles: await inspectSample('triangles', sg.TRIANGLE_NODES, sg.TRIANGLE_LINKS, 'Node', 'LINK', true)
+    };
+  });
+
+  // First sample stays first; page counts match SAMPLES.
+  expect(check.firstId).toBe('social');
+  expect(check.sampleCount).toBe(totalCount);
+  expect(await page.locator('#sample optgroup[label="Samples"] option')).toHaveCount(check.sampleCount);
+
+  // Toy graph structure and starter query notices.
+  expect(check.toy.name).toBe('Toy graph');
+  expect(check.toy.about.toLowerCase()).toContain('made-up');
+  expect(check.toy.about.toLowerCase()).toContain('direction carries no meaning');
+  expect(check.toy.hasPlaces).toBe(true);
+  expect(check.toy.namesMatch).toBe(true);
+  expect(check.toy.labelsMatch).toBe(true);
+  expect(check.toy.typesMatch).toBe(true);
+  expect(check.toy.orderAndWeightsMatch).toBe(true);
+  expect(check.toy.noEdgeProps).toBe(true);
+  expect(check.toy.queryCount).toBeGreaterThanOrEqual(3);
+  expect(check.toy.queryCount).toBeLessThanOrEqual(5);
+  for (const [title, entry] of Object.entries(check.toy.rowsByTitle)) {
+    expect(entry.error, `toy: ${title}`).toBeNull();
+    expect(entry.hasSql, `toy SQL: ${title}`).toBe(true);
+  }
+  expect(check.toy.rowsByTitle['Links per node'].rows.slice(0, 3)).toEqual([['C', 3], ['D', 3], ['F', 3]]);
+  expect(check.toy.rowsByTitle['Links per node'].rows.at(-1)).toEqual(['G', 1]);
+  expect(check.toy.rowsByTitle['The two triangles'].rows).toEqual([['A', 'B', 'C'], ['D', 'E', 'F']]);
+  expect(check.toy.rowsByTitle['Four-hop path from A to G'].rows).toEqual([['A', 'C', 'D', 'F', 'G']]);
+  expect(check.toy.rowsByTitle['Four-hop path from A to G'].notice).toContain('shows C-D');
+  expect(check.toy.rowsByTitle['Four-hop path from A to G'].notice).toContain('shows F-G');
+  expect(check.toy.rowsByTitle['Four-hop path from A to G'].notice).toContain('neither is the only smallest cut');
+  expect(check.toy.rowsByTitle['Who connects to G'].rows).toEqual([['G', 'F']]);
+  expect(check.toy.rowsByTitle['Who connects to G'].notice).toContain('ties C-D');
+
+  // Office structure, teams, and starter query notices.
+  expect(check.office.name).toBe('Office');
+  expect(check.office.about.toLowerCase()).toContain('made-up');
+  expect(check.office.about.toLowerCase()).toContain('direction carries no meaning');
+  expect(check.office.hasPlaces).toBe(true);
+  expect(check.office.namesMatch).toBe(true);
+  expect(check.office.labelsMatch).toBe(true);
+  expect(check.office.typesMatch).toBe(true);
+  expect(check.office.orderAndWeightsMatch).toBe(true);
+  expect(check.office.noEdgeProps).toBe(true);
+  for (const s of ['S1', 'S2', 'S3', 'S4', 'S5', 'S6']) expect(check.office.teams[s]).toBe('Sales');
+  for (const e of ['E1', 'E2', 'E3', 'E4', 'E5', 'E6']) expect(check.office.teams[e]).toBe('Engineering');
+  for (const n of ['N1', 'N2', 'N3']) expect(check.office.teams[n]).toBe('Night crew');
+  expect(check.office.teams.New).toBe('New hire');
+  expect(check.office.queryCount).toBeGreaterThanOrEqual(3);
+  expect(check.office.queryCount).toBeLessThanOrEqual(5);
+  for (const [title, entry] of Object.entries(check.office.rowsByTitle)) {
+    expect(entry.error, `office: ${title}`).toBeNull();
+    expect(entry.hasSql, `office SQL: ${title}`).toBe(true);
+  }
+  expect(check.office.rowsByTitle['People per team'].rows).toEqual([
+    ['Engineering', 6], ['Sales', 6], ['Night crew', 3], ['New hire', 1]
+  ]);
+  const crossRows = check.office.rowsByTitle['Links across teams'].rows;
+  expect(crossRows).toHaveLength(6);
+  expect(crossRows.filter((r) => r[1] === 'Engineering' && r[3] === 'Sales')).toHaveLength(3);
+  expect(crossRows.filter((r) => r[1] === 'Night crew' && r[3] === 'Sales')).toHaveLength(2);
+  expect(crossRows.filter((r) => r[1] === 'Engineering' && r[3] === 'New hire')).toHaveLength(1);
+  expect(check.office.rowsByTitle['Least connected people'].rows[0]).toEqual(['New', 'New hire', 1]);
+  expect(check.office.rowsByTitle['Least connected people'].rows.slice(1).every((r) => r[2] >= 2)).toBe(true);
+  const topRows = check.office.rowsByTitle['Most connected people'].rows;
+  expect(topRows[0]).toEqual(['E1', 'Engineering', 6]);
+  expect(topRows.slice(1)).toHaveLength(6);
+  expect(topRows.slice(1).every((r) => r[2] === 5)).toBe(true);
+  expect(topRows.slice(1).filter((r) => r[1] === 'Engineering')).toHaveLength(2);
+  expect(topRows.slice(1).filter((r) => r[1] === 'Sales')).toHaveLength(4);
+
+  // Two weighted triangles structure and starter query notices.
+  expect(check.triangles.name).toBe('Two weighted triangles');
+  expect(check.triangles.about.toLowerCase()).toContain('made-up');
+  expect(check.triangles.about.toLowerCase()).toContain('direction carries no meaning');
+  expect(check.triangles.hasPlaces).toBe(true);
+  expect(check.triangles.namesMatch).toBe(true);
+  expect(check.triangles.labelsMatch).toBe(true);
+  expect(check.triangles.typesMatch).toBe(true);
+  expect(check.triangles.orderAndWeightsMatch).toBe(true);
+  expect(check.triangles.queryCount).toBeGreaterThanOrEqual(3);
+  expect(check.triangles.queryCount).toBeLessThanOrEqual(5);
+  for (const [title, entry] of Object.entries(check.triangles.rowsByTitle)) {
+    expect(entry.error, `triangles: ${title}`).toBeNull();
+    expect(entry.hasSql, `triangles SQL: ${title}`).toBe(true);
+  }
+  expect(check.triangles.rowsByTitle['Weak bridges between the triangles'].rows).toEqual([
+    ['B', 'E', 1], ['C', 'D', 1]
+  ]);
+  expect(check.triangles.rowsByTitle['Strong links inside the triangles'].rows).toHaveLength(6);
+  expect(check.triangles.rowsByTitle['Total capacity at each node'].rows.slice(0, 2)).toEqual([
+    ['A', 2, 6], ['F', 2, 6]
+  ]);
+  expect(check.triangles.rowsByTitle['Total capacity at each node'].rows.slice(2).every((r) => r[2] === 7)).toBe(true);
+  expect(check.triangles.rowsByTitle['Every link by capacity'].rows).toHaveLength(8);
+  expect(check.triangles.rowsByTitle['Every link by capacity'].rows.slice(0, 2).every((r) => r[2] === 1)).toBe(true);
+  expect(check.triangles.rowsByTitle['Every link by capacity'].rows.slice(2).every((r) => r[2] === 3)).toBe(true);
+
+  expect(problems).toEqual([]);
+});
+
+test('small sample presets apply on fresh open and after switching from another sample, and match expected cut numbers on the page', async ({ page }) => {
+  const problems = await open(page);
+
+  async function assertToyPreset() {
+    await expect(page.locator('#algoPick')).toHaveValue('gds.minCut.st.stream');
+    await expect(page.locator('#algoSource')).toHaveValue('0');
+    await expect(page.locator('#algoTarget')).toHaveValue('6');
+    await expect(page.locator('#algoOrient')).toHaveValue('UNDIRECTED');
+    await expect(page.locator('#algoUnitWeight')).toBeChecked();
+    await expect(page.locator('#algoTargetHint')).toBeHidden();
+    await expect(page.locator('#algoRun')).toBeEnabled();
+    await expect(page.locator('#algoCypher')).toContainText("orientation: 'UNDIRECTED'");
+    await expect(page.locator('#algoCypher')).toContainText('assumeUnitWeight: true');
+    await expect(page.locator('#algoCypher')).toContainText('sourceNode: 0');
+    await expect(page.locator('#algoCypher')).toContainText('targetNode: 6');
+  }
+
+  async function assertOfficePreset() {
+    await expect(page.locator('#algoPick')).toHaveValue('gds.minCut.stoerWagner.stream');
+    await expect(page.locator('#algoOrient')).toHaveValue('UNDIRECTED');
+    await expect(page.locator('#algoUnitWeight')).toBeChecked();
+    await expect(page.locator('#algoRun')).toBeEnabled();
+    await expect(page.locator('#algoCypher')).toContainText("orientation: 'UNDIRECTED'");
+    await expect(page.locator('#algoCypher')).toContainText('assumeUnitWeight: true');
+  }
+
+  async function assertTrianglesPreset() {
+    await expect(page.locator('#algoPick')).toHaveValue('gds.minCut.stoerWagner.stream');
+    await expect(page.locator('#algoOrient')).toHaveValue('UNDIRECTED');
+    await expect(page.locator('#algoUnitWeight')).not.toBeChecked();
+    await expect(page.locator('#algoWeightProp')).toHaveValue('capacity');
+    await expect(page.locator('#algoRun')).toBeEnabled();
+    await expect(page.locator('#algoCypher')).toContainText("orientation: 'UNDIRECTED'");
+    await expect(page.locator('#algoCypher')).toContainText("relationshipWeightProperty: 'capacity'");
+  }
+
+  async function readCurrentCut() {
+    return page.evaluate(async () => {
+      const { engine, current, scoreAlgoCut } = window.GraphPlayground;
+      const g = current().graph;
+      const r = await engine.query(document.querySelector('#query').value);
+      const cut = r.trace.steps.find((s) => s.kind === 'cut');
+      const names = (arr) => arr.map((i) => g.nodes[i].props.name);
+      return {
+        edges: g.edges,
+        sideA: cut.sideA,
+        sideB: cut.sideB,
+        sideANames: names(cut.sideA),
+        sideBNames: names(cut.sideB),
+        cutValue: cut.cutValue,
+        cutEdgeNames: cut.cutEdges.map((i) => `${g.nodes[g.edges[i].from].props.name}-${g.nodes[g.edges[i].to].props.name}`),
+        moduleScore: scoreAlgoCut(r, g)
+      };
+    });
+  }
+
+  // 1. Fresh opens from Watch the query tab for each of the three samples.
+  await page.selectOption('#sample', 'toy');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await assertToyPreset();
+
+  await page.click('#modeSteps');
+  await page.selectOption('#sample', 'office');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await assertOfficePreset();
+
+  await page.click('#modeSteps');
+  await page.selectOption('#sample', 'triangles');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await assertTrianglesPreset();
+
+  // 2. Coming from another sample while staying in the Algorithms tab (including non-preset water).
+  await page.selectOption('#sample', 'water');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await expect(page.locator('#algoOrient')).toHaveValue('NATURAL');
+
+  // water -> toy: press ONLY Run, verify C-D cut (A, B, C; volumes 7 and 9; 0.253968 -> 0.2540).
+  await page.selectOption('#sample', 'toy');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await assertToyPreset();
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const toySt = await readCurrentCut();
+  const toyStExp = independentCutScore(toySt.edges, toySt.sideA, toySt.sideB);
+  expect(toySt.cutValue).toBe(1);
+  expect(toySt.cutEdgeNames).toEqual(['C-D']);
+  expect(toySt.sideANames).toEqual(['A', 'B', 'C']);
+  expect(toyStExp.cutLinks).toBe(1);
+  expect(toyStExp.volumeA).toBe(7);
+  expect(toyStExp.volumeB).toBe(9);
+  expect(toyStExp.ncut).toBeCloseTo(0.253968, 6);
+  for (const loc of [page.locator('#algoCutScore'), page.locator('#stepCutScore')]) {
+    await expect(loc).toBeVisible();
+    await expect(loc).toContainText('Links cut: 1');
+    await expect(loc).toContainText('Source side 7, Target side 9');
+    await expect(loc).toContainText('1/7 + 1/9 = 0.2540');
+  }
+
+  // Toy reversed s-t (G -> A) and global min cut (Stoer-Wagner) both show the tied F-G cut (G alone; 1 and 15; 1.066667 -> 1.0667).
+  await page.selectOption('#algoSource', '6');
+  await page.selectOption('#algoTarget', '0');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const toyRev = await readCurrentCut();
+  const toyRevExp = independentCutScore(toyRev.edges, toyRev.sideA, toyRev.sideB);
+  expect(toyRev.cutEdgeNames).toEqual(['F-G']);
+  expect(toyRev.sideANames).toEqual(['G']);
+  expect(toyRevExp.volumeA).toBe(1);
+  expect(toyRevExp.volumeB).toBe(15);
+  expect(toyRevExp.ncut).toBeCloseTo(1.066667, 6);
+  await expect(page.locator('#algoCutScore')).toContainText('1/1 + 1/15 = 1.0667');
+
+  await page.selectOption('#algoPick', 'gds.minCut.stoerWagner.stream');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const toySw = await readCurrentCut();
+  const toySwExp = independentCutScore(toySw.edges, toySw.sideA, toySw.sideB);
+  expect(toySw.cutEdgeNames).toEqual(['F-G']);
+  expect(toySw.sideANames).toEqual(['G']);
+  expect(toySwExp.volumeA).toBe(1);
+  expect(toySwExp.volumeB).toBe(15);
+  expect(toySwExp.ncut).toBeCloseTo(1.066667, 6);
+  await expect(page.locator('#algoCutScore')).toContainText('1/1 + 1/15 = 1.0667');
+  await expect(page.locator('#stepCutScore')).toContainText('1/1 + 1/15 = 1.0667');
+
+  // toy -> office: press ONLY Run, verify New hire alone (1 link, volumes 1 and 63, 1.015873 -> 1.0159).
+  await page.selectOption('#sample', 'office');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await assertOfficePreset();
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const offSw = await readCurrentCut();
+  const offExp = independentCutScore(offSw.edges, offSw.sideA, offSw.sideB);
+  expect(offSw.cutValue).toBe(1);
+  expect(offSw.cutEdgeNames).toEqual(['E3-New']);
+  expect(offSw.sideANames).toEqual(['New']);
+  expect(offExp.cutLinks).toBe(1);
+  expect(offExp.volumeA).toBe(1);
+  expect(offExp.volumeB).toBe(63);
+  expect(offExp.ncut).toBeCloseTo(1.015873, 6);
+  for (const loc of [page.locator('#algoCutScore'), page.locator('#stepCutScore')]) {
+    await expect(loc).toBeVisible();
+    await expect(loc).toContainText('Links cut: 1');
+    await expect(loc).toContainText('Side A 1, Side B 63');
+    await expect(loc).toContainText('1/1 + 1/63 = 1.0159');
+  }
+
+  // office -> triangles: press ONLY Run, verify C-D with B-E (weight 2, 2 links, volumes 20 and 20, ncut 0.2000).
+  await page.selectOption('#sample', 'triangles');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await assertTrianglesPreset();
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const triSw = await readCurrentCut();
+  const triExp = independentCutScore(triSw.edges, triSw.sideA, triSw.sideB, { weightProp: 'capacity' });
+  expect(triSw.cutValue).toBe(2);
+  expect(triSw.cutEdgeNames.sort()).toEqual(['B-E', 'C-D']);
+  expect(triExp.cutLinks).toBe(2);
+  expect(triExp.cutWeight).toBe(2);
+  expect(triExp.volumeA).toBe(20);
+  expect(triExp.volumeB).toBe(20);
+  expect(triExp.ncut).toBeCloseTo(0.2, 6);
+  // Independent check: cutting off A alone or F alone costs 6 with capacity weights.
+  expect(independentCutScore(triSw.edges, [0], [1, 2, 3, 4, 5], { weightProp: 'capacity' }).cutWeight).toBe(6);
+  expect(independentCutScore(triSw.edges, [5], [0, 1, 2, 3, 4], { weightProp: 'capacity' }).cutWeight).toBe(6);
+  for (const loc of [page.locator('#algoCutScore'), page.locator('#stepCutScore')]) {
+    await expect(loc).toBeVisible();
+    await expect(loc).toContainText('Links cut: 2');
+    await expect(loc).toContainText('Cut weight: 2 (capacity)');
+    await expect(loc).toContainText('Side A 20, Side B 20');
+    await expect(loc).toContainText('2/20 + 2/20 = 0.2000');
+  }
+
+  // Triangles with weight 1 instead of capacity: Stoer-Wagner shows F alone (2 links, volumes 2 and 14, 1.1429),
+  // and s-t A -> F shows A alone (matching the starter query notice).
+  await page.check('#algoUnitWeight');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const triUnitSw = await readCurrentCut();
+  const triUnitSwExp = independentCutScore(triUnitSw.edges, triUnitSw.sideA, triUnitSw.sideB);
+  expect(triUnitSw.cutValue).toBe(2);
+  expect(triUnitSw.sideANames).toEqual(['F']);
+  expect(triUnitSwExp.volumeA).toBe(2);
+  expect(triUnitSwExp.volumeB).toBe(14);
+  expect(triUnitSwExp.ncut).toBeCloseTo(2 / 2 + 2 / 14, 6);
+  await expect(page.locator('#algoCutScore')).toContainText('2/2 + 2/14 = 1.1429');
+
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await page.selectOption('#algoSource', '0');
+  await page.selectOption('#algoTarget', '5');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  const triUnitSt = await readCurrentCut();
+  expect(triUnitSt.cutValue).toBe(2);
+  expect(triUnitSt.sideANames).toEqual(['A']);
+  await expect(page.locator('#algoCutScore')).toContainText('2/2 + 2/14 = 1.1429');
+
+  // triangles -> karate -> toy -> triangles restores each preset completely.
+  await page.selectOption('#sample', 'karate');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.selectOption('#sample', 'toy');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await assertToyPreset();
+  await page.selectOption('#sample', 'triangles');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await assertTrianglesPreset();
+
+  expect(problems).toEqual([]);
+});
+
+test('three small samples have no sideways overflow at 1280 and 390 px in both themes after running presets', async ({ page }) => {
+  const problems = await open(page);
+  await page.click('#modeAlgo');
+
+  for (const id of ['toy', 'office', 'triangles']) {
+    await page.selectOption('#sample', id);
+    await expect(page.locator('#resultSummary')).toContainText('rows');
+    await page.click('#algoRun');
+    await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+    await expect(page.locator('#algoCutScore')).toBeVisible();
+    await expect(page.locator('#stepCutScore')).toBeVisible();
+
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark']) {
+        await page.click(`[data-theme-toggle="${theme}"]`);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+          `${id} ${width}px ${theme}`
+        ).toBeLessThanOrEqual(0);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 844 });
+  }
+
+  expect(problems).toEqual([]);
+});
