@@ -10,10 +10,10 @@ import {
     formatZeroNodesNote
 } from './cut-line.js';
 
-const LINE_PAD = { left: 22, right: 22, top: 24, bottom: 38 };
+export const LINE_PAD = { left: 22, right: 22, top: 24, bottom: 38 };
 const SWEEP_PAD = { left: 48, right: 16, top: 18, bottom: 26 };
 
-function prepareCanvas(canvas) {
+export function prepareCanvas(canvas) {
     const rect = canvas.getBoundingClientRect();
     const cssWidth = Math.max(1, Math.round(rect.width));
     const cssHeight = Math.max(1, Math.round(rect.height));
@@ -89,7 +89,7 @@ export function computeLineBounds(positions) {
     return { minX: minX - pad, maxX: maxX + pad };
 }
 
-function buildNiceTicks(minX, maxX, targetCount = 5) {
+export function buildNiceTicks(minX, maxX, targetCount = 5) {
     const span = maxX - minX;
     if (span <= 0) return [0];
     const rough = span / Math.max(2, targetCount);
@@ -114,7 +114,7 @@ function buildNiceTicks(minX, maxX, targetCount = 5) {
     return ticks;
 }
 
-function formatAxisTick(v, span) {
+export function formatAxisTick(v, span) {
     if (Math.abs(v) < 1e-12) return '0';
     if (span < 0.02) return v.toFixed(4);
     if (span < 0.2) return v.toFixed(3);
@@ -222,6 +222,100 @@ export function layoutLineNodes(model, bounds, plot, baseRadius) {
     return { xOf, points: byId, baseRadius };
 }
 
+export function computeLineNodeRadius(n, plot) {
+    if (n <= 45) {
+        return Math.min(9.5, Math.max(6, Math.min(plot.w, plot.h) * 0.042));
+    }
+    if (n <= 100) {
+        return Math.min(6.5, Math.max(4.5, Math.min(plot.w, plot.h) * 0.03));
+    }
+    return 3.8;
+}
+
+// Draws the shared 1D line frame, horizontal midline, optional 0 reference line,
+// horizontal axis ticks, and bottom axis caption used by both Line and Rounds views.
+export function drawLineAxisAndFrame(ctx, options) {
+    const {
+        width,
+        height,
+        plot,
+        bounds,
+        xOf,
+        theme,
+        axisLabel,
+        showZeroLine = true,
+        ticks: explicitTicks = null
+    } = options;
+
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(plot.x, plot.y, plot.w, plot.h);
+
+    const midY = plot.y + plot.h / 2;
+    ctx.save();
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(plot.x, midY);
+    ctx.lineTo(plot.x + plot.w, midY);
+    ctx.stroke();
+    ctx.restore();
+
+    if (showZeroLine && bounds.minX < 0 && bounds.maxX > 0) {
+        const zeroScreenX = xOf(0);
+        ctx.save();
+        ctx.strokeStyle = theme.textSecondary;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(zeroScreenX, plot.y);
+        ctx.lineTo(zeroScreenX, plot.y + plot.h);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    const ticks = Array.isArray(explicitTicks)
+        ? explicitTicks
+        : buildNiceTicks(bounds.minX, bounds.maxX, width < 360 ? 4 : 6);
+    const span = bounds.maxX - bounds.minX;
+    ctx.fillStyle = theme.textSecondary;
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1;
+    ctx.font = '10px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'top';
+
+    let lastLabelRight = -Infinity;
+    for (const tick of ticks) {
+        const tx = xOf(tick);
+        if (tx < plot.x - 1 || tx > plot.x + plot.w + 1) continue;
+        ctx.beginPath();
+        ctx.moveTo(tx, plot.y + plot.h);
+        ctx.lineTo(tx, plot.y + plot.h + 4);
+        ctx.stroke();
+
+        const text = formatAxisTick(tick, span);
+        const w = ctx.measureText(text).width;
+        const leftEdge = tx - w / 2;
+        if (leftEdge >= lastLabelRight + 6 && leftEdge >= 2 && tx + w / 2 <= width - 2) {
+            ctx.textAlign = 'center';
+            ctx.fillText(text, tx, plot.y + plot.h + 6);
+            lastLabelRight = tx + w / 2;
+        }
+    }
+
+    if (axisLabel) {
+        ctx.fillStyle = theme.textSecondary;
+        ctx.font = '600 10.5px "Space Grotesk", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(axisLabel, plot.x + plot.w / 2, height - 3);
+    }
+
+    return ticks;
+}
+
 export function drawCutLineCanvas(canvas, options) {
     const {
         graph,
@@ -250,11 +344,7 @@ export function drawCutLineCanvas(canvas, options) {
     };
 
     const n = model.n;
-    const baseRadius = n <= 45
-        ? Math.min(9.5, Math.max(6, Math.min(plot.w, plot.h) * 0.042))
-        : n <= 100
-            ? Math.min(6.5, Math.max(4.5, Math.min(plot.w, plot.h) * 0.03))
-            : 3.8;
+    const baseRadius = computeLineNodeRadius(n, plot);
 
     const bounds = computeLineBounds(model.positions);
     const layout = layoutLineNodes(model, bounds, plot, baseRadius);
@@ -273,69 +363,16 @@ export function drawCutLineCanvas(canvas, options) {
     ctx.fillRect(cutScreenX, plot.y, Math.max(0, plot.x + plot.w - cutScreenX), plot.h);
     ctx.restore();
 
-    // Plot frame and center guide.
-    ctx.strokeStyle = theme.border;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(plot.x, plot.y, plot.w, plot.h);
-
-    const midY = plot.y + plot.h / 2;
-    ctx.save();
-    ctx.strokeStyle = theme.border;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(plot.x, midY);
-    ctx.lineTo(plot.x + plot.w, midY);
-    ctx.stroke();
-    ctx.restore();
-
-    // Reference line at 0 when the current cut is away from 0.
-    if (bounds.minX < 0 && bounds.maxX > 0 && Math.abs(zeroScreenX - cutScreenX) > 2) {
-        ctx.save();
-        ctx.strokeStyle = theme.textSecondary;
-        ctx.globalAlpha = 0.45;
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(zeroScreenX, plot.y);
-        ctx.lineTo(zeroScreenX, plot.y + plot.h);
-        ctx.stroke();
-        ctx.restore();
-    }
-
-    // Horizontal axis ticks and label.
-    const ticks = buildNiceTicks(bounds.minX, bounds.maxX, width < 360 ? 4 : 6);
-    const span = bounds.maxX - bounds.minX;
-    ctx.fillStyle = theme.textSecondary;
-    ctx.strokeStyle = theme.border;
-    ctx.lineWidth = 1;
-    ctx.font = '10px "JetBrains Mono", monospace';
-    ctx.textBaseline = 'top';
-
-    let lastLabelRight = -Infinity;
-    for (const tick of ticks) {
-        const tx = xOf(tick);
-        if (tx < plot.x - 1 || tx > plot.x + plot.w + 1) continue;
-        ctx.beginPath();
-        ctx.moveTo(tx, plot.y + plot.h);
-        ctx.lineTo(tx, plot.y + plot.h + 4);
-        ctx.stroke();
-
-        const text = formatAxisTick(tick, span);
-        const w = ctx.measureText(text).width;
-        const leftEdge = tx - w / 2;
-        if (leftEdge >= lastLabelRight + 6 && leftEdge >= 2 && tx + w / 2 <= width - 2) {
-            ctx.textAlign = 'center';
-            ctx.fillText(text, tx, plot.y + plot.h + 6);
-            lastLabelRight = tx + w / 2;
-        }
-    }
-
-    ctx.fillStyle = theme.textSecondary;
-    ctx.font = '600 10.5px "Space Grotesk", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('Position: v2 / sqrt(degree)', plot.x + plot.w / 2, height - 3);
+    const ticks = drawLineAxisAndFrame(ctx, {
+        width,
+        height,
+        plot,
+        bounds,
+        xOf,
+        theme,
+        axisLabel: 'Position: v2 / sqrt(degree)',
+        showZeroLine: Math.abs(zeroScreenX - cutScreenX) > 2
+    });
 
     // Side labels at the top of the plot.
     ctx.font = '600 10px "JetBrains Mono", monospace';
