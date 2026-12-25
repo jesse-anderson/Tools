@@ -503,8 +503,8 @@ test('Girvan-Newman betweenness table matches independent Brandes, reports cycle
   await expect(page.locator('#gnTieNotice')).toContainText('first in edge order');
   await expect(page.locator('#gnCoarseNotice')).toBeHidden();
 
-  await page.locator('#gnBetweennessSummary').click();
   await expect(page.locator('#gnBetweennessFold')).toHaveAttribute('open', '');
+  await expect(page.locator('#frameNote')).toContainText(await page.evaluate(() => { const l = window.GraphClustering.getState().graph?.labels ?? ['0', '1']; return `edge ${l[0]} - ${l[1]}`; }));
 
   const step1Brandes = plainBrandesEdgeBetweenness(6, c6Pairs);
   const step1Ui = await page.evaluate(() => {
@@ -526,13 +526,14 @@ test('Girvan-Newman betweenness table matches independent Brandes, reports cycle
         if (!(a.x2 <= b.x1 || a.x1 >= b.x2 || a.y2 <= b.y1 || a.y1 >= b.y2)) overlaps++;
       }
     }
-    return { rows, scoredCount: render?.scoredEdges?.length || 0, labelCount: labels.length, overlaps };
+    return { rows, scoredCount: render?.scoredEdges?.length || 0, labelCount: labels.length, overlaps, removedLabels: labels.filter((l) => l.removed).length };
   });
 
   expect(step1Ui.rows.length).toBe(6);
   expect(step1Ui.scoredCount).toBe(6);
   expect(step1Ui.labelCount).toBeGreaterThan(0);
   expect(step1Ui.overlaps).toBe(0);
+  expect(step1Ui.removedLabels).toBe(1);
   expect(step1Ui.rows[0].removed).toBe(true);
   expect(step1Ui.rows[0].u).toBe(0);
   expect(step1Ui.rows[0].v).toBe(1);

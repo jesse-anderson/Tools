@@ -1414,7 +1414,10 @@ function syncSpectralViewUi(resolved) {
             if (resolved.status === 'no_kmeans' || resolved.status === 'k_is_1') {
                 dom.embeddingViewNote.textContent = resolved.statusMessage;
             } else if (resolved.kmeansDims === 2) {
-                dom.embeddingViewNote.textContent = 'Exact 2D space k-means used: first 2 eigenvectors with rows scaled to unit length (points sit on the unit circle). Diamonds mark the engine\'s k-means centroids.';
+                // A node that is zero in both eigenvectors cannot be scaled and stays at the center.
+                const atCenter = resolved.points.filter(([x, y]) => x === 0 && y === 0).length;
+                const centerNote = atCenter ? `, except ${atCenter} at the center with a value of zero in both eigenvectors` : '';
+                dom.embeddingViewNote.textContent = `Exact 2D space k-means used: first 2 eigenvectors with rows scaled to unit length (points sit on the unit circle${centerNote}). Diamonds mark the engine's k-means centroids.`;
             } else {
                 dom.embeddingViewNote.textContent = `2D projection of the ${resolved.kmeansDims}D row-normalized space k-means used (plotting columns ${resolved.colX + 1} and ${resolved.colY + 1} of ${resolved.kmeansDims}). Diamonds mark the engine's k-means centroids.`;
             }
@@ -1511,8 +1514,9 @@ function renderGirvanNewmanBetweenness(frame) {
         });
     }
 
+    // Tied scores can differ by rounding, so ties keep edge order.
     rows.sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
+        if (!(a.tied && b.tied) && b.score !== a.score) return b.score - a.score;
         return a.edgeIndex - b.edgeIndex;
     });
 
@@ -1652,6 +1656,10 @@ function renderFrame(opts = {}) {
     }
     if (dom.frameNote) {
         let noteText = frame.note || `Q = ${Number(frame.modularity).toFixed(4)}`;
+        if (state.algorithm === 'girvan_newman') {
+            // Name the edge by the labels on the drawing, not by node id.
+            noteText = noteText.replace(/edge \((\d+), (\d+)\)/, (_, u, v) => `edge ${formatEdgeLabel(state.graph, Number(u), Number(v))}`);
+        }
         if (state.algorithm === 'spectral' && frame.phase === 'iterate') {
             if (noteText.includes('inertia=')) {
                 noteText = noteText.replace('inertia=', 'inertia before move=');

@@ -298,7 +298,7 @@ export function resolveSpectralPlotData(trace, frameIndex, viewMode = 'kmeans', 
             return {
                 mode,
                 status: 'k_is_1',
-                statusMessage: 'k = 1: row-normalizing the single eigenvector maps every node to 1.0 in one cluster, so there is no 2D k-means plane to plot.',
+                statusMessage: 'k = 1: k-means had one column of values and one cluster, so there is no 2D plane to plot.',
                 n,
                 k: pickedK || 1,
                 kmeansDims: 1,

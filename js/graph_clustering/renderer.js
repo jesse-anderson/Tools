@@ -114,6 +114,9 @@ function formatEdgeScoreLabel(score) {
     return score.toFixed(1);
 }
 
+// Fractions along an edge where its score label may sit, middle first.
+const EDGE_LABEL_POSITIONS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74];
+
 function boxesOverlap(a, b, pad = 2) {
     return !(
         a.x2 + pad <= b.x1
@@ -431,27 +434,32 @@ export function drawGraphCanvas(canvas, options) {
             const text = formatEdgeScoreLabel(entry.score);
             const boxW = Math.ceil(ctx.measureText(text).width) + 8;
             const boxH = 14;
-            const len = Math.hypot(cv.x - cu.x, cv.y - cu.y);
-            if (len < Math.max(boxW + baseRadius * 2.2, 30)) continue;
-            const mx = (cu.x + cv.x) / 2;
-            const my = (cu.y + cv.y) / 2;
-            const box = {
+            const dx = cv.x - cu.x;
+            const dy = cv.y - cu.y;
+            const len = Math.hypot(dx, dy) || 1;
+            const isRemoved = key === lastRemovedKey;
+            if (!isRemoved && len < Math.max(boxW + baseRadius * 2.2, 30)) continue;
+            // Spots to try along the edge, then beside it for the removed edge.
+            const spots = EDGE_LABEL_POSITIONS.map((t) => [cu.x + dx * t, cu.y + dy * t, null]);
+            if (isRemoved) {
+                for (const off of [18, -18, 28, -28, 40, -40, 54, -54, 72, -72, 96, -96, 124, -124, 156, -156]) {
+                    for (const t of EDGE_LABEL_POSITIONS) {
+                        const at = [cu.x + dx * t, cu.y + dy * t];
+                        spots.push([at[0] - (dy / len) * off, at[1] + (dx / len) * off, at]);
+                    }
+                }
+            }
+            const boxes = spots.map(([mx, my, edgePoint]) => ({
+                mx,
+                my,
+                edgePoint,
                 x1: mx - boxW / 2,
                 y1: my - boxH / 2,
                 x2: mx + boxW / 2,
                 y2: my + boxH / 2
-            };
-            if (box.x1 < 4 || box.y1 < 4 || box.x2 > width - 4 || box.y2 > height - 4) continue;
-            candidates.push({
-                ...entry,
-                isRemoved: key === lastRemovedKey,
-                text,
-                mx,
-                my,
-                boxW,
-                boxH,
-                box
-            });
+            })).filter((b) => b.x1 >= 4 && b.y1 >= 4 && b.x2 <= width - 4 && b.y2 <= height - 4);
+            if (!boxes.length) continue;
+            candidates.push({ ...entry, isRemoved, text, boxW, boxH, boxes });
         }
 
         // Place the removed edge first, then highest betweenness scores.
@@ -462,15 +470,20 @@ export function drawGraphCanvas(canvas, options) {
         });
 
         for (const cand of candidates) {
-            let collides = false;
-            for (let i = 0; i < occupied.length; i++) {
-                if (boxesOverlap(cand.box, occupied[i], 2)) {
-                    collides = true;
-                    break;
-                }
+            const box = cand.boxes.find((b) => !occupied.some((o) => boxesOverlap(b, o, 2)));
+            if (!box) continue;
+            cand.box = box;
+            occupied.push(box);
+
+            // A label beside its edge gets a thin line back to it.
+            if (box.edgePoint) {
+                ctx.beginPath();
+                ctx.moveTo(box.mx, box.my);
+                ctx.lineTo(box.edgePoint[0], box.edgePoint[1]);
+                ctx.strokeStyle = theme.focus;
+                ctx.lineWidth = 1;
+                ctx.stroke();
             }
-            if (collides) continue;
-            occupied.push(cand.box);
 
             ctx.fillStyle = theme.canvasBg;
             ctx.fillRect(cand.box.x1, cand.box.y1, cand.boxW, cand.boxH);
@@ -478,7 +491,7 @@ export function drawGraphCanvas(canvas, options) {
             ctx.lineWidth = cand.isRemoved ? 1.4 : 1.0;
             ctx.strokeRect(cand.box.x1, cand.box.y1, cand.boxW, cand.boxH);
             ctx.fillStyle = theme.text;
-            ctx.fillText(cand.text, cand.mx, cand.my + 0.5);
+            ctx.fillText(cand.text, cand.box.mx, cand.box.my + 0.5);
 
             placedEdgeLabels.push({
                 u: cand.u,
