@@ -91,6 +91,7 @@ test('reference numbers on Karate, custom, Badly-Connected, and Ring of Cliques 
     const bcTrace = api.engine.spectralKmeansTrace(bc.n, bc.edges, 2, 1, 1.0, 0, 0);
     const bcModel = api.buildLineCutModel(bc, bcTrace, 2);
     const bcKmCut = api.scorePartitionCut(bc.n, bc.edges, bcTrace.membership);
+    const bcDiffAtZero = api.compareCutWithKmeans(bcModel.rank, bcModel.zeroCutJ, bcTrace.membership, bc.labels);
 
     // Ring of 30 Cliques.
     const ring = api.SAMPLES.ring_cliques();
@@ -124,8 +125,11 @@ test('reference numbers on Karate, custom, Badly-Connected, and Ring of Cliques 
         zeroCut: custModel.cuts[custModel.zeroCutJ - 1]
       },
       bc: {
+        zeroCutJ: bcModel.zeroCutJ,
+        zeroNodes: bcModel.zeroNodes,
         zeroCut: bcModel.cuts[bcModel.zeroCutJ - 1],
-        kmCut: bcKmCut
+        kmCut: bcKmCut,
+        diffAtZero: bcDiffAtZero.diffCount
       },
       ring: {
         eigs: ringTrace.eigenvalues.slice(0, 3),
@@ -190,12 +194,16 @@ test('reference numbers on Karate, custom, Badly-Connected, and Ring of Cliques 
   expect(data.custom.zeroCut.volumeB).toBe(13);
   expect(data.custom.zeroCut.ncut).toBeCloseTo(0.153846, 6);
 
-  // Badly-Connected: cut at 0 vs k-means at k = 2 really differ.
-  expect(data.bc.zeroCut.cutLinks).toBe(12);
-  expect(data.bc.zeroCut.volumeA).toBe(278);
-  expect(data.bc.zeroCut.volumeB).toBe(146);
-  expect(data.bc.zeroCut.ncut).toBeCloseTo(0.125357, 6);
-  expect(data.bc.zeroCut.separatesTie).toBe(true);
+  // Badly-Connected: central clique 0 + hub 36 sit at exact 0 (13 nodes, placed on the right),
+  // so cut at 0 cleanly cuts the bridge (1 link, 135 and 289, 0.010868) and differs from k-means on those 13 nodes.
+  expect(data.bc.zeroNodes).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 36]);
+  expect(data.bc.zeroCutJ).toBe(13);
+  expect(data.bc.zeroCut.cutLinks).toBe(1);
+  expect(data.bc.zeroCut.volumeA).toBe(135);
+  expect(data.bc.zeroCut.volumeB).toBe(289);
+  expect(data.bc.zeroCut.ncut).toBeCloseTo(0.010868, 6);
+  expect(data.bc.zeroCut.separatesTie).toBe(false);
+  expect(data.bc.diffAtZero).toBe(13);
   expect(data.bc.kmCut.cutLinks).toBe(1);
   expect(data.bc.kmCut.volumeA).toBe(289);
   expect(data.bc.kmCut.volumeB).toBe(135);
@@ -372,19 +380,26 @@ test('live UI covers k != 2 gate and button, Line drawing, slider, chart click, 
 
   await expect(page.locator('#lineStatusPanel')).toBeHidden();
   await expect(page.locator('#lineActiveBody')).toBeVisible();
+  await expect(page.locator('#embeddingViewNote')).toContainText('second eigenvector divided by the square root of the degree');
+  await expect(page.locator('#embeddingViewNote')).toContainText('node 1 is negative');
+  await expect(page.locator('#embeddingViewNote')).not.toContainText('node 0');
   await expect(page.locator('#embeddingViewNote')).toContainText('means nothing');
   await expect(page.locator('#embeddingViewNote')).toContainText('0 nodes on a different side');
-  await expect(page.locator('#cutSweepReadout')).toContainText('Cut j = 15 / 33');
+  await expect(page.locator('#cutSlider')).toHaveAttribute('aria-valuetext', 'Cut 15 of 33');
+  await expect(page.locator('#cutSweepReadout')).toContainText('Cut 15 of 33');
   await expect(page.locator('#cutSweepReadout')).toContainText('cut at 0');
   await expect(page.locator('#cutSweepReadout')).toContainText('10/66 + 10/90 = 0.2626');
   await expect(page.locator('#cutTieNotice')).toBeHidden();
+  await expect(page.locator('#lineZeroNote')).toBeHidden();
   await expect(page.locator('#cutAtZeroBtn')).toBeDisabled();
   await expect(page.locator('#cutLowestBtn')).toBeEnabled();
 
-  // Confirm Line view copy never calls the lowest cut the best possible split.
+  // Confirm Line view copy never calls the lowest cut the best possible split or uses "j =".
   const lineText = await page.locator('#embeddingColumn').innerText();
   expect(lineText.toLowerCase()).not.toContain('best possible');
   expect(lineText.toLowerCase()).not.toContain('best split');
+  expect(lineText).not.toContain('j =');
+  expect(lineText).not.toContain('j=');
 
   // Inspect drawn canvas state: Line canvas, Sweep chart, and Graph cut overlay.
   const drawnAt0 = await page.evaluate(() => {
@@ -433,18 +448,21 @@ test('live UI covers k != 2 gate and button, Line drawing, slider, chart click, 
   await page.locator('#cutLineCanvas').scrollIntoViewIfNeeded();
   const lineBox = await page.locator('#cutLineCanvas').boundingBox();
   await page.mouse.move(lineBox.x + drawnAt0.pt14.sx, lineBox.y + drawnAt0.pt14.sy);
-  await expect(page.locator('#cutLineReadout')).toContainText('Node 15 (id 14)');
+  await expect(page.locator('#cutLineReadout')).toContainText('Node 15');
+  await expect(page.locator('#cutLineReadout')).not.toContainText('(id ');
   await expect(page.locator('#hoverReadout')).toContainText('Node 15 (id 14)');
 
   await page.mouse.move(lineBox.x + drawnAt0.pt15.sx, lineBox.y + drawnAt0.pt15.sy);
-  await expect(page.locator('#cutLineReadout')).toContainText('Node 16 (id 15)');
+  await expect(page.locator('#cutLineReadout')).toContainText('Node 16');
+  await expect(page.locator('#cutLineReadout')).not.toContainText('(id ');
   await expect(page.locator('#hoverReadout')).toContainText('Node 16 (id 15)');
 
-  // Keyboard use on slider: ArrowRight moves j from 15 -> 16 (lowest cut on Karate, adds member 3).
+  // Keyboard use on slider: ArrowRight moves cut from 15 -> 16 (lowest cut on Karate, adds member 3).
   await page.locator('#cutSlider').focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#cutSlider')).toHaveValue('16');
-  await expect(page.locator('#cutSweepReadout')).toContainText('Cut j = 16 / 33');
+  await expect(page.locator('#cutSlider')).toHaveAttribute('aria-valuetext', 'Cut 16 of 33');
+  await expect(page.locator('#cutSweepReadout')).toContainText('Cut 16 of 33');
   await expect(page.locator('#cutSweepReadout')).toContainText('lowest along this line');
   await expect(page.locator('#cutSweepReadout')).toContainText('10/76 + 10/80 = 0.2566');
   await expect(page.locator('#embeddingViewNote')).toContainText('1 node on a different side from k-means: 3.');
@@ -540,9 +558,9 @@ test('edge cases: n = 2, two-piece graph, isolated node, degenerate Ring of Cliq
   // 2. Ring of 30 Cliques at k = 2: draws Line view and shows degenerate second/third eigenvalue note.
   await page.selectOption('#sampleSelect', 'ring_cliques');
   await page.evaluate(() => {
-    window.GraphClustering.setParams({ algorithm: 'spectral', k: 2, seed: 1 });
+    window.GraphClustering.setParams({ algorithm: 'spectral', k: 2, seed: 1, stabilitySeeds: 2 });
   });
-  await waitForIdle(page);
+  await waitForIdle(page, 45_000);
   await page.click('#spectralViewLine');
   await expect(page.locator('#lineActiveBody')).toBeVisible();
   await expect(page.locator('#lineDegenerateNote')).toBeVisible();
@@ -558,7 +576,7 @@ test('edge cases: n = 2, two-piece graph, isolated node, degenerate Ring of Cliq
   await waitForIdle(page);
   await expect(page.locator('#summaryCutFormula')).toHaveText('1/1 + 1/1 = 2.0000');
   await expect(page.locator('#lineActiveBody')).toBeVisible();
-  await expect(page.locator('#cutSweepReadout')).toContainText('Cut j = 1 / 1');
+  await expect(page.locator('#cutSweepReadout')).toContainText('Cut 1 of 1');
   await expect(page.locator('#cutSweepReadout')).toContainText('1/1 + 1/1 = 2.0000');
   const n2Pos = await page.evaluate(() => window.GraphClustering.getState().cutLine.model.positions);
   expect(n2Pos[0]).toBeLessThan(0);
@@ -608,6 +626,97 @@ test('edge cases: n = 2, two-piece graph, isolated node, degenerate Ring of Cliq
   await expect(page.locator('#lineStatusPanel')).toBeVisible();
   await expect(page.locator('#lineStatusMessage')).toContainText('already in separate pieces');
   await expect(page.locator('#lineStatusMessage')).toContainText('cut of 0 exists');
+});
+
+test('symmetric zeros and ties: paths of 3, 5, 7, 9 nodes, two-triangle bridge, and bowtie', async ({ page, baseURL }) => {
+  await openReady(page, baseURL);
+
+  const res = await page.evaluate(() => {
+    const api = window.GraphClustering;
+
+    function runModel(n, edgePairs) {
+      const edges = new Uint32Array(edgePairs);
+      const labels = Array.from({ length: n }, (_, i) => String(i + 1));
+      const trace = api.engine.spectralKmeansTrace(n, edges, 2, 1, 1.0, 0, 0);
+      const model = api.buildLineCutModel({ n, edges, labels }, trace, 2);
+      return {
+        order: model.order,
+        positions: model.positions,
+        zeroNodes: model.zeroNodes,
+        zeroCutJ: model.zeroCutJ,
+        tieGroups: model.tieGroups,
+        zeroCut: model.cuts[model.zeroCutJ - 1],
+        separatesTieFlags: model.cuts.map((c) => c.separatesTie)
+      };
+    }
+
+    const paths = {};
+    for (const n of [3, 5, 7, 9]) {
+      const e = [];
+      for (let i = 0; i < n - 1; i++) e.push(i, i + 1);
+      paths[n] = runModel(n, e);
+    }
+
+    // 0-1, 1-2, 0-2, 2-3, 3-4, 4-5, 5-6, 4-6
+    const bridge = runModel(7, [0, 1, 1, 2, 0, 2, 2, 3, 3, 4, 4, 5, 5, 6, 4, 6]);
+
+    // Bowtie: 0-1, 0-2, 1-2, 2-3, 2-4, 3-4
+    const bowtie = runModel(5, [0, 1, 0, 2, 1, 2, 2, 3, 2, 4, 3, 4]);
+
+    return { paths, bridge, bowtie };
+  });
+
+  // Paths of 3, 5, 7, 9: middle node is exact 0 and always goes on the right.
+  for (const n of [3, 5, 7, 9]) {
+    const p = res.paths[n];
+    const mid = Math.floor(n / 2);
+    expect(p.order).toEqual(Array.from({ length: n }, (_, i) => i));
+    expect(p.positions[mid]).toBe(0);
+    expect(p.zeroNodes).toEqual([mid]);
+    expect(p.zeroCutJ).toBe(mid);
+    expect(p.zeroCut.cutLinks).toBe(1);
+    expect(p.zeroCut.separatesTie).toBe(false);
+  }
+
+  // Two-triangle bridge: ties sorted strictly by node index (0 before 1, 5 before 6), middle node 3 at exact 0.
+  expect(res.bridge.order).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  expect(res.bridge.positions[0]).toBe(res.bridge.positions[1]);
+  expect(res.bridge.positions[5]).toBe(res.bridge.positions[6]);
+  expect(res.bridge.positions[3]).toBe(0);
+  expect(res.bridge.zeroNodes).toEqual([3]);
+  expect(res.bridge.zeroCutJ).toBe(3);
+  expect(res.bridge.tieGroups).toEqual([[0, 1], [5, 6]]);
+  expect(res.bridge.separatesTieFlags).toEqual([true, false, false, false, false, true]);
+
+  // Bowtie: ties sorted by node index (0 before 1, 3 before 4), center node 2 at exact 0 on the right.
+  expect(res.bowtie.order).toEqual([0, 1, 2, 3, 4]);
+  expect(res.bowtie.positions[0]).toBe(res.bowtie.positions[1]);
+  expect(res.bowtie.positions[3]).toBe(res.bowtie.positions[4]);
+  expect(res.bowtie.positions[2]).toBe(0);
+  expect(res.bowtie.zeroNodes).toEqual([2]);
+  expect(res.bowtie.zeroCutJ).toBe(2);
+  expect(res.bowtie.tieGroups).toEqual([[0, 1], [3, 4]]);
+  expect(res.bowtie.zeroCut.cutLinks).toBe(2);
+  expect(res.bowtie.zeroCut.volumeA).toBe(4);
+  expect(res.bowtie.zeroCut.volumeB).toBe(8);
+  expect(res.bowtie.zeroCut.ncut).toBeCloseTo(0.75, 6);
+  expect(res.bowtie.separatesTieFlags).toEqual([true, false, false, true]);
+
+  // Live UI on a 5-node path (labels 1..5): view names node 3 as sitting exactly at 0.
+  await page.selectOption('#sampleSelect', 'custom');
+  await page.fill('#edgeListInput', ['1,2', '2,3', '3,4', '4,5'].join('\n'));
+  await page.click('#applyCustomBtn');
+  await page.evaluate(() => {
+    window.GraphClustering.setParams({ algorithm: 'spectral', k: 2, seed: 1 });
+  });
+  await waitForIdle(page);
+  await page.click('#spectralViewLine');
+  await expect(page.locator('#lineZeroNote')).toBeVisible();
+  await expect(page.locator('#lineZeroNote')).toHaveText(
+    'Node 3 sits exactly at 0, so either side is as good (placed on the right).'
+  );
+  await expect(page.locator('#cutSweepReadout')).toContainText('Cut 2 of 4 (cut at 0, lowest along this line)');
+  await expectContrastAA(page, '#lineZeroNote');
 });
 
 test('both themes at 1280 and 390 px: no sideways scroll and WCAG AA contrast on all new controls', async ({ page, baseURL }) => {
