@@ -4,8 +4,11 @@ import { initEngine, engine } from './engine.js';
 import {
     SAMPLES,
     KARATE_PUBLISHED_SPLIT,
+    TOY_START,
     DEFAULT_CUSTOM_EDGE_LIST,
     buildKarateGraph,
+    buildToyGraph,
+    buildOfficeGraph,
     buildRingOfCliquesGraph,
     buildBadlyConnectedGraph,
     buildPlantedPartitionGraph,
@@ -660,6 +663,13 @@ function loadGraphObject(graph, applyRecommended = true) {
         state.algorithm = graph.recommended.algorithm;
         state.resolution = graph.recommended.resolution;
         state.seed = graph.recommended.seed;
+        if (graph.recommended.k !== undefined) {
+            const recK = Math.max(0, Math.round(Number(graph.recommended.k) || 0));
+            state.spectralK = recK;
+            if (recK >= 1) state.spectralFixedK = recK;
+        } else {
+            state.spectralK = 0;
+        }
     }
 
     // Default large custom graphs to pass-level coarse trace so they stay complete and fast.
@@ -697,6 +707,8 @@ function loadSampleById(sampleId, opts = {}) {
 
     let graph;
     if (sampleId === 'karate') graph = buildKarateGraph();
+    else if (sampleId === 'toy') graph = buildToyGraph();
+    else if (sampleId === 'office') graph = buildOfficeGraph();
     else if (sampleId === 'ring_cliques') graph = buildRingOfCliquesGraph();
     else if (sampleId === 'badly_connected') graph = buildBadlyConnectedGraph();
     else if (sampleId === 'planted') {
@@ -2371,10 +2383,13 @@ const publicApi = {
     engine,
     SAMPLES: {
         karate: buildKarateGraph,
+        toy: buildToyGraph,
+        office: buildOfficeGraph,
         ring_cliques: buildRingOfCliquesGraph,
         badly_connected: buildBadlyConnectedGraph,
         planted: buildPlantedPartitionGraph,
-        KARATE_PUBLISHED_SPLIT
+        KARATE_PUBLISHED_SPLIT,
+        TOY_START
     },
     parseEdgeList,
     buildPlantedPartition: buildPlantedPartitionGraph,

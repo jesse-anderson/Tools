@@ -3,8 +3,15 @@
 // recommended: { algorithm, resolution, seed }, planted (optional), positions }.
 
 import { KARATE_EDGE_PAIRS, KARATE_PUBLISHED_SPLIT } from '../algo_viz_common/karate.js';
+import {
+    TOY_NODES,
+    TOY_LINKS,
+    TOY_START,
+    OFFICE_NODES,
+    OFFICE_LINKS
+} from '../algo_viz_common/small-graphs.js';
 
-export { KARATE_PUBLISHED_SPLIT };
+export { KARATE_PUBLISHED_SPLIT, TOY_START };
 
 // Mulberry32 PRNG for deterministic layouts and planted-partition generation.
 function createRng(seed) {
@@ -426,8 +433,96 @@ export function parseEdgeList(text) {
     };
 }
 
+function buildEdgesFromNamePairs(nodes, links) {
+    const nameToId = new Map(nodes.map((name, i) => [name, i]));
+    const edgeList = [];
+    for (const link of links) {
+        const u = nameToId.get(link[0]);
+        const v = nameToId.get(link[1]);
+        if (u === undefined || v === undefined || u === v) continue;
+        edgeList.push(u, v);
+    }
+    return new Uint32Array(edgeList);
+}
+
+function hexagonCoords(cx, cy, rx, ry, anglesDeg) {
+    return anglesDeg.map((deg) => {
+        const rad = (deg * Math.PI) / 180;
+        return {
+            x: cx + rx * Math.cos(rad),
+            y: cy + ry * Math.sin(rad)
+        };
+    });
+}
+
+export function buildToyGraph() {
+    const edges = buildEdgesFromNamePairs(TOY_NODES, TOY_LINKS);
+    const coordsByName = {
+        A: { x: -0.90, y: -0.38 },
+        B: { x: -0.90, y: 0.38 },
+        C: { x: -0.34, y: 0.00 },
+        D: { x: 0.14, y: 0.00 },
+        E: { x: 0.60, y: -0.40 },
+        F: { x: 0.60, y: 0.40 },
+        G: { x: 1.02, y: 0.22 }
+    };
+
+    return {
+        id: 'toy',
+        name: 'Toy graph (7 nodes)',
+        n: TOY_NODES.length,
+        edges,
+        labels: TOY_NODES.slice(),
+        planted: null,
+        plantedLabel: null,
+        description: '7 nodes, 8 links: two triangles (A-B-C and D-E-F) joined by C-D, with G hanging off F. Opens with spectral at k = 2.',
+        recommended: { algorithm: 'spectral', k: 2, resolution: 1.0, seed: 1 },
+        positions: normalizePositions(TOY_NODES.map((name) => coordsByName[name]))
+    };
+}
+
+export function buildOfficeGraph() {
+    const edges = buildEdgesFromNamePairs(OFFICE_NODES, OFFICE_LINKS);
+    // Place sales and engineering on convex rings so no internal link crosses another person.
+    const [S1, S3, S2, S5, S4, S6] = hexagonCoords(-0.44, 0.04, 0.45, 0.68, [-140, -82, -26, 28, 92, 152]);
+    const [E1, E2, E3, E6, E4, E5] = hexagonCoords(0.68, 0.02, 0.45, 0.68, [-138, -76, -12, 50, 115, 175]);
+    const coordsByName = {
+        N3: { x: -1.42, y: -0.02 },
+        N1: { x: -1.16, y: -0.62 },
+        N2: { x: -1.16, y: 0.64 },
+        S1,
+        S3,
+        S2,
+        S5,
+        S4,
+        S6,
+        E1,
+        E2,
+        E3,
+        E6,
+        E4,
+        E5,
+        New: { x: 1.48, y: -0.18 }
+    };
+
+    return {
+        id: 'office',
+        name: 'Office (16 people)',
+        n: OFFICE_NODES.length,
+        edges,
+        labels: OFFICE_NODES.slice(),
+        planted: null,
+        plantedLabel: null,
+        description: '16 people, 32 links (made-up example): sales S1 to S6, engineering E1 to E6, a night crew N1 to N3, and one new hire (New) who only knows E3. Opens with spectral at k = 2.',
+        recommended: { algorithm: 'spectral', k: 2, resolution: 1.0, seed: 1 },
+        positions: normalizePositions(OFFICE_NODES.map((name) => coordsByName[name]))
+    };
+}
+
 export const SAMPLES = [
     { id: 'karate', label: 'Zachary Karate Club (34 nodes)', build: () => buildKarateGraph() },
+    { id: 'toy', label: 'Toy graph (7 nodes)', build: () => buildToyGraph() },
+    { id: 'office', label: 'Office (16 people)', build: () => buildOfficeGraph() },
     { id: 'ring_cliques', label: 'Ring of 30 Cliques (Resolution Limit)', build: () => buildRingOfCliquesGraph() },
     { id: 'badly_connected', label: 'Badly-Connected Bridge Demo (39 nodes)', build: () => buildBadlyConnectedGraph() },
     { id: 'planted', label: 'Planted Partition (Mixing Slider)', build: (opts) => buildPlantedPartitionGraph(opts?.mixing ?? 0.15, opts?.graphSeed ?? 7) }
