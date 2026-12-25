@@ -2,6 +2,7 @@
 // { nodes: [{ label, props }], edges: [{ from, to, type, props }] }.
 
 import { KARATE_EDGE_PAIRS, KARATE_PUBLISHED_SPLIT } from '../algo_viz_common/karate.js';
+import { OFFICE_LINKS, OFFICE_NODES, TOY_LINKS, TOY_NODES, TRIANGLE_LINKS, TRIANGLE_NODES } from '../algo_viz_common/small-graphs.js';
 import { DEPENDS_ON, PACKAGES, PACKAGES_DATE, PACKAGES_ROOT, PACKAGES_VERSION } from './sample-packages.js';
 import { CYCLE, CYCLE_COMPOUNDS, EATS, GAS, GAS_COMPOUNDS, MAMMALS } from './sample-sourced.js';
 
@@ -104,6 +105,36 @@ const foodWeb = build((node, edge) => {
     for (const [eater, eaten] of EATS) edge(animals[eater], 'EATS', animals[eaten]);
 });
 
+const toy = build((node, edge) => {
+    const coords = {
+        A: [0, 0], B: [0, 2.2], C: [1.1, 1.1],
+        D: [2.4, 1.1], E: [3.5, 0], F: [3.5, 2.2], G: [4.6, 2.2]
+    };
+    const at = Object.fromEntries(TOY_NODES.map((name) => [name, node('Node', { name }, coords[name])]));
+    for (const [u, v] of TOY_LINKS) edge(at[u], 'LINK', at[v]);
+});
+
+const triangles = build((node, edge) => {
+    const coords = {
+        A: [0, 1.1], B: [1.1, 0], C: [1.1, 2.2],
+        E: [2.7, 0], D: [2.7, 2.2], F: [3.8, 1.1]
+    };
+    const at = Object.fromEntries(TRIANGLE_NODES.map((name) => [name, node('Node', { name }, coords[name])]));
+    for (const [u, v, capacity] of TRIANGLE_LINKS) edge(at[u], 'LINK', at[v], { capacity });
+});
+
+const office = build((node, edge) => {
+    const coords = {
+        S1: [1.1, 0.8], S3: [2.0, 0.0], S2: [3.1, 0.3], S5: [3.4, 1.6], S4: [2.6, 2.8], S6: [1.5, 2.1],
+        N1: [0.0, 2.2], N3: [0.3, 3.6], N2: [1.5, 3.8],
+        E1: [4.8, 0.3], E6: [6.0, 0.0], E3: [6.7, 1.3], E2: [6.1, 2.7], E4: [4.9, 3.1], E5: [4.4, 1.8],
+        New: [7.7, 1.3]
+    };
+    const teamOf = (name) => (name === 'New' ? 'New hire' : name.startsWith('S') ? 'Sales' : name.startsWith('E') ? 'Engineering' : 'Night crew');
+    const at = Object.fromEntries(OFFICE_NODES.map((name) => [name, node('Person', { name, team: teamOf(name) }, coords[name])]));
+    for (const [u, v] of OFFICE_LINKS) edge(at[u], 'KNOWS', at[v]);
+});
+
 const karate = build((node, edge) => {
     for (let i = 0; i < KARATE_PUBLISHED_SPLIT.length; i++) {
         node('Member', { name: String(i + 1), side: KARATE_PUBLISHED_SPLIT[i] === 0 ? 'Mr. Hi' : 'Officer' });
@@ -174,6 +205,66 @@ export const SAMPLES = [
                 notice: 'Two nodes can be compared directly, with no id column in sight.' },
             { title: 'Numbers typed in by hand', text: 'MATCH (c:Cell)\nWHERE c.formula IS NULL\nRETURN c.name, c.holds, c.value',
                 notice: 'A missing property is null, so there is no need to store an empty one.' }
+        ]
+    },
+    {
+        id: 'toy', name: 'Toy graph', ...toy,
+        about: 'A made-up graph of two triangles joined by C-D, with G hanging off F. Links are stored in the order given and the direction carries no meaning.',
+        algoDefaults: {
+            algorithm: 'st_min_cut',
+            sourceNode: 0,
+            targetNode: 6,
+            orientation: 'UNDIRECTED',
+            assumeUnitWeight: true
+        },
+        queries: [
+            { title: 'Links per node', text: 'MATCH (n:Node)-[:LINK]-(other:Node)\nRETURN n.name, count(*) AS links\nORDER BY links DESC, n.name',
+                notice: 'C, D and F each have three links, while G hangs off F with only one. Patterns leave the arrow off because stored direction has no meaning here.' },
+            { title: 'The two triangles', text: 'MATCH (a:Node)-[:LINK]-(b:Node)-[:LINK]-(c:Node)-[:LINK]-(a)\nWHERE a.name < b.name AND b.name < c.name\nRETURN a.name, b.name, c.name\nORDER BY a.name',
+                notice: 'Two triangles appear: A-B-C and D-E-F. Using < keeps each triangle once instead of six ways around it.' },
+            { title: 'Four-hop path from A to G', text: "MATCH (a:Node {name: 'A'})-[:LINK]-(x:Node)-[:LINK]-(y:Node)-[:LINK]-(z:Node)-[:LINK]-(g:Node {name: 'G'})\nRETURN a.name, x.name, y.name, z.name, g.name",
+                notice: 'The only four-hop path from A to G crosses both C-D and F-G, so those two single-link cuts tie at 1 link. In the Algorithms tab, s-t minimum cut from A to G shows C-D (nearest the source, volumes 7 and 9, normalized cut 0.2540), while global minimum cut shows F-G (G alone, volumes 1 and 15, normalized cut 1.0667); neither is the only smallest cut.' },
+            { title: 'Who connects to G', text: "MATCH (g:Node {name: 'G'})-[:LINK]-(n:Node)\nRETURN g.name, n.name",
+                notice: 'G connects only to F, so cutting F-G leaves G alone (volumes 1 and 15). That ties C-D (volumes 7 and 9) at 1 link, and global minimum cut shows F-G here.' }
+        ]
+    },
+    {
+        id: 'triangles', name: 'Two weighted triangles', ...triangles,
+        about: 'A made-up graph of two triangles with strong links (capacity 3) inside and two weak bridges (capacity 1) between them. Links are stored in the order given and the direction carries no meaning.',
+        algoDefaults: {
+            algorithm: 'stoer_wagner',
+            orientation: 'UNDIRECTED',
+            weightProp: 'capacity',
+            assumeUnitWeight: false
+        },
+        queries: [
+            { title: 'Weak bridges between the triangles', text: 'MATCH (a:Node)-[r:LINK]-(b:Node)\nWHERE r.capacity = 1 AND a.name < b.name\nRETURN a.name, b.name, r.capacity\nORDER BY a.name',
+                notice: 'B-E and C-D each have capacity 1, making them the one smallest weighted cut at weight 2 (2 links, volumes 20 and 20, normalized cut 0.2000) in the Algorithms tab.' },
+            { title: 'Strong links inside the triangles', text: 'MATCH (a:Node)-[r:LINK]-(b:Node)\nWHERE r.capacity = 3 AND a.name < b.name\nRETURN a.name, b.name, r.capacity\nORDER BY a.name, b.name',
+                notice: 'All six triangle links have capacity 3, so cutting off A or F alone costs 6 when capacities are used.' },
+            { title: 'Total capacity at each node', text: 'MATCH (n:Node)-[r:LINK]-(other:Node)\nRETURN n.name, count(*) AS links, sum(r.capacity) AS total_capacity\nORDER BY total_capacity, n.name',
+                notice: 'A and F each have two links of capacity 3 (total 6). With weight 1 instead of capacity in the Algorithms tab, A alone, F alone and C-D with B-E all tie at 2 links; global minimum cut then shows F alone (volumes 2 and 14, normalized cut 1.1429), while s-t minimum cut from A to F shows A alone.' },
+            { title: 'Every link by capacity', text: 'MATCH (a:Node)-[r:LINK]->(b:Node)\nRETURN a.name, b.name, r.capacity\nORDER BY r.capacity, a.name, b.name',
+                notice: 'All eight stored links sorted by capacity: the two bridges of capacity 1 come first, followed by the six capacity-3 links. Stored direction carries no meaning here.' }
+        ]
+    },
+    {
+        id: 'office', name: 'Office', ...office,
+        about: 'A made-up office of 16 people in four teams: Sales (S1 to S6), Engineering (E1 to E6), Night crew (N1 to N3) and New hire (New). Links are stored in the order given and the direction carries no meaning.',
+        algoDefaults: {
+            algorithm: 'stoer_wagner',
+            orientation: 'UNDIRECTED',
+            assumeUnitWeight: true
+        },
+        queries: [
+            { title: 'People per team', text: 'MATCH (p:Person)\nRETURN p.team, count(*) AS people\nORDER BY people DESC, p.team',
+                notice: 'Sales and Engineering each have six people, the Night crew has three, and New hire is one person.' },
+            { title: 'Links across teams', text: 'MATCH (a:Person)-[:KNOWS]-(b:Person)\nWHERE a.team < b.team\nRETURN a.name, a.team, b.name, b.team\nORDER BY a.team, b.team, a.name',
+                notice: 'Only six of the 32 links cross between teams: three join Engineering and Sales, two join Night crew and Sales, and one joins Engineering to the new hire.' },
+            { title: 'Least connected people', text: 'MATCH (p:Person)-[:KNOWS]-(other:Person)\nRETURN p.name, p.team, count(*) AS links\nORDER BY links, p.name\nLIMIT 5',
+                notice: 'New is the only person with a single link (to E3), so the one smallest cut in the Algorithms tab separates New alone (1 link, volumes 1 and 63, normalized cut 1.0159).' },
+            { title: 'Most connected people', text: 'MATCH (p:Person)-[:KNOWS]-(other:Person)\nRETURN p.name, p.team, count(*) AS links\nORDER BY links DESC, p.name\nLIMIT 7',
+                notice: 'E1 leads with six links, followed by six people tied at five (two in Engineering and four in Sales).' }
         ]
     },
     {
