@@ -123,11 +123,18 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_4x4" aria-pressed="false">Mini 4x4 (warm-up)</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_wiki" aria-pressed="false">Wikipedia 9x9 (no guesses)</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_inkala" aria-pressed="false">Inkala 2012 (hard)</button>
+                        <button type="button" class="cl-pick-btn" data-cp-preset="sudoku_custom" aria-pressed="false">Your own 9x9</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="nqueens" aria-pressed="false">N-Queens</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="worker_assignment" aria-pressed="false">Worker Assignment</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="nurse_scheduling" aria-pressed="false">Nurse Scheduling</button>
                         <button type="button" class="cl-pick-btn" data-cp-preset="oven_scheduling" aria-pressed="false">Oven Scheduling</button>
                     </div>
+
+                    <div class="cl-custom-copy-bar" id="sudokuCopyBar">
+                        <button type="button" class="cl-btn cl-btn-small" id="btnEditPresetCopy">Edit a copy of this puzzle</button>
+                    </div>
+
+                    <div class="cl-custom-sudoku-panel" id="customSudokuPanel" hidden></div>
 
                     <div class="cl-nurse-subbar" id="nqueensSizeBar" role="group" aria-label="Choose N-Queens board size" hidden>
                         <span class="cl-nurse-subbar-label">Board size N:</span>
@@ -169,6 +176,7 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-sat-preset="satlib_uf20" aria-pressed="false">SATLIB uf20 (20 vars, SAT)</button>
                         <button type="button" class="cl-pick-btn" data-sat-preset="satlib_uuf50" aria-pressed="false">SATLIB uuf50 (50 vars, UNSAT)</button>
                         <button type="button" class="cl-pick-btn" data-sat-preset="sudoku_wiki" aria-pressed="false">Wikipedia Sudoku CNF</button>
+                        <button type="button" class="cl-pick-btn" data-sat-preset="sudoku_custom" aria-pressed="false" hidden>Your Sudoku CNF</button>
                     </div>
 
                     <div class="cl-puzzle-picker" id="coloringLessonPicker" role="group" aria-label="Choose a graph coloring lesson" hidden>
@@ -301,6 +309,7 @@ Last Updated: December 2026
                                         <option value="sudoku_4x4">Sudoku: Mini 4x4 (warm-up)</option>
                                         <option value="sudoku_wiki">Sudoku: Wikipedia Example (9x9)</option>
                                         <option value="sudoku_inkala">Sudoku: Inkala 2012 (Hard 9x9)</option>
+                                        <option value="sudoku_custom">Sudoku: Your own 9x9</option>
                                         <option value="nqueens">N-Queens (Board + AllDifferent)</option>
                                         <option value="worker_assignment">Worker Task Assignment (Optimization)</option>
                                         <option value="nurse_scheduling">Nurse Scheduling (Shifts, Fairness &amp; Float)</option>
@@ -377,6 +386,7 @@ Last Updated: December 2026
                                         <option value="nqueens8">8-Queens CNF (SAT)</option>
                                         <option value="sudoku_4x4">Mini 4x4 Sudoku CNF (64 vars, SAT)</option>
                                         <option value="sudoku_wiki">Wikipedia Sudoku CNF (SAT)</option>
+                                        <option value="sudoku_custom">Your 9x9 Sudoku CNF</option>
                                         <option value="satlib_uf20">SATLIB uf20-01.cnf (20 vars, SAT)</option>
                                         <option value="satlib_uuf50">SATLIB uuf50-01.cnf (50 vars, UNSAT)</option>
                                         <option value="custom_dimacs">Paste / Upload Custom DIMACS</option>

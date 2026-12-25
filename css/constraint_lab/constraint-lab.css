@@ -3087,3 +3087,298 @@ details[open] > .cl-step-guide-summary::before {
 .cl-inline-link:hover {
     text-decoration-thickness: 2px;
 }
+
+/* Custom 9x9 Sudoku Entry Panel */
+.cl-custom-copy-bar {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.cl-custom-sudoku-panel {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color);
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+
+.cl-custom-summary-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+
+.cl-custom-summary-text {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.cl-custom-summary-actions {
+    margin-top: 0;
+}
+
+.cl-custom-notice {
+    margin-bottom: 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.cl-custom-notice.is-ok {
+    background: var(--cl-ok-bg);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+}
+
+.cl-custom-notice.is-info {
+    background: var(--cl-info-bg);
+    border-color: var(--cl-info-text);
+    color: var(--cl-info-text);
+}
+
+.cl-custom-notice.is-warn {
+    background: var(--cl-warn-bg);
+    border-color: var(--cl-warn-text);
+    color: var(--cl-warn-text);
+}
+
+.cl-custom-notice.is-bad {
+    background: var(--cl-bad-bg);
+    border-color: var(--cl-bad-text);
+    color: var(--cl-bad-text);
+}
+
+.cl-custom-editor-body {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+
+.cl-custom-start-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+
+.cl-custom-sudoku-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 360px) minmax(240px, 1fr);
+    gap: 16px;
+    align-items: start;
+    min-width: 0;
+}
+
+.cl-sudoku-input-frame {
+    width: 100%;
+    max-width: 360px;
+    margin: 0 auto;
+}
+
+.cl-sudoku-input-grid {
+    display: grid;
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    border: 2px solid var(--cl-grid-bold);
+    width: 100%;
+    background: var(--cl-canvas-bg);
+}
+
+.cl-sudoku-in-cell {
+    aspect-ratio: 1;
+    border: 1px solid var(--cl-grid-line);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--cl-canvas-bg);
+    min-width: 0;
+}
+
+.cl-sudoku-in-cell.box-right {
+    border-right: 2px solid var(--cl-grid-bold);
+}
+
+.cl-sudoku-in-cell.box-bottom {
+    border-bottom: 2px solid var(--cl-grid-bold);
+}
+
+.cl-sudoku-in-cell.is-peer {
+    background: var(--cl-cell-region);
+}
+
+.cl-sudoku-in-cell.is-filled {
+    background: var(--cl-cell-given);
+}
+
+.cl-sudoku-in-cell.is-selected {
+    box-shadow: inset 0 0 0 2px var(--cl-focus);
+}
+
+.cl-sudoku-in-cell.is-dup {
+    background: var(--cl-cell-conflict);
+    box-shadow: inset 0 0 0 2px var(--cl-bad-text);
+}
+
+.cl-sudoku-in-input {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    padding: 0;
+    min-width: 0;
+    caret-color: var(--cl-focus);
+}
+
+.cl-sudoku-in-input:focus {
+    outline: none;
+}
+
+.cl-sudoku-in-cell.is-dup .cl-sudoku-in-input {
+    color: var(--cl-bad-text);
+}
+
+.cl-dup-mark {
+    display: none;
+    position: absolute;
+    top: 1px;
+    right: 2px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.56rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--cl-bad-text);
+    pointer-events: none;
+}
+
+.cl-sudoku-in-cell.is-dup .cl-dup-mark {
+    display: block;
+}
+
+.cl-custom-sudoku-side {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.cl-custom-dup-alert {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--cl-bad-text);
+    background: var(--cl-bad-bg);
+    color: var(--cl-bad-text);
+    font-size: 0.82rem;
+    line-height: 1.48;
+}
+
+.cl-custom-dup-title {
+    margin: 0 0 4px;
+    font-weight: 700;
+}
+
+.cl-custom-dup-list {
+    margin: 0;
+    padding-left: 18px;
+}
+
+.cl-custom-dup-list li {
+    margin: 2px 0;
+}
+
+.cl-custom-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.cl-custom-solve-btn {
+    min-height: 38px;
+    padding: 8px 16px;
+}
+
+.cl-custom-pad-hint {
+    margin: 0;
+}
+
+.cl-custom-pad {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+    max-width: 340px;
+}
+
+.cl-custom-pad-btn {
+    min-height: 36px;
+    padding: 6px 4px;
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 700;
+    text-align: center;
+}
+
+.cl-custom-pad-clear {
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.cl-custom-paste-wrap {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cl-custom-paste-label {
+    margin: 0;
+}
+
+.cl-custom-paste-input {
+    min-height: 62px;
+}
+
+.cl-custom-paste-msg {
+    margin: 2px 0 0;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    font-size: 0.8rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.cl-custom-paste-msg.is-error {
+    background: var(--cl-bad-bg);
+    border-color: var(--cl-bad-text);
+    color: var(--cl-bad-text);
+}
+
+.cl-custom-paste-msg.is-ok {
+    background: var(--cl-ok-bg);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+}
+
+@media (max-width: 760px) {
+    .cl-custom-sudoku-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cl-custom-pad {
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 480px) {
+    .cl-sudoku-in-input {
+        font-size: 0.94rem;
+    }
+}

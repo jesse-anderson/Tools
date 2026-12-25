@@ -36,6 +36,16 @@ import { renderSatStage, renderSatComparison } from './render-sat.js';
 import { renderColoringStage, renderColoringComparison } from './render-coloring.js';
 import { renderLpMipStage, renderKnapsackComparison } from './render-lpmip.js';
 import { renderFlowStage } from './render-flows.js';
+import {
+    UNIQUENESS_NODE_LIMIT,
+    CUSTOM_SOLVE_MAX_NODES,
+    parseSudokuString,
+    formatSudokuGivens,
+    findSudokuDuplicates,
+    classifyUniquenessResult,
+    checkSudokuUniqueness,
+    createCustomSudokuController
+} from './sudoku-custom.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -64,8 +74,11 @@ const state = {
     currentLesson: null,
     currentExports: [],
     activeExportIdx: 0,
-    secondaryData: null
+    secondaryData: null,
+    customSudokuUniqueness: null
 };
+
+let customSudoku = null;
 
 const player = new TracePlayer(handlePlayerUpdate);
 
@@ -488,7 +501,7 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
 
     const targets = [
         { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess' || s.kind === 'try_k' || s.kind === 'min_cut') },
-        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict' || ((lesson.lessonKind === 'nurse' || lesson.lessonKind === 'oven') && s.kind === 'infeasible')) },
+        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict' || ((lesson.lessonKind === 'nurse' || lesson.lessonKind === 'oven' || lesson.lessonKind === 'sudoku') && s.kind === 'infeasible')) },
         { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn') }
     ];
     for (const t of targets) {
@@ -529,6 +542,31 @@ function syncSatLessonPicker(presetKey) {
                         syncCpLessonPicker('sudoku_4x4');
                         setSecondary(null);
                         switchMode('cp');
+                    }
+                }),
+                '.'
+            );
+            return;
+        }
+        if (presetKey === 'sudoku_custom') {
+            $('lessonHeading').textContent = 'How a SAT Solver Solves Your 9x9 Sudoku';
+            const lead = $('lessonLead');
+            clear(lead);
+            lead.append(
+                'This is your custom 9x9 Sudoku from the CP tab encoded as 729 Boolean variables and CNF clauses for cells, rows, columns, and 3x3 boxes. Step forward to watch unit propagation and conflict learning, or ',
+                el('a', {
+                    href: '#cp-sudoku-custom',
+                    className: 'cl-inline-link',
+                    id: 'satToCpSudokuCustomLink',
+                    text: 'edit this puzzle in the CP tab',
+                    onClick: (ev) => {
+                        ev.preventDefault();
+                        $('cpPresetSelect').value = 'sudoku_custom';
+                        applyDefaultValOrderForCpPreset('sudoku_custom');
+                        syncCpLessonPicker('sudoku_custom');
+                        setSecondary(null);
+                        if (customSudoku) customSudoku.setEditorOpen(true);
+                        switchMode('cp', false);
                     }
                 }),
                 '.'
@@ -681,6 +719,9 @@ function syncCpLessonCopy(presetKey) {
         $('lessonLead').textContent = scenario === 'overbooked'
             ? 'Four bakery jobs compete for one oven from 8:00 to 14:00, with tight morning deadlines (Bread and Pie by 12:00, Cookies by 11:00, and Pie after Bread). Step forward to watch non-overlap and dough-order rules exhaust every option and prove no schedule fits.'
             : 'Four bakery jobs (Bread 2 h, Cookies 1 h, Pie 2 h, Cake 1 h) share one oven from 8:00 to 14:00, with Pie after Bread (shared dough) and Cookies finished by 10:00. Step forward to watch faint possible starts disappear until every job lands cleanly on the timeline.';
+    } else if (presetKey === 'sudoku_custom') {
+        $('lessonHeading').textContent = 'Solve Your Own 9x9 Sudoku';
+        $('lessonLead').textContent = 'Type digits into the grid (arrow keys move between cells) or paste an 81-character puzzle, then press Solve puzzle to step through the same pencil marks, plain sentences, guesses, and dead ends.';
     } else {
         $('lessonHeading').textContent = 'How a Constraint Solver Solves Sudoku';
         $('lessonLead').textContent = 'Every empty cell starts with pencil marks for the digits still possible. Step forward to watch simple row, column, and box rules cross off impossible digits, make a guess when stuck, hit a dead end, and undo back to try the other choice.';
@@ -690,8 +731,13 @@ function syncCpLessonCopy(presetKey) {
         && presetKey !== 'worker_assignment'
         && presetKey !== 'nurse_scheduling'
         && presetKey !== 'oven_scheduling';
+    const isFixed9x9Sudoku = presetKey === 'sudoku_guided'
+        || presetKey === 'sudoku_wiki'
+        || presetKey === 'sudoku_inkala';
     $('cpDemoNote').hidden = !(isCp && isSudokuPreset);
     $('cpReginCallout').hidden = !(isCp && presetKey !== 'worker_assignment' && presetKey !== 'nurse_scheduling' && presetKey !== 'oven_scheduling');
+    $('sudokuCopyBar').hidden = !(isCp && isFixed9x9Sudoku);
+    $('customSudokuPanel').hidden = !(isCp && presetKey === 'sudoku_custom');
     syncNQueensSubbar();
     syncNurseSubbar();
     syncOvenSubbar();
@@ -938,6 +984,16 @@ async function buildCpPreset(preset, n) {
             english: 'Fill the Wikipedia 9x9 Sudoku example so every row, column, and 3x3 box contains digits 1..9 without repetition.'
         };
     }
+    if (preset === 'sudoku_custom') {
+        const givens = customSudoku ? customSudoku.getGivens() : '.'.repeat(81);
+        const clues = customSudoku ? customSudoku.getClueCount() : 0;
+        const built = await engine.buildSudokuCp(givens);
+        return {
+            built,
+            isSudoku: true,
+            english: `Fill your custom 9x9 Sudoku (${clues} ${clues === 1 ? 'clue' : 'clues'}) with digits 1..9 so every row, column, and 3x3 box contains all nine digits.`
+        };
+    }
     if (preset === 'nqueens') {
         const built = await engine.buildNQueensCp(n);
         return {
@@ -1013,16 +1069,44 @@ function loadCpResultIntoPlayer(presetKey, model, res, lessonOptions = {}) {
     player.load(buildCpTraceForPlayer(res), true);
 }
 
+async function getFixedSudokuGivens(presetKey) {
+    if (presetKey === 'sudoku_guided') return GUIDED_SUDOKU_GIVENS;
+    if (presetKey === 'sudoku_wiki') return state.anchors?.sudoku?.[0]?.givens || null;
+    if (presetKey === 'sudoku_inkala') return engine.inkala2012SudokuGivens();
+    return null;
+}
+
+function showCustomSudokuWaitingState() {
+    player.pause();
+    state.currentModel = null;
+    state.currentResult = null;
+    state.currentLesson = null;
+    state.customSudokuUniqueness = null;
+    setStatusBadge($('solveStatusBadge'), 'READY');
+    renderCertificate(null);
+    renderExports([]);
+    updateLessonJumpButtons(null);
+    player.load({ steps: [], totalSteps: 0, recordedSteps: 0, budget: 0, truncated: false }, true);
+}
+
 async function solveCpMode() {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
+    if (preset === 'sudoku_custom' && customSudoku?.getValidation().hasDuplicates) {
+        customSudoku.setEditorOpen(true);
+        setStatusBadge($('solveStatusBadge'), 'DUPLICATE', 'is-bad');
+        return;
+    }
     const n = state.nQueensN;
     const findAll = $('cpFindAll').checked && preset === 'nqueens';
     const allDifferentMode = $('cpAllDiffMode').value;
     const varOrdering = $('cpVarOrder').value;
     const valOrdering = $('cpValOrder').value;
 
+    if (preset === 'sudoku_custom' && customSudoku) {
+        customSudoku.setResultNotice(null);
+    }
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
     const { built, english, lessonOptions, extraExports } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
@@ -1044,7 +1128,8 @@ async function solveCpMode() {
         valOrdering,
         findAllSolutions: findAll,
         maxSolutions: findAll ? 1000 : 1,
-        traceBudget: findAll ? 150 : CP_TRACE_BUDGET
+        traceBudget: findAll ? 150 : CP_TRACE_BUDGET,
+        ...(preset === 'sudoku_custom' ? { maxNodes: CUSTOM_SOLVE_MAX_NODES } : {})
     };
     const [res, pyCode] = await Promise.all([
         engine.solveCp(built.json, opts),
@@ -1052,17 +1137,38 @@ async function solveCpMode() {
     ]);
     if (seq !== state.solveSeq) return;
 
+    let finalLessonOptions = lessonOptions || {};
+    if (preset === 'sudoku_custom') {
+        const uniqueness = await checkSudokuUniqueness(engine, built.json, res);
+        if (seq !== state.solveSeq) return;
+        state.customSudokuUniqueness = uniqueness;
+        finalLessonOptions = { ...finalLessonOptions, uniqueness };
+        if (customSudoku) {
+            customSudoku.setHasSolved(true);
+            customSudoku.setResultNotice(uniqueness);
+            customSudoku.setEditorOpen(false);
+        }
+        const satCustomBtn = document.querySelector('#satLessonPicker [data-sat-preset="sudoku_custom"]');
+        if (satCustomBtn) satCustomBtn.hidden = false;
+    } else {
+        state.customSudokuUniqueness = null;
+    }
+
     state.currentResult = res;
     setStatusBadge($('solveStatusBadge'), res.status, statusTone(res.status));
     renderCertificate(res.certificate);
     renderExports([{ label: 'OR-Tools Python', ext: 'py', code: pyCode }, ...(extraExports || [])]);
-    loadCpResultIntoPlayer(preset, built.model, res, lessonOptions);
+    loadCpResultIntoPlayer(preset, built.model, res, finalLessonOptions);
 }
 
 async function runCpComparison(kind) {
     const seq = ++state.solveSeq;
     const preset = $('cpPresetSelect').value;
     syncCpLessonPicker(preset);
+    if (preset === 'sudoku_custom' && customSudoku?.getValidation().hasDuplicates) {
+        customSudoku.setEditorOpen(true);
+        return;
+    }
     const n = state.nQueensN;
     const { built, lessonOptions } = await buildCpPreset(preset, n);
     if (seq !== state.solveSeq) return;
@@ -1157,6 +1263,15 @@ async function prepareSatModel() {
             cnf: c.cnf,
             dimacs: null,
             english: `Boolean CNF encoding of the Wikipedia 9x9 Sudoku (one Boolean per cell-digit pair) with ${amo} At-Most-One clauses.`
+        };
+    }
+    if (preset === 'sudoku_custom') {
+        const givens = customSudoku ? customSudoku.getGivens() : GUIDED_SUDOKU_GIVENS;
+        const c = await engine.compileSudokuSat(givens, amo);
+        return {
+            cnf: c.cnf,
+            dimacs: null,
+            english: `Boolean CNF encoding of your custom 9x9 Sudoku (one Boolean per cell-digit pair) with ${amo} At-Most-One clauses.`
         };
     }
     if (preset === 'satlib_uf20' || preset === 'satlib_uuf50') {
@@ -1773,6 +1888,8 @@ async function switchMode(mode, autoSolve = true) {
     else if (mode === 'sat') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('sudokuCopyBar').hidden = true;
+        $('customSudokuPanel').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         $('ovenPresetBar').hidden = true;
@@ -1780,6 +1897,8 @@ async function switchMode(mode, autoSolve = true) {
     } else if (mode === 'coloring') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('sudokuCopyBar').hidden = true;
+        $('customSudokuPanel').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         $('ovenPresetBar').hidden = true;
@@ -1787,6 +1906,8 @@ async function switchMode(mode, autoSolve = true) {
     } else if (mode === 'lpmip') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('sudokuCopyBar').hidden = true;
+        $('customSudokuPanel').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         $('ovenPresetBar').hidden = true;
@@ -1794,6 +1915,8 @@ async function switchMode(mode, autoSolve = true) {
     } else if (mode === 'flows') {
         $('cpDemoNote').hidden = true;
         $('cpReginCallout').hidden = true;
+        $('sudokuCopyBar').hidden = true;
+        $('customSudokuPanel').hidden = true;
         $('nqueensSizeBar').hidden = true;
         $('nursePresetBar').hidden = true;
         $('ovenPresetBar').hidden = true;
@@ -1883,12 +2006,37 @@ function wireEvents() {
     // CP lesson puzzle picker and quick jump buttons
     document.querySelectorAll('#cpLessonPicker .cl-pick-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-            $('cpPresetSelect').value = btn.dataset.cpPreset;
-            applyDefaultValOrderForCpPreset(btn.dataset.cpPreset);
-            syncCpLessonPicker(btn.dataset.cpPreset);
+            const preset = btn.dataset.cpPreset;
+            $('cpPresetSelect').value = preset;
+            applyDefaultValOrderForCpPreset(preset);
+            syncCpLessonPicker(preset);
             setSecondary(null);
+            if (preset === 'sudoku_custom' && customSudoku && !customSudoku.hasSolved()) {
+                customSudoku.setEditorOpen(true);
+                showCustomSudokuWaitingState();
+                return;
+            }
             solveCurrentMode();
         });
+    });
+
+    // Copy any fixed 9x9 Sudoku preset into the custom Sudoku editor.
+    $('btnEditPresetCopy').addEventListener('click', async () => {
+        const curPreset = $('cpPresetSelect').value;
+        const givens = await getFixedSudokuGivens(curPreset);
+        if (!givens || !customSudoku) return;
+        customSudoku.setHasSolved(false);
+        customSudoku.setGivens(givens, {
+            openEditor: true,
+            clearNotice: true,
+            statusMsg: 'Copied into your own 9x9 editor. Change any cells and press Solve puzzle.'
+        });
+        $('cpPresetSelect').value = 'sudoku_custom';
+        applyDefaultValOrderForCpPreset('sudoku_custom');
+        syncCpLessonPicker('sudoku_custom');
+        setSecondary(null);
+        showCustomSudokuWaitingState();
+        customSudoku.focusFirstCell();
     });
 
     // N-Queens top size bar (buttons + slider) mirrored with the fold slider
@@ -1992,9 +2140,15 @@ function wireEvents() {
 
     // CP controls
     $('cpPresetSelect').addEventListener('change', () => {
-        applyDefaultValOrderForCpPreset($('cpPresetSelect').value);
-        syncCpLessonPicker($('cpPresetSelect').value);
+        const preset = $('cpPresetSelect').value;
+        applyDefaultValOrderForCpPreset(preset);
+        syncCpLessonPicker(preset);
         setSecondary(null);
+        if (preset === 'sudoku_custom' && customSudoku && !customSudoku.hasSolved()) {
+            customSudoku.setEditorOpen(true);
+            showCustomSudokuWaitingState();
+            return;
+        }
         solveCurrentMode();
     });
     $('cpNurseScenario').addEventListener('change', () => {
@@ -2216,6 +2370,22 @@ async function loadBuildMeta() {
 }
 
 async function boot() {
+    customSudoku = createCustomSudokuController({
+        container: $('customSudokuPanel'),
+        getPresetGivens: getFixedSudokuGivens,
+        onSolve: () => {
+            $('cpPresetSelect').value = 'sudoku_custom';
+            syncCpLessonPicker('sudoku_custom');
+            setSecondary(null);
+            solveCurrentMode();
+        },
+        onTryInSat: async () => {
+            const satCustomBtn = document.querySelector('#satLessonPicker [data-sat-preset="sudoku_custom"]');
+            if (satCustomBtn) satCustomBtn.hidden = false;
+            $('satPresetSelect').value = 'sudoku_custom';
+            await switchMode('sat', true);
+        }
+    });
     renderProblemMap();
     renderExercises();
     renderGlossary();
@@ -2268,6 +2438,13 @@ window.ConstraintLab = {
     MINI_4X4_GIVENS,
     MINI_4X4_SOLUTION,
     buildMini4x4SudokuSat,
+    UNIQUENESS_NODE_LIMIT,
+    parseSudokuString,
+    formatSudokuGivens,
+    findSudokuDuplicates,
+    classifyUniquenessResult,
+    checkSudokuUniqueness,
+    getCustomSudoku: () => customSudoku,
     getState() {
         return {
             ready: state.ready,
@@ -2278,6 +2455,7 @@ window.ConstraintLab = {
             lesson: state.currentLesson,
             model: state.currentModel,
             secondaryData: state.secondaryData,
+            customSudokuUniqueness: state.customSudokuUniqueness,
             exportCount: state.currentExports.length,
             activeExport: state.currentExports[state.activeExportIdx]?.code ?? ''
         };

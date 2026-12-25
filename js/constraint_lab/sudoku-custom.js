@@ -476,6 +476,7 @@ export function createCustomSudokuController({ container, getPresetGivens, onSol
         const clean = VALID_DIGIT_RE.test(String(digit ?? '')) ? String(digit) : '';
         cells[idx] = clean;
         inputs[idx].value = clean;
+        setResultNotice(null);
         setPasteMessage('');
         syncValidationAndSummary();
     }
@@ -497,6 +498,7 @@ export function createCustomSudokuController({ container, getPresetGivens, onSol
             cells[i] = parsed.cells[i];
             inputs[i].value = parsed.cells[i];
         }
+        setResultNotice(null);
         syncValidationAndSummary();
         updatePeerHighlights();
         const dupNote = validation.hasDuplicates
