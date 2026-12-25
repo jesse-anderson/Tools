@@ -4159,6 +4159,60 @@ details[open] > .cl-step-guide-summary::before {
     color: var(--text-primary);
 }
 
+.cl-cpsat-why-sat {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+}
+
+.cl-cpsat-why-sat p {
+    margin: 0;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-why-sat .cl-h3 {
+    margin: 0;
+}
+
+.cl-cpsat-why-sat .cl-cpsat-clause-lazy {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-clause-parts {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.cl-cpsat-clause-part {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: baseline;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-clause-or {
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-clause-state.is-true {
+    color: var(--cl-ok-text);
+}
+
+.cl-cpsat-clause-state.is-false {
+    color: var(--cl-bad-text);
+}
+
 .cl-cpsat-derivation-fold {
     margin-top: 2px;
     padding-top: 6px;

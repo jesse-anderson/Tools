@@ -3,7 +3,7 @@
 // of learned rule sentences, visibly lit rule reuse, traceBudget cutoff, OR-Tools
 // export, keyboard navigation, WCAG AA contrast in both themes, and 390 px mobile.
 const { test, expect } = require('@playwright/test');
-const { expectPageToLoadCleanly, measureContrast } = require('./helpers.cjs');
+const { expectContrastAA, expectPageToLoadCleanly, measureContrast } = require('./helpers.cjs');
 
 const PAGE = '/tools/constraint-lab.html';
 const CLOCK_BASE = 8;
@@ -677,4 +677,57 @@ test('a rule condition that pins one time reads as that time', async ({ page, ba
   });
   expect(pinned).toBe('If Bread starts at 10:00, Cookies must start at 12:00 or later.');
   expect(open).toBe('If Bread starts at 10:00 or earlier and Bread starts at 9:00 or later, Cookies must start at 12:00 or later.');
+});
+
+test('a learned rule is shown as a SAT clause with the true state of each part', async ({ page, baseURL }) => {
+  await openCpSatTab(page, baseURL);
+  const note = page.locator('#cpsatWhySat');
+  await expect(note).toHaveCount(0);
+
+  for (const presetKey of ['three_jobs', 'five_jobs']) {
+    await page.locator(`#cpsatLessonPicker [data-cpsat-preset="${presetKey}"]`).click();
+    await expect.poll(
+      () => page.evaluate(() => window.ConstraintLab.getState().cpsatBundle?.spec?.key),
+      { timeout: 20_000 }
+    ).toBe(presetKey);
+
+    // Every step where a rule is learned or fires, against the raw trace rather than the page's own fields.
+    const targets = await page.evaluate(() => {
+      const b = window.ConstraintLab.getState().cpsatBundle;
+      return b.lcgLesson.steps.flatMap((st, i) => {
+        const raw = b.lcgResult.trace.steps[st.rawIndex];
+        const learned = raw?.kind === 'conflict' && raw.payload.learnedClause;
+        const fired = raw?.kind === 'propagate' && raw.payload.reasonSource?.kind === 'learnedRule';
+        return learned || fired ? [{ i, learned: Boolean(learned), size: (learned || raw.payload.reasonClause).length }] : [];
+      });
+    });
+    expect(targets.some((t) => t.learned) && targets.some((t) => !t.learned)).toBe(true);
+
+    for (const { i, learned, size } of targets) {
+      await page.evaluate((idx) => {
+        const scrub = document.querySelector('#traceScrubber');
+        scrub.value = String(idx);
+        scrub.dispatchEvent(new Event('input', { bubbles: true }));
+      }, i);
+      const states = await note.locator('.cl-cpsat-clause-part').evaluateAll((els) => els.map((e) => e.dataset.state));
+      expect(states.length, `${presetKey} step ${i}`).toBe(size);
+      const trueCount = states.filter((x) => x === 'true').length;
+      expect([trueCount, states.includes('open')], `${presetKey} step ${i}`).toEqual([learned ? 0 : 1, false]);
+      await expect(note).toContainText(learned ? 'has to back up' : (size > 1 ? 'unit propagation' : 'only one part'));
+    }
+  }
+
+  // Shown for the first rule of the small example in full, in both themes and on a phone.
+  await page.locator('#cpsatLessonPicker [data-cpsat-preset="three_jobs"]').click();
+  await expect.poll(() => page.evaluate(() => window.ConstraintLab.getState().cpsatBundle?.spec?.key)).toBe('three_jobs');
+  await page.locator('#btnJumpConflict').click();
+  await expect(note.locator('.cl-cpsat-clause-part')).toHaveText([
+    /the day finishes at 13:00 or later\s*False/,
+    /Bread starts at 10:00 or later\s*False/
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const sel of ['p', '.cl-cpsat-clause-text', '.cl-cpsat-clause-or', '.cl-cpsat-clause-state', '.cl-cpsat-clause-lazy']) {
+    await expectContrastAA(page, `#cpsatWhySat ${sel}`);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });

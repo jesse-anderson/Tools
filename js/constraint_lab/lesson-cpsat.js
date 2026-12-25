@@ -338,6 +338,29 @@ export function formatClauseSymbols(clause, geom) {
     }).join(' OR ');
 }
 
+// Each part of a rule is a yes/no statement. Read its state off the times still open.
+export function describeRuleAsClause(clause, domains, geom, mode) {
+    const parts = (clause || []).map((lit) => {
+        const values = [...(domains.get(lit.var) || [])];
+        const fits = values.filter((v) => (lit.op === 'ge' ? v >= lit.value : v <= lit.value)).length;
+        return {
+            text: formatBoundLiteral(lit, geom, 'condition'),
+            state: fits === 0 ? 'false' : (fits === values.length ? 'true' : 'open')
+        };
+    });
+    let verdict = '';
+    if (mode === 'learned') {
+        verdict = parts.length === 1
+            ? 'Right now its only part is false, so these guesses break the rule and the solver has to back up.'
+            : 'Right now every part is false, so these guesses break the rule and the solver has to back up.';
+    } else if (parts.length === 1) {
+        verdict = 'This rule has only one part, so that part must be true in any schedule still worth finding.';
+    } else {
+        verdict = 'Every other part was already false, so the last one had to be true. SAT calls this unit propagation.';
+    }
+    return { parts, verdict };
+}
+
 // Describe the exact reason source from an engine trace payload.
 export function describeReasonSource(reasonSource, geom) {
     if (!reasonSource) return 'Solver rule';

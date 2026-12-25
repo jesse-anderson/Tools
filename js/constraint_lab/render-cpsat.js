@@ -2,7 +2,7 @@
 // clock-time oven timeline with job bars, persistent learned rules shelf, and conflict trace.
 
 import { el } from './dom.js';
-import { CPSAT_CLOCK_BASE, formatClockOffset, formatClockSpan } from './lesson-cpsat.js';
+import { CPSAT_CLOCK_BASE, describeRuleAsClause, formatClockOffset, formatClockSpan } from './lesson-cpsat.js';
 
 function renderComparisonStrip(comparison, activeSolver, onSwitchSolver) {
     const wrap = el('div', {
@@ -268,6 +268,34 @@ function renderResolutionTraceCard(trace) {
     }
 
     return card;
+}
+
+// Shows the active rule as the SAT clause it is, with each part's state at this step.
+function renderWhySat(lessonStep, geom) {
+    const rule = (lessonStep.learnedRules || []).find((r) => r.id === lessonStep.activeRuleId);
+    if (!rule || !lessonStep.activeRuleMode) return null;
+    const { parts, verdict } = describeRuleAsClause(rule.clause, lessonStep.domains, geom, lessonStep.activeRuleMode);
+    const stateText = { true: 'True', false: 'False', open: 'Not settled yet' };
+
+    const list = el('ul', { className: 'cl-cpsat-clause-parts' });
+    parts.forEach((part, i) => {
+        list.appendChild(el('li', { className: 'cl-cpsat-clause-part', dataset: { state: part.state } }, [
+            el('span', { className: 'cl-cpsat-clause-or', text: i === 0 ? 'Either' : 'or' }),
+            el('span', { className: 'cl-cpsat-clause-text', text: part.text }),
+            el('strong', { className: `cl-cpsat-clause-state is-${part.state}`, text: stateText[part.state] })
+        ]));
+    });
+    if (parts.length === 1) list.querySelector('.cl-cpsat-clause-or').textContent = 'Always';
+
+    return el('section', { className: 'cl-cpsat-why-sat', id: 'cpsatWhySat', 'aria-label': 'Why this is SAT' }, [
+        el('h3', { className: 'cl-h3', text: `Why This Is SAT: Rule #${rule.number} as a Clause` }),
+        el('p', { text: `"${parts[0].text[0].toUpperCase()}${parts[0].text.slice(1)}" is either true or false, just like a SAT variable. So the rule is an ordinary SAT clause: at least one part must be true.` }),
+        list,
+        el('p', { className: 'cl-cpsat-clause-verdict', text: verdict }),
+        lessonStep.activeRuleMode === 'learned'
+            ? el('p', { className: 'cl-cpsat-clause-lazy', text: 'The solver writes clauses like this only when it needs them, instead of listing them all up front. That is the "lazy" in lazy clause generation.' })
+            : null
+    ].filter(Boolean));
 }
 
 function buildJobMeta(job, geom) {
@@ -555,6 +583,8 @@ export function renderCpSatStage({
     if (lessonStep.resolutionTrace) {
         leftCol.appendChild(renderResolutionTraceCard(lessonStep.resolutionTrace));
     }
+    const whySat = activeSolver === 'lcg' ? renderWhySat(lessonStep, geom) : null;
+    if (whySat) leftCol.appendChild(whySat);
 
     body.appendChild(leftCol);
 
