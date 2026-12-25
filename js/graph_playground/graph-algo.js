@@ -36,7 +36,7 @@ export const ALGO_GUIDE = {
         how: 'Runs Tarjan depth-first search ignoring direction. A non-root node is a cut node (also called an articulation point) when at least one child subtree cannot reach above it without passing through that node, so removing it splits its component; a root is one if it has two or more independent DFS children.'
     },
     stoer_wagner: {
-        how: 'Repeatedly grows a tightly connected set by adding the most strongly linked node until two nodes remain, records the cut separating the last node, and merges the last two nodes into one. Merging is safe because no cut that separates those two weighs less than the one just recorded. The smallest cut seen across all phases is the global minimum cut.',
+        how: 'Repeatedly grows a tightly connected set by adding the most strongly linked node until every node has been added, records the cut separating the last node, and merges the last two nodes into one. Merging is safe because no cut that separates those two weighs less than the one just recorded. The smallest cut seen across all phases is the global minimum cut.',
         uniqueness: 'A graph can have several minimum cuts with the same cut value; this shows one optimal cut.'
     },
     st_min_cut: {
