@@ -106,6 +106,23 @@ function buildFocusEdgeSet(focusEdges) {
     return set;
 }
 
+function formatEdgeScoreLabel(score) {
+    if (!Number.isFinite(score)) return '';
+    if (Math.abs(score - Math.round(score)) < 1e-4) {
+        return String(Math.round(score));
+    }
+    return score.toFixed(1);
+}
+
+function boxesOverlap(a, b, pad = 2) {
+    return !(
+        a.x2 + pad <= b.x1
+        || a.x1 >= b.x2 + pad
+        || a.y2 + pad <= b.y1
+        || a.y1 >= b.y2 + pad
+    );
+}
+
 export function drawGraphCanvas(canvas, options) {
     const {
         graph,
@@ -113,6 +130,9 @@ export function drawGraphCanvas(canvas, options) {
         focusNodes = [],
         focusEdges = [],
         removedEdges = [],
+        edgeList = null,
+        edgeScores = null,
+        lastRemovedEdge = null,
         disconnectedCommunities = new Set(),
         hoverNode = -1,
         showLabels = true
@@ -124,13 +144,42 @@ export function drawGraphCanvas(canvas, options) {
     ctx.fillStyle = theme.canvasBg;
     ctx.fillRect(0, 0, width, height);
 
-    if (!graph || !graph.n) return;
+    if (!graph || !graph.n) {
+        return { hasEdgeScores: false, scoredEdges: [], placedEdgeLabels: [] };
+    }
 
     const pad = Math.max(24, Math.min(40, Math.min(width, height) * 0.08));
     const coords = graph.positions.map((p) => worldToScreen(p, width, height, pad));
     const focusNodeSet = new Set(focusNodes || []);
     const focusEdgeSet = buildFocusEdgeSet(focusEdges);
     const removedEdgeSet = buildFocusEdgeSet(removedEdges);
+
+    // Optional Girvan-Newman edge betweenness scores aligned with trace.edge_list.
+    const scoreByKey = new Map();
+    let maxScore = 0;
+    if (
+        Array.isArray(edgeList)
+        && Array.isArray(edgeScores)
+        && edgeList.length === edgeScores.length
+        && edgeList.length > 0
+    ) {
+        for (let i = 0; i < edgeList.length; i++) {
+            const raw = edgeScores[i];
+            if (raw === null || raw === undefined) continue;
+            const score = Number(raw);
+            if (!Number.isFinite(score)) continue;
+            const u = edgeList[i][0];
+            const v = edgeList[i][1];
+            const a = Math.min(u, v);
+            const b = Math.max(u, v);
+            scoreByKey.set(`${a}:${b}`, { u, v, score, edgeIndex: i });
+            if (score > maxScore) maxScore = score;
+        }
+    }
+    const hasEdgeScores = scoreByKey.size > 0;
+    const lastRemovedKey = Array.isArray(lastRemovedEdge) && lastRemovedEdge.length >= 2
+        ? `${Math.min(lastRemovedEdge[0], lastRemovedEdge[1])}:${Math.max(lastRemovedEdge[0], lastRemovedEdge[1])}`
+        : null;
 
     // Choose node radius cleanly based on graph size and canvas size.
     const minDim = Math.min(width, height);
@@ -145,9 +194,10 @@ export function drawGraphCanvas(canvas, options) {
                     : 3.5;
 
     const m = graph.edges.length / 2;
+    const scoredEdgesDrawn = [];
 
-    // 0. Previously removed edges (Girvan-Newman) drawn faintly as ghosted dotted lines.
-    if (removedEdgeSet.size > 0) {
+    if (hasEdgeScores) {
+        // 0. Edges already gone before the last removal (score is null).
         ctx.save();
         ctx.lineWidth = 1.0;
         ctx.strokeStyle = theme.edgeRemoved;
@@ -157,65 +207,152 @@ export function drawGraphCanvas(canvas, options) {
             const u = graph.edges[e * 2];
             const v = graph.edges[e * 2 + 1];
             const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
-            if (!removedEdgeSet.has(key) || focusEdgeSet.has(key)) continue;
+            if (scoreByKey.has(key) || focusEdgeSet.has(key)) continue;
             ctx.moveTo(coords[u].x, coords[u].y);
             ctx.lineTo(coords[v].x, coords[v].y);
         }
         ctx.stroke();
         ctx.restore();
-    }
 
-    // 1. Inter-community edges (subtler so clusters pop).
-    ctx.save();
-    ctx.lineWidth = 1.1;
-    ctx.strokeStyle = theme.edgeInter;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    for (let e = 0; e < m; e++) {
-        const u = graph.edges[e * 2];
-        const v = graph.edges[e * 2 + 1];
-        const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
-        if (focusEdgeSet.has(key) || removedEdgeSet.has(key)) continue;
-        if (membership && membership[u] === membership[v]) continue;
-        ctx.moveTo(coords[u].x, coords[u].y);
-        ctx.lineTo(coords[v].x, coords[v].y);
-    }
-    ctx.stroke();
-    ctx.restore();
+        // Earlier removals inside a coarse multi-removal step (score is null, in focusEdgeSet).
+        if (focusEdgeSet.size > 1) {
+            ctx.save();
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = theme.focus;
+            ctx.globalAlpha = 0.5;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            for (let e = 0; e < m; e++) {
+                const u = graph.edges[e * 2];
+                const v = graph.edges[e * 2 + 1];
+                const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+                if (scoreByKey.has(key) || !focusEdgeSet.has(key)) continue;
+                ctx.moveTo(coords[u].x, coords[u].y);
+                ctx.lineTo(coords[v].x, coords[v].y);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
 
-    // 2. Intra-community edges.
-    ctx.save();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = theme.edgeIntra;
-    ctx.beginPath();
-    for (let e = 0; e < m; e++) {
-        const u = graph.edges[e * 2];
-        const v = graph.edges[e * 2 + 1];
-        const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
-        if (focusEdgeSet.has(key) || removedEdgeSet.has(key)) continue;
-        if (!membership || membership[u] !== membership[v]) continue;
-        ctx.moveTo(coords[u].x, coords[u].y);
-        ctx.lineTo(coords[v].x, coords[v].y);
-    }
-    ctx.stroke();
-    ctx.restore();
+        // 1 & 2. Remaining scored edges with line width scaled by edge betweenness.
+        for (let e = 0; e < m; e++) {
+            const u = graph.edges[e * 2];
+            const v = graph.edges[e * 2 + 1];
+            const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+            const entry = scoreByKey.get(key);
+            if (!entry || key === lastRemovedKey) continue;
+            const norm = maxScore > 0 ? Math.max(0, Math.min(1, entry.score / maxScore)) : 0;
+            const lineWidth = 1.0 + 5.0 * norm;
+            const sameComm = membership && membership[u] === membership[v];
+            ctx.save();
+            ctx.lineWidth = lineWidth;
+            if (sameComm) {
+                const alpha = theme.light ? (0.28 + 0.38 * norm) : (0.26 + 0.36 * norm);
+                ctx.strokeStyle = theme.light
+                    ? `rgba(15, 23, 42, ${alpha.toFixed(3)})`
+                    : `rgba(226, 232, 240, ${alpha.toFixed(3)})`;
+            } else {
+                const alpha = theme.light ? (0.24 + 0.36 * norm) : (0.20 + 0.34 * norm);
+                ctx.strokeStyle = theme.light
+                    ? `rgba(71, 85, 105, ${alpha.toFixed(3)})`
+                    : `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
+                ctx.setLineDash([4, 3]);
+            }
+            ctx.beginPath();
+            ctx.moveTo(coords[u].x, coords[u].y);
+            ctx.lineTo(coords[v].x, coords[v].y);
+            ctx.stroke();
+            ctx.restore();
+            scoredEdgesDrawn.push({ u: entry.u, v: entry.v, score: entry.score, width: lineWidth, removed: false });
+        }
 
-    // 3. Focus edges (if present in the trace frame).
-    if (focusEdgeSet.size > 0) {
+        // 3. The removed edge of this step drawn on top in focus color at its scaled width.
+        if (lastRemovedKey && scoreByKey.has(lastRemovedKey)) {
+            const entry = scoreByKey.get(lastRemovedKey);
+            const norm = maxScore > 0 ? Math.max(0, Math.min(1, entry.score / maxScore)) : 1;
+            const lineWidth = Math.max(3.2, 1.0 + 5.0 * norm);
+            ctx.save();
+            ctx.lineWidth = lineWidth;
+            ctx.strokeStyle = theme.focus;
+            ctx.beginPath();
+            ctx.moveTo(coords[entry.u].x, coords[entry.u].y);
+            ctx.lineTo(coords[entry.v].x, coords[entry.v].y);
+            ctx.stroke();
+            ctx.restore();
+            scoredEdgesDrawn.push({ u: entry.u, v: entry.v, score: entry.score, width: lineWidth, removed: true });
+        }
+    } else {
+        // 0. Previously removed edges (Girvan-Newman) drawn faintly as ghosted dotted lines.
+        if (removedEdgeSet.size > 0) {
+            ctx.save();
+            ctx.lineWidth = 1.0;
+            ctx.strokeStyle = theme.edgeRemoved;
+            ctx.setLineDash([2, 4]);
+            ctx.beginPath();
+            for (let e = 0; e < m; e++) {
+                const u = graph.edges[e * 2];
+                const v = graph.edges[e * 2 + 1];
+                const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+                if (!removedEdgeSet.has(key) || focusEdgeSet.has(key)) continue;
+                ctx.moveTo(coords[u].x, coords[u].y);
+                ctx.lineTo(coords[v].x, coords[v].y);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // 1. Inter-community edges (subtler so clusters pop).
         ctx.save();
-        ctx.lineWidth = 2.8;
-        ctx.strokeStyle = theme.focus;
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = theme.edgeInter;
+        ctx.setLineDash([4, 3]);
         ctx.beginPath();
         for (let e = 0; e < m; e++) {
             const u = graph.edges[e * 2];
             const v = graph.edges[e * 2 + 1];
             const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
-            if (!focusEdgeSet.has(key)) continue;
+            if (focusEdgeSet.has(key) || removedEdgeSet.has(key)) continue;
+            if (membership && membership[u] === membership[v]) continue;
             ctx.moveTo(coords[u].x, coords[u].y);
             ctx.lineTo(coords[v].x, coords[v].y);
         }
         ctx.stroke();
         ctx.restore();
+
+        // 2. Intra-community edges.
+        ctx.save();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = theme.edgeIntra;
+        ctx.beginPath();
+        for (let e = 0; e < m; e++) {
+            const u = graph.edges[e * 2];
+            const v = graph.edges[e * 2 + 1];
+            const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+            if (focusEdgeSet.has(key) || removedEdgeSet.has(key)) continue;
+            if (!membership || membership[u] !== membership[v]) continue;
+            ctx.moveTo(coords[u].x, coords[u].y);
+            ctx.lineTo(coords[v].x, coords[v].y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Focus edges (if present in the trace frame).
+        if (focusEdgeSet.size > 0) {
+            ctx.save();
+            ctx.lineWidth = 2.8;
+            ctx.strokeStyle = theme.focus;
+            ctx.beginPath();
+            for (let e = 0; e < m; e++) {
+                const u = graph.edges[e * 2];
+                const v = graph.edges[e * 2 + 1];
+                const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+                if (!focusEdgeSet.has(key)) continue;
+                ctx.moveTo(coords[u].x, coords[u].y);
+                ctx.lineTo(coords[v].x, coords[v].y);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
     }
 
     // 4. Nodes, focus rings, disconnected-community markers, and labels.
@@ -224,6 +361,7 @@ export function drawGraphCanvas(canvas, options) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const nodeBoxes = [];
     for (let i = 0; i < graph.n; i++) {
         const { x, y } = coords[i];
         const comm = membership ? membership[i] : 0;
@@ -232,6 +370,8 @@ export function drawGraphCanvas(canvas, options) {
         const isHover = i === hoverNode;
         const isDisconnected = disconnectedCommunities.has(comm);
         const r = isFocus ? baseRadius * 1.18 : isHover ? baseRadius * 1.12 : baseRadius;
+
+        nodeBoxes.push({ x1: x - r - 3, y1: y - r - 3, x2: x + r + 3, y2: y + r + 3 });
 
         if (isDisconnected) {
             ctx.save();
@@ -273,6 +413,93 @@ export function drawGraphCanvas(canvas, options) {
             ctx.fillText(shortLabel, x, y + 0.5);
         }
     }
+
+    // 5. Collision-free edge betweenness value labels when space permits.
+    const placedEdgeLabels = [];
+    if (hasEdgeScores) {
+        ctx.save();
+        ctx.font = '600 9.5px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const occupied = [...nodeBoxes];
+        const candidates = [];
+        for (const [key, entry] of scoreByKey.entries()) {
+            const cu = coords[entry.u];
+            const cv = coords[entry.v];
+            if (!cu || !cv) continue;
+            const text = formatEdgeScoreLabel(entry.score);
+            const boxW = Math.ceil(ctx.measureText(text).width) + 8;
+            const boxH = 14;
+            const len = Math.hypot(cv.x - cu.x, cv.y - cu.y);
+            if (len < Math.max(boxW + baseRadius * 2.2, 30)) continue;
+            const mx = (cu.x + cv.x) / 2;
+            const my = (cu.y + cv.y) / 2;
+            const box = {
+                x1: mx - boxW / 2,
+                y1: my - boxH / 2,
+                x2: mx + boxW / 2,
+                y2: my + boxH / 2
+            };
+            if (box.x1 < 4 || box.y1 < 4 || box.x2 > width - 4 || box.y2 > height - 4) continue;
+            candidates.push({
+                ...entry,
+                isRemoved: key === lastRemovedKey,
+                text,
+                mx,
+                my,
+                boxW,
+                boxH,
+                box
+            });
+        }
+
+        // Place the removed edge first, then highest betweenness scores.
+        candidates.sort((a, b) => {
+            if (a.isRemoved !== b.isRemoved) return a.isRemoved ? -1 : 1;
+            if (b.score !== a.score) return b.score - a.score;
+            return a.edgeIndex - b.edgeIndex;
+        });
+
+        for (const cand of candidates) {
+            let collides = false;
+            for (let i = 0; i < occupied.length; i++) {
+                if (boxesOverlap(cand.box, occupied[i], 2)) {
+                    collides = true;
+                    break;
+                }
+            }
+            if (collides) continue;
+            occupied.push(cand.box);
+
+            ctx.fillStyle = theme.canvasBg;
+            ctx.fillRect(cand.box.x1, cand.box.y1, cand.boxW, cand.boxH);
+            ctx.strokeStyle = cand.isRemoved ? theme.focus : theme.border;
+            ctx.lineWidth = cand.isRemoved ? 1.4 : 1.0;
+            ctx.strokeRect(cand.box.x1, cand.box.y1, cand.boxW, cand.boxH);
+            ctx.fillStyle = theme.text;
+            ctx.fillText(cand.text, cand.mx, cand.my + 0.5);
+
+            placedEdgeLabels.push({
+                u: cand.u,
+                v: cand.v,
+                score: cand.score,
+                text: cand.text,
+                removed: cand.isRemoved,
+                x1: cand.box.x1,
+                y1: cand.box.y1,
+                x2: cand.box.x2,
+                y2: cand.box.y2
+            });
+        }
+        ctx.restore();
+    }
+
+    return {
+        hasEdgeScores,
+        scoredEdges: scoredEdgesDrawn,
+        placedEdgeLabels
+    };
 }
 
 export function hitTestNode(canvas, graph, clientX, clientY) {
