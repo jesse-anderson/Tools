@@ -17,6 +17,10 @@
     --gc-agg-text: #c4b5fd;
     --gc-split-bg: rgba(251, 191, 36, 0.16);
     --gc-split-text: #fbbf24;
+    --gc-eig-used-text: #4ade80;
+    --gc-eig-tie-text: #fde68a;
+    --gc-badge-removed-text: #fde68a;
+    --gc-badge-tied-text: #7dd3fc;
 }
 
 [data-theme="light"] {
@@ -35,6 +39,10 @@
     --gc-agg-text: #6d28d9;
     --gc-split-bg: rgba(180, 83, 9, 0.12);
     --gc-split-text: #b45309;
+    --gc-eig-used-text: #166534;
+    --gc-eig-tie-text: #92400e;
+    --gc-badge-removed-text: #92400e;
+    --gc-badge-tied-text: #075985;
 }
 
 [hidden] {
@@ -185,7 +193,8 @@
 .gc-dendro-canvas:focus-visible,
 .gc-howto-link:focus-visible,
 .gc-step-guide-summary:focus-visible,
-.gc-step-section-summary:focus-visible {
+.gc-step-section-summary:focus-visible,
+.gc-inline-fold-summary:focus-visible {
     outline: 2px solid var(--accent-educational);
     outline-offset: 2px;
 }
@@ -987,6 +996,202 @@
     text-underline-offset: 2px;
 }
 
+/* Spectral view switch, axis picker, eigenvalues, and Girvan-Newman betweenness table */
+.gc-spectral-controls {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.gc-axis-picker {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.gc-axis-field {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.gc-axis-select {
+    padding: 5px 8px;
+    font-size: 0.8rem;
+}
+
+.gc-view-note {
+    margin: 0 0 8px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.gc-step-notice {
+    margin: 2px 0 0;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border-left: 3px solid var(--gc-focus);
+    background: var(--gc-focus-dim);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.gc-eig-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.gc-eig-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.gc-eig-item.is-used {
+    border-color: var(--accent-educational);
+    background: var(--gc-ok-bg);
+    color: var(--text-primary);
+}
+
+.gc-eig-item.is-boundary-tie {
+    border-color: var(--gc-focus);
+    background: var(--gc-focus-dim);
+    color: var(--text-primary);
+}
+
+.gc-eig-idx {
+    font-weight: 600;
+}
+
+.gc-eig-val {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.gc-eig-tag {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--gc-eig-used-text);
+}
+
+.gc-eig-item.is-boundary-tie .gc-eig-tag {
+    color: var(--gc-eig-tie-text);
+}
+
+.gc-inline-fold {
+    margin-top: 10px;
+}
+
+.gc-inline-fold-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    padding: 2px 0;
+    border-radius: 4px;
+}
+
+.gc-betweenness-fold[open] > .gc-step-guide-summary::after {
+    content: '-';
+}
+
+.gc-betweenness-body {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    min-width: 0;
+}
+
+.gc-table-wrap {
+    margin-top: 8px;
+    max-height: 280px;
+    overflow: auto;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.gc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+}
+
+.gc-table th,
+.gc-table td {
+    text-align: left;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.gc-table th {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.gc-table td {
+    color: var(--text-primary);
+}
+
+.gc-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.gc-table tbody tr.is-removed {
+    background: var(--gc-focus-dim);
+    font-weight: 600;
+}
+
+.gc-edge-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.gc-edge-badge.is-removed {
+    background: var(--gc-focus-dim);
+    color: var(--gc-badge-removed-text);
+}
+
+.gc-edge-badge.is-tied {
+    background: var(--gc-phase-bg);
+    color: var(--gc-badge-tied-text);
+}
+
 /* Responsive restacking */
 @media (max-width: 960px) {
     .gc-workspace {
@@ -1020,5 +1225,25 @@
 
     .gc-title-row {
         gap: 12px;
+    }
+}
+
+@media (max-width: 520px) {
+    .gc-panel {
+        padding: 12px;
+    }
+
+    .gc-seg-3 {
+        grid-template-columns: 1fr;
+    }
+
+    .gc-axis-picker {
+        grid-template-columns: 1fr;
+    }
+
+    .gc-table th,
+    .gc-table td {
+        padding: 5px 6px;
+        font-size: 0.74rem;
     }
 }

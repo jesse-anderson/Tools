@@ -45,6 +45,8 @@ import {
     drawEmbeddingCanvas,
     hitTestEmbeddingNode,
     extractSpectralStepState,
+    resolveSpectralPlotData,
+    normalizeColumnPair,
     computeEmbeddingBounds
 } from './embedding.js';
 import { buildGirvanNewmanDendrogram } from './gn-dendrogram.js';
@@ -65,10 +67,10 @@ const PHASE_INFO = {
     remove_edge: 'Removing the remaining edge with the highest shortest-path betweenness.',
     split: 'Edge removal disconnected a component, creating a new level in the dendrogram.',
     merge: 'Merging the closest pair of clusters into a new level in the dendrogram.',
-    embed: 'Computed top k normalized Laplacian eigenvectors and row-normalized each node.',
-    init_centroid: 'k-means++ selecting an initial centroid in the eigenvector embedding.',
-    assign: 'Assigning every node in the eigenvector embedding to its nearest k-means centroid.',
-    iterate: 'Completed one k-means assignment and centroid-update iteration.',
+    embed: 'Computed the k smallest-eigenvalue normalized Laplacian eigenvectors (same vectors as the k largest of D^(-1/2) A D^(-1/2)) and row-normalized each node.',
+    init_centroid: 'k-means++ selecting an initial centroid in the row-normalized eigenvector space.',
+    assign: 'Assigning every node in the row-normalized eigenvector space to its nearest k-means centroid.',
+    iterate: 'Completed one k-means iteration: centroids moved to updated positions (reported inertia was measured before the move).',
     relabel: 'Node adopts the most common label among its neighbors (ties broken randomly).',
     sweep: 'Completed one randomized asynchronous sweep across all nodes.',
     done: 'Converged: no further aggregation improves modularity.'
@@ -172,6 +174,11 @@ const state = {
     spectralK: 0,
     spectralFixedK: 4,
     spectralPickedK: null,
+    spectralView: 'kmeans',
+    spectralColX: 0,
+    spectralColY: 1,
+    lastSpectralPlot: null,
+    lastGraphRender: null,
     mixing: 0.15,
     graphSeed: 7,
     stabilitySeeds: 20,
@@ -295,6 +302,13 @@ function collectDom() {
         'runBtn', 'showLabelsCheck',
         'visualGrid', 'graphCanvas', 'graphMeta', 'hoverReadout',
         'embeddingColumn', 'embeddingMeta', 'embeddingCanvas', 'embeddingReadout',
+        'spectralViewKmeans', 'spectralViewEigen', 'spectralAxisControls',
+        'spectralColX', 'spectralColY', 'embeddingViewNote',
+        'eigenvaluesPanel', 'eigenvaluesMeta', 'eigenvaluesExplain',
+        'eigenvaluesZeroNote', 'eigenvaluesTieNote', 'eigenvaluesList',
+        'eigenvaluesAllFold', 'eigenvaluesAllSummary', 'eigenvaluesAllList',
+        'gnTieNotice', 'gnCoarseNotice', 'gnBetweennessFold', 'gnBetweennessSummary',
+        'gnBetweennessMeta', 'gnBetweennessTableWrap', 'gnBetweennessBody',
         'stepStartBtn', 'stepBackBtn', 'playPauseBtn', 'stepForwardBtn',
         'stepEndBtn', 'speedSelect', 'traceScrubber', 'stepCounter',
         'phaseBadge', 'phaseExplain', 'frameNote', 'frameMetric', 'traceCapNotice',
@@ -393,7 +407,7 @@ function syncSpectralControlsUi() {
     if (dom.spectralAutoCheck) dom.spectralAutoCheck.checked = isAuto;
     if (dom.spectralKSlider) {
         dom.spectralKSlider.disabled = isAuto;
-        dom.spectralKSlider.value = String(Math.min(15, Math.max(2, state.spectralFixedK)));
+        dom.spectralKSlider.value = String(Math.min(15, Math.max(1, state.spectralFixedK)));
     }
     if (dom.spectralKInput) {
         dom.spectralKInput.disabled = isAuto;
@@ -508,6 +522,22 @@ function setAlgorithmUi(algo) {
     }
     if (dom.embeddingColumn) {
         dom.embeddingColumn.hidden = !isSpec;
+    }
+    if (dom.eigenvaluesPanel) {
+        dom.eigenvaluesPanel.hidden = !isSpec;
+    }
+    if (dom.gnBetweennessFold) {
+        dom.gnBetweennessFold.hidden = !isGn;
+    }
+    if (!isGn) {
+        if (dom.gnTieNotice) {
+            dom.gnTieNotice.hidden = true;
+            dom.gnTieNotice.textContent = '';
+        }
+        if (dom.gnCoarseNotice) {
+            dom.gnCoarseNotice.hidden = true;
+            dom.gnCoarseNotice.textContent = '';
+        }
     }
     if (dom.visualGrid) {
         dom.visualGrid.classList.toggle('has-embedding', isSpec);
@@ -1025,6 +1055,8 @@ function runClustering() {
         if (dom.runAriBtn && state.algorithm === 'spectral') dom.runAriBtn.disabled = true;
         if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = !isHier;
         if (dom.embeddingColumn) dom.embeddingColumn.hidden = state.algorithm !== 'spectral';
+        if (dom.eigenvaluesPanel) dom.eigenvaluesPanel.hidden = state.algorithm !== 'spectral';
+        if (dom.gnBetweennessFold) dom.gnBetweennessFold.hidden = state.algorithm !== 'girvan_newman';
         updateWorkerBanner();
 
         const worker = ensureGnWorker();
@@ -1060,6 +1092,16 @@ function runClustering() {
     if (dendroCtrl) dendroCtrl.setTree(null);
     if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
     if (dom.embeddingColumn) dom.embeddingColumn.hidden = true;
+    if (dom.eigenvaluesPanel) dom.eigenvaluesPanel.hidden = true;
+    if (dom.gnBetweennessFold) dom.gnBetweennessFold.hidden = true;
+    if (dom.gnTieNotice) {
+        dom.gnTieNotice.hidden = true;
+        dom.gnTieNotice.textContent = '';
+    }
+    if (dom.gnCoarseNotice) {
+        dom.gnCoarseNotice.hidden = true;
+        dom.gnCoarseNotice.textContent = '';
+    }
 
     const capApplied = state.granularity === 1 && g.n > FINE_TRACE_CAP_NODE_THRESHOLD;
     const maxFrames = capApplied ? FINE_TRACE_MAX_FRAMES : 0;
@@ -1197,6 +1239,376 @@ function currentFrame() {
     return state.trace.frames[idx];
 }
 
+function formatEigenvalue(val) {
+    const num = Number(val) || 0;
+    return Math.abs(num) < 1e-9 ? '0.0000' : num.toFixed(4);
+}
+
+function buildEigenvalueChip(indexZeroBased, val, isUsed, isBoundaryTie) {
+    const item = document.createElement('div');
+    item.className = 'gc-eig-item';
+    if (isUsed) item.classList.add('is-used');
+    if (isBoundaryTie) item.classList.add('is-boundary-tie');
+    item.setAttribute('role', 'listitem');
+    item.dataset.index = String(indexZeroBased + 1);
+    item.dataset.value = String(val);
+    item.dataset.used = String(isUsed);
+
+    const idxSpan = document.createElement('span');
+    idxSpan.className = 'gc-eig-idx';
+    idxSpan.textContent = `L${indexZeroBased + 1}`;
+    item.appendChild(idxSpan);
+
+    const valSpan = document.createElement('span');
+    valSpan.className = 'gc-eig-val';
+    valSpan.textContent = formatEigenvalue(val);
+    item.appendChild(valSpan);
+
+    if (isBoundaryTie) {
+        const tag = document.createElement('span');
+        tag.className = 'gc-eig-tag';
+        tag.textContent = isUsed ? 'used (tie)' : 'tie';
+        item.appendChild(tag);
+    } else if (isUsed) {
+        const tag = document.createElement('span');
+        tag.className = 'gc-eig-tag';
+        tag.textContent = 'used';
+        item.appendChild(tag);
+    }
+    return item;
+}
+
+function renderEigenvaluesPanel() {
+    if (!dom.eigenvaluesPanel) return;
+    const eigenvalues = Array.isArray(state.trace?.eigenvalues) ? state.trace.eigenvalues : [];
+    if (state.algorithm !== 'spectral' || !eigenvalues.length) {
+        dom.eigenvaluesPanel.hidden = true;
+        return;
+    }
+
+    dom.eigenvaluesPanel.hidden = false;
+    const stepState = extractSpectralStepState(state.trace, state.frameIndex);
+    const pickedK = Math.max(0, Math.min(eigenvalues.length, stepState.pickedK || state.directCommunities || 0));
+    const zeroCount = eigenvalues.filter((v) => Math.abs(Number(v)) < 1e-9).length;
+    const hasCutoffTie = pickedK >= 1
+        && pickedK < eigenvalues.length
+        && Math.abs(Number(eigenvalues[pickedK - 1]) - Number(eigenvalues[pickedK])) <= 1e-6;
+
+    if (dom.eigenvaluesMeta) {
+        dom.eigenvaluesMeta.textContent = `Using smallest k = ${pickedK} of ${eigenvalues.length}`;
+    }
+    if (dom.eigenvaluesZeroNote) {
+        dom.eigenvaluesZeroNote.textContent = `The number of zero eigenvalues is the number of connected components (${zeroCount} ${zeroCount === 1 ? 'zero' : 'zeros'}, ${zeroCount} ${zeroCount === 1 ? 'connected component' : 'connected components'}).`;
+    }
+    if (dom.eigenvaluesTieNote) {
+        if (hasCutoffTie) {
+            dom.eigenvaluesTieNote.hidden = false;
+            dom.eigenvaluesTieNote.textContent = `Eigenvalues ${pickedK} and ${pickedK + 1} are equal (${formatEigenvalue(eigenvalues[pickedK - 1])} and ${formatEigenvalue(eigenvalues[pickedK])}), so the choice of eigenvectors at the k = ${pickedK} cutoff is arbitrary within that eigenspace.`;
+        } else {
+            dom.eigenvaluesTieNote.hidden = true;
+            dom.eigenvaluesTieNote.textContent = '';
+        }
+    }
+
+    const shownCount = Math.min(eigenvalues.length, Math.max(12, pickedK + 4));
+    if (dom.eigenvaluesList) {
+        dom.eigenvaluesList.replaceChildren();
+        for (let i = 0; i < shownCount; i++) {
+            const isUsed = i < pickedK;
+            const isTie = hasCutoffTie && (i === pickedK - 1 || i === pickedK);
+            dom.eigenvaluesList.appendChild(buildEigenvalueChip(i, eigenvalues[i], isUsed, isTie));
+        }
+    }
+
+    if (dom.eigenvaluesAllFold && dom.eigenvaluesAllList) {
+        if (eigenvalues.length > shownCount) {
+            dom.eigenvaluesAllFold.hidden = false;
+            if (dom.eigenvaluesAllSummary) {
+                dom.eigenvaluesAllSummary.textContent = `Show all ${eigenvalues.length} eigenvalues`;
+            }
+            dom.eigenvaluesAllList.replaceChildren();
+            for (let i = 0; i < eigenvalues.length; i++) {
+                const isUsed = i < pickedK;
+                const isTie = hasCutoffTie && (i === pickedK - 1 || i === pickedK);
+                dom.eigenvaluesAllList.appendChild(buildEigenvalueChip(i, eigenvalues[i], isUsed, isTie));
+            }
+        } else {
+            dom.eigenvaluesAllFold.hidden = true;
+            dom.eigenvaluesAllFold.open = false;
+            dom.eigenvaluesAllList.replaceChildren();
+        }
+    }
+}
+
+function syncSpectralAxisControls(kmeansDims) {
+    const showPicker = state.spectralView === 'kmeans' && kmeansDims > 2;
+    if (dom.spectralAxisControls) {
+        dom.spectralAxisControls.hidden = !showPicker;
+    }
+    if (kmeansDims < 2) {
+        state.spectralColX = 0;
+        state.spectralColY = 0;
+        return;
+    }
+    const pair = normalizeColumnPair(kmeansDims, state.spectralColX, state.spectralColY);
+    state.spectralColX = pair.colX;
+    state.spectralColY = pair.colY;
+
+    if (!showPicker) return;
+
+    const syncSelect = (sel, activeVal) => {
+        if (!sel) return;
+        if (sel.options.length !== kmeansDims) {
+            sel.replaceChildren();
+            for (let c = 0; c < kmeansDims; c++) {
+                const opt = document.createElement('option');
+                opt.value = String(c);
+                opt.textContent = `Col ${c + 1} (v${c + 1})`;
+                sel.appendChild(opt);
+            }
+        }
+        sel.value = String(activeVal);
+    };
+    syncSelect(dom.spectralColX, state.spectralColX);
+    syncSelect(dom.spectralColY, state.spectralColY);
+}
+
+function syncSpectralViewUi(resolved) {
+    const isKmeans = state.spectralView !== 'eigen';
+    if (dom.spectralViewKmeans) {
+        dom.spectralViewKmeans.classList.toggle('is-active', isKmeans);
+        dom.spectralViewKmeans.setAttribute('aria-pressed', String(isKmeans));
+    }
+    if (dom.spectralViewEigen) {
+        dom.spectralViewEigen.classList.toggle('is-active', !isKmeans);
+        dom.spectralViewEigen.setAttribute('aria-pressed', String(!isKmeans));
+    }
+
+    if (!resolved) return;
+
+    const kVal = resolved.k || state.directCommunities;
+    const kLabel = state.spectralK === 0
+        ? `Picked k = ${kVal} (auto)`
+        : `k = ${state.spectralK}`;
+
+    if (dom.embeddingMeta) {
+        if (resolved.mode === 'kmeans') {
+            if (resolved.status === 'no_kmeans') {
+                dom.embeddingMeta.textContent = `${kLabel} | k-means did not run`;
+            } else if (resolved.status === 'k_is_1') {
+                dom.embeddingMeta.textContent = `${kLabel} | 1D (single cluster)`;
+            } else if (resolved.kmeansDims === 2) {
+                dom.embeddingMeta.textContent = `${kLabel} | exact 2D (unit circle)`;
+            } else {
+                dom.embeddingMeta.textContent = `${kLabel} | cols ${resolved.colX + 1} & ${resolved.colY + 1} of ${resolved.kmeansDims}`;
+            }
+        } else {
+            dom.embeddingMeta.textContent = resolved.n === 2
+                ? `${kLabel} | eigenvectors 1 & 2 (n = 2)`
+                : `${kLabel} | eigenvectors 2 & 3`;
+        }
+    }
+
+    if (dom.embeddingViewNote) {
+        if (resolved.mode === 'kmeans') {
+            if (resolved.status === 'no_kmeans' || resolved.status === 'k_is_1') {
+                dom.embeddingViewNote.textContent = resolved.statusMessage;
+            } else if (resolved.kmeansDims === 2) {
+                dom.embeddingViewNote.textContent = 'Exact 2D space k-means used: first 2 eigenvectors with rows scaled to unit length (points sit on the unit circle). Diamonds mark the engine\'s k-means centroids.';
+            } else {
+                dom.embeddingViewNote.textContent = `2D projection of the ${resolved.kmeansDims}D row-normalized space k-means used (plotting columns ${resolved.colX + 1} and ${resolved.colY + 1} of ${resolved.kmeansDims}). Diamonds mark the engine's k-means centroids.`;
+            }
+        } else if (resolved.n === 2) {
+            dom.embeddingViewNote.textContent = 'k-means did not use this picture; it ran on the row-normalized first k eigenvectors. With n = 2, this view plots raw eigenvectors 1 and 2, and diamonds mark each cluster\'s average position, not k-means centroids.';
+        } else {
+            dom.embeddingViewNote.textContent = 'k-means did not use this picture; it ran on the row-normalized first k eigenvectors. Diamonds here mark each cluster\'s average (v2, v3) position, not k-means centroids.';
+        }
+    }
+
+    if (dom.embeddingCanvas) {
+        const label = resolved.mode === 'kmeans'
+            ? `Row-normalized k-means space plot (${resolved.xAxisLabel || 'no 2D plane'} vs ${resolved.yAxisLabel || ''})`
+            : `Raw eigenvector plot (${resolved.xAxisLabel} vs ${resolved.yAxisLabel})`;
+        dom.embeddingCanvas.setAttribute('aria-label', label);
+    }
+}
+
+function edgeKey(u, v) {
+    return `${Math.min(u, v)}:${Math.max(u, v)}`;
+}
+
+function formatEdgeLabel(graph, u, v) {
+    const lu = graph?.labels?.[u] ?? String(u);
+    const lv = graph?.labels?.[v] ?? String(v);
+    return `${lu} - ${lv}`;
+}
+
+function renderGirvanNewmanBetweenness(frame) {
+    const empty = { hasScores: false, edgeList: null, edgeScores: null, lastRemovedEdge: null };
+    if (state.algorithm !== 'girvan_newman') {
+        if (dom.gnBetweennessFold) dom.gnBetweennessFold.hidden = true;
+        if (dom.gnTieNotice) {
+            dom.gnTieNotice.hidden = true;
+            dom.gnTieNotice.textContent = '';
+        }
+        if (dom.gnCoarseNotice) {
+            dom.gnCoarseNotice.hidden = true;
+            dom.gnCoarseNotice.textContent = '';
+        }
+        return empty;
+    }
+
+    if (dom.gnBetweennessFold) dom.gnBetweennessFold.hidden = false;
+
+    const edgeList = Array.isArray(state.trace?.edge_list) ? state.trace.edge_list : [];
+    const edgeScores = Array.isArray(frame?.edge_scores) ? frame.edge_scores : [];
+    const isRemovalStep = (frame.phase === 'remove_edge' || frame.phase === 'split')
+        && edgeList.length > 0
+        && edgeScores.length === edgeList.length;
+
+    if (!isRemovalStep) {
+        if (dom.gnTieNotice) {
+            dom.gnTieNotice.hidden = true;
+            dom.gnTieNotice.textContent = '';
+        }
+        if (dom.gnCoarseNotice) {
+            dom.gnCoarseNotice.hidden = true;
+            dom.gnCoarseNotice.textContent = '';
+        }
+        if (dom.gnBetweennessSummary) {
+            dom.gnBetweennessSummary.textContent = 'Edge betweenness scores (step to a removal or split)';
+        }
+        if (dom.gnBetweennessMeta) {
+            dom.gnBetweennessMeta.textContent = 'Step to any edge-removal or split frame to inspect every remaining edge\'s betweenness score.';
+        }
+        if (dom.gnBetweennessTableWrap) dom.gnBetweennessTableWrap.hidden = true;
+        if (dom.gnBetweennessBody) dom.gnBetweennessBody.replaceChildren();
+        return empty;
+    }
+
+    const removedEdges = Array.isArray(frame.removed_edges) ? frame.removed_edges : [];
+    const lastRemoved = removedEdges.length ? removedEdges[removedEdges.length - 1] : null;
+    const lastRemovedKey = lastRemoved ? edgeKey(lastRemoved[0], lastRemoved[1]) : null;
+    const tiedEdges = Array.isArray(frame.tied_edges) ? frame.tied_edges : [];
+    const tiedSet = new Set(tiedEdges.map((pair) => edgeKey(pair[0], pair[1])));
+
+    const rows = [];
+    for (let i = 0; i < edgeList.length; i++) {
+        const raw = edgeScores[i];
+        if (raw === null || raw === undefined) continue;
+        const score = Number(raw);
+        if (!Number.isFinite(score)) continue;
+        const u = edgeList[i][0];
+        const v = edgeList[i][1];
+        const key = edgeKey(u, v);
+        rows.push({
+            edgeIndex: i,
+            u,
+            v,
+            score,
+            removed: key === lastRemovedKey,
+            tied: tiedSet.has(key)
+        });
+    }
+
+    rows.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return a.edgeIndex - b.edgeIndex;
+    });
+
+    const alreadyGone = edgeList.length - rows.length;
+    const remLabel = lastRemoved ? formatEdgeLabel(state.graph, lastRemoved[0], lastRemoved[1]) : '';
+    const topScore = rows.length ? rows[0].score : Number(frame.metric) || 0;
+
+    if (dom.gnTieNotice) {
+        if (tiedEdges.length > 0) {
+            dom.gnTieNotice.hidden = false;
+            dom.gnTieNotice.textContent = `Tie: ${tiedEdges.length} edges tied for highest betweenness (${topScore.toFixed(2)}); the engine takes the first in edge order (${remLabel}).`;
+        } else {
+            dom.gnTieNotice.hidden = true;
+            dom.gnTieNotice.textContent = '';
+        }
+    }
+
+    const focusCount = Array.isArray(frame.focus_edges) ? frame.focus_edges.length : 0;
+    if (dom.gnCoarseNotice) {
+        if (focusCount > 1) {
+            dom.gnCoarseNotice.hidden = false;
+            dom.gnCoarseNotice.textContent = `Coarse step covering ${focusCount} edge removals: the betweenness scores shown are those behind the last removal (${remLabel}).`;
+        } else {
+            dom.gnCoarseNotice.hidden = true;
+            dom.gnCoarseNotice.textContent = '';
+        }
+    }
+
+    if (dom.gnBetweennessSummary) {
+        dom.gnBetweennessSummary.textContent = `Edge betweenness scores (${rows.length} remaining ${rows.length === 1 ? 'edge' : 'edges'})`;
+    }
+    if (dom.gnBetweennessMeta) {
+        const goneText = alreadyGone > 0 ? ` (${alreadyGone} already removed earlier)` : '';
+        const remText = remLabel ? ` Removed on this step: ${remLabel}.` : '';
+        dom.gnBetweennessMeta.textContent = `All ${rows.length} remaining edges sorted by betweenness${goneText}.${remText}`;
+    }
+    if (dom.gnBetweennessTableWrap) {
+        dom.gnBetweennessTableWrap.hidden = rows.length === 0;
+    }
+
+    if (dom.gnBetweennessBody) {
+        const frag = document.createDocumentFragment();
+        rows.forEach((row, idx) => {
+            const tr = document.createElement('tr');
+            tr.dataset.u = String(row.u);
+            tr.dataset.v = String(row.v);
+            tr.dataset.score = String(row.score);
+            tr.dataset.removed = String(row.removed);
+            tr.dataset.tied = String(row.tied);
+            if (row.removed) tr.classList.add('is-removed');
+
+            const tdRank = document.createElement('td');
+            tdRank.textContent = String(idx + 1);
+            tr.appendChild(tdRank);
+
+            const tdEdge = document.createElement('td');
+            tdEdge.textContent = formatEdgeLabel(state.graph, row.u, row.v);
+            tr.appendChild(tdEdge);
+
+            const tdScore = document.createElement('td');
+            tdScore.textContent = row.score.toFixed(2);
+            tr.appendChild(tdScore);
+
+            const tdStatus = document.createElement('td');
+            if (row.removed && row.tied) {
+                const badge = document.createElement('span');
+                badge.className = 'gc-edge-badge is-removed';
+                badge.textContent = 'Removed (tied)';
+                tdStatus.appendChild(badge);
+            } else if (row.removed) {
+                const badge = document.createElement('span');
+                badge.className = 'gc-edge-badge is-removed';
+                badge.textContent = 'Removed';
+                tdStatus.appendChild(badge);
+            } else if (row.tied) {
+                const badge = document.createElement('span');
+                badge.className = 'gc-edge-badge is-tied';
+                badge.textContent = 'Tied';
+                tdStatus.appendChild(badge);
+            } else {
+                tdStatus.textContent = 'Remaining';
+            }
+            tr.appendChild(tdStatus);
+            frag.appendChild(tr);
+        });
+        dom.gnBetweennessBody.replaceChildren(frag);
+    }
+
+    return {
+        hasScores: rows.length > 0,
+        edgeList,
+        edgeScores,
+        lastRemovedEdge: lastRemoved
+    };
+}
+
 function renderFrame(opts = {}) {
     const g = state.graph;
     const frame = currentFrame();
@@ -1239,7 +1651,15 @@ function renderFrame(opts = {}) {
         dom.phaseExplain.textContent = getPhaseInfo(frame.phase, state.algorithm, state.trace);
     }
     if (dom.frameNote) {
-        dom.frameNote.textContent = frame.note || `Q = ${Number(frame.modularity).toFixed(4)}`;
+        let noteText = frame.note || `Q = ${Number(frame.modularity).toFixed(4)}`;
+        if (state.algorithm === 'spectral' && frame.phase === 'iterate') {
+            if (noteText.includes('inertia=')) {
+                noteText = noteText.replace('inertia=', 'inertia before move=');
+            } else if (frame.metric_label === 'inertia') {
+                noteText = `${noteText} (inertia measured before centroids moved)`;
+            }
+        }
+        dom.frameNote.textContent = noteText;
     }
     if (dom.frameMetric) {
         const qStr = `Frame Q = ${Number(frame.modularity).toFixed(4)}, k = ${frame.num_communities}`;
@@ -1247,8 +1667,11 @@ function renderFrame(opts = {}) {
         const formattedMetric = rawMetric === null
             ? ''
             : (rawMetric !== 0 && Math.abs(rawMetric) < 0.001 ? rawMetric.toExponential(3) : rawMetric.toFixed(4));
-        const mStr = rawMetric !== null && frame.metric_label
-            ? ` | ${frame.metric_label}: ${formattedMetric}`
+        const metricLabel = state.algorithm === 'spectral' && frame.phase === 'iterate' && frame.metric_label === 'inertia'
+            ? 'inertia (before centroid move)'
+            : frame.metric_label;
+        const mStr = rawMetric !== null && metricLabel
+            ? ` | ${metricLabel}: ${formattedMetric}`
             : '';
         dom.frameMetric.textContent = qStr + mStr;
     }
@@ -1267,13 +1690,18 @@ function renderFrame(opts = {}) {
         ? opts.overrideRemovedEdges
         : (frame.removed_edges || []);
 
+    const gnScoresInfo = renderGirvanNewmanBetweenness(frame);
+
     if (dom.graphCanvas) {
-        drawGraphCanvas(dom.graphCanvas, {
+        state.lastGraphRender = drawGraphCanvas(dom.graphCanvas, {
             graph: g,
             membership: membershipToDraw,
             focusNodes: frame.focus_nodes || [],
             focusEdges: frame.focus_edges || [],
             removedEdges: removedToDraw,
+            edgeList: gnScoresInfo.hasScores ? gnScoresInfo.edgeList : null,
+            edgeScores: gnScoresInfo.hasScores ? gnScoresInfo.edgeScores : null,
+            lastRemovedEdge: gnScoresInfo.hasScores ? gnScoresInfo.lastRemovedEdge : null,
             disconnectedCommunities: frameDiscSet,
             hoverNode: state.hoverNode,
             showLabels: state.showLabels
@@ -1281,21 +1709,31 @@ function renderFrame(opts = {}) {
     }
 
     if (state.algorithm === 'spectral' && dom.embeddingCanvas) {
-        drawEmbeddingCanvas(dom.embeddingCanvas, {
+        const preStep = extractSpectralStepState(state.trace, idx);
+        syncSpectralAxisControls(preStep.kmeansDims);
+        const resolved = resolveSpectralPlotData(
+            state.trace,
+            idx,
+            state.spectralView,
+            state.spectralColX,
+            state.spectralColY
+        );
+        syncSpectralViewUi(resolved);
+        state.lastSpectralPlot = drawEmbeddingCanvas(dom.embeddingCanvas, {
             graph: g,
             trace: state.trace,
             frameIndex: idx,
+            viewMode: state.spectralView,
+            colX: state.spectralColX,
+            colY: state.spectralColY,
             disconnectedCommunities: frameDiscSet,
             hoverNode: state.hoverNode,
             showLabels: state.showLabels
         });
-        if (dom.embeddingMeta) {
-            const stepState = extractSpectralStepState(state.trace, idx);
-            const kLabel = state.spectralK === 0
-                ? `Picked k = ${stepState.pickedK || state.directCommunities} (auto)`
-                : `k = ${state.spectralK}`;
-            dom.embeddingMeta.textContent = `${kLabel} | eigenvectors 2 & 3`;
-        }
+        renderEigenvaluesPanel();
+    } else {
+        state.lastSpectralPlot = null;
+        if (dom.eigenvaluesPanel) dom.eigenvaluesPanel.hidden = true;
     }
 
     if (dom.modularityChart) {
@@ -1327,10 +1765,18 @@ function updateHoverReadout() {
     const activeMembership = isHierarchicalAlgorithm(state.algorithm) && state.activeCut
         ? state.activeCut.membership
         : frame?.membership;
+    const plot = state.lastSpectralPlot;
     if (state.hoverNode < 0 || !activeMembership) {
         dom.hoverReadout.textContent = 'Hover a node to inspect its degree and community. Drag nodes to rearrange.';
         if (dom.embeddingReadout && state.algorithm === 'spectral') {
-            dom.embeddingReadout.textContent = 'Hover a node here or on the graph to highlight both views. Diamonds mark k-means centroids projected onto eigenvectors 2 and 3.';
+            if (state.spectralView === 'eigen') {
+                const pairText = state.graph.n === 2 ? '(v1, v2)' : '(v2, v3)';
+                dom.embeddingReadout.textContent = `Hover a node here or on the graph to highlight both views. Diamonds mark each cluster's average ${pairText} position.`;
+            } else if (plot && plot.status !== 'ok') {
+                dom.embeddingReadout.textContent = 'Hover a node on the graph to inspect its degree and community.';
+            } else {
+                dom.embeddingReadout.textContent = 'Hover a node here or on the graph to highlight both views. Diamonds mark the engine\'s k-means centroids.';
+            }
         }
         return;
     }
@@ -1341,9 +1787,12 @@ function updateHoverReadout() {
     dom.hoverReadout.textContent = `Node ${label} (id ${i}) | degree ${deg} | community ${comm}`;
 
     if (dom.embeddingReadout && state.algorithm === 'spectral') {
-        const pt = state.trace?.embedding?.[i];
-        if (pt && pt.length >= 2) {
-            dom.embeddingReadout.textContent = `Node ${label} (id ${i}) | v2 = ${Number(pt[0]).toFixed(4)}, v3 = ${Number(pt[1]).toFixed(4)} | community ${comm}`;
+        if (plot && plot.status === 'ok' && plot.points[i]) {
+            const pt = plot.points[i];
+            const [cxName, cyName] = plot.coordNames || ['x', 'y'];
+            dom.embeddingReadout.textContent = `Node ${label} (id ${i}) | ${cxName} = ${Number(pt.x).toFixed(4)}, ${cyName} = ${Number(pt.y).toFixed(4)} | community ${comm}`;
+        } else {
+            dom.embeddingReadout.textContent = `Node ${label} (id ${i}) | community ${comm}`;
         }
     }
 }
@@ -1484,8 +1933,13 @@ function wireCanvasInteractions() {
 
     if (dom.embeddingCanvas) {
         dom.embeddingCanvas.addEventListener('pointermove', (e) => {
-            if (state.algorithm !== 'spectral' || !state.trace?.embedding?.length) return;
-            const hit = hitTestEmbeddingNode(dom.embeddingCanvas, state.trace.embedding, e.clientX, e.clientY);
+            if (state.algorithm !== 'spectral' || !state.trace) return;
+            const hit = hitTestEmbeddingNode(dom.embeddingCanvas, state.trace, e.clientX, e.clientY, {
+                frameIndex: state.frameIndex,
+                viewMode: state.spectralView,
+                colX: state.spectralColX,
+                colY: state.spectralColY
+            });
             if (hit !== state.hoverNode) {
                 state.hoverNode = hit;
                 renderFrame({ syncDendrogram: false });
@@ -1610,14 +2064,22 @@ function wireEvents() {
 
     let spectralKTimer = null;
     const onSpectralKChange = (val, immediate = true) => {
-        const k = Math.max(2, Math.min(20, Math.round(Number(val) || 4)));
+        const maxK = Math.max(20, state.graph ? state.graph.n : 200);
+        const k = Math.max(1, Math.min(maxK, Math.round(Number(val) || 4)));
+        const changed = k !== state.spectralK;
+        const hadPendingTimer = spectralKTimer !== null;
         state.spectralFixedK = k;
         state.spectralK = k;
         syncSpectralControlsUi();
         clearTimeout(spectralKTimer);
+        spectralKTimer = null;
         if (state.algorithm !== 'spectral') return;
+        if (!changed && !hadPendingTimer) return;
         if (!immediate) {
-            spectralKTimer = setTimeout(() => runClustering(), 120);
+            spectralKTimer = setTimeout(() => {
+                spectralKTimer = null;
+                runClustering();
+            }, 120);
         } else {
             runClustering();
         }
@@ -1625,6 +2087,38 @@ function wireEvents() {
     dom.spectralKSlider?.addEventListener('input', () => onSpectralKChange(dom.spectralKSlider.value, false));
     dom.spectralKSlider?.addEventListener('change', () => onSpectralKChange(dom.spectralKSlider.value, true));
     dom.spectralKInput?.addEventListener('change', () => onSpectralKChange(dom.spectralKInput.value, true));
+
+    dom.spectralViewKmeans?.addEventListener('click', () => {
+        if (state.spectralView === 'kmeans') return;
+        state.spectralView = 'kmeans';
+        renderFrame({ syncDendrogram: false });
+    });
+
+    dom.spectralViewEigen?.addEventListener('click', () => {
+        if (state.spectralView === 'eigen') return;
+        state.spectralView = 'eigen';
+        renderFrame({ syncDendrogram: false });
+    });
+
+    dom.spectralColX?.addEventListener('change', () => {
+        const nextX = Number(dom.spectralColX.value);
+        if (!Number.isInteger(nextX)) return;
+        if (nextX === state.spectralColY) {
+            state.spectralColY = state.spectralColX;
+        }
+        state.spectralColX = nextX;
+        renderFrame({ syncDendrogram: false });
+    });
+
+    dom.spectralColY?.addEventListener('change', () => {
+        const nextY = Number(dom.spectralColY.value);
+        if (!Number.isInteger(nextY)) return;
+        if (nextY === state.spectralColX) {
+            state.spectralColX = state.spectralColY;
+        }
+        state.spectralColY = nextY;
+        renderFrame({ syncDendrogram: false });
+    });
 
     dom.aggMetricSelect?.addEventListener('change', () => {
         state.aggMetric = Number(dom.aggMetricSelect.value) === 1 ? 1 : 0;
@@ -1864,9 +2358,10 @@ const publicApi = {
             state.walktrapSteps = Math.max(2, Math.min(8, Math.round(Number(opts.steps) || 4)));
         }
         if (opts.k !== undefined) {
-            const parsedK = Math.max(0, Math.min(20, Math.round(Number(opts.k) || 0)));
+            const maxK = Math.max(20, state.graph ? state.graph.n : 200);
+            const parsedK = Math.max(0, Math.min(maxK, Math.round(Number(opts.k) || 0)));
             state.spectralK = parsedK;
-            if (parsedK >= 2) {
+            if (parsedK >= 1) {
                 state.spectralFixedK = parsedK;
             }
         }
@@ -1876,6 +2371,17 @@ const publicApi = {
     },
     run() {
         return runClustering();
+    },
+    setSpectralView(mode, colX, colY) {
+        state.spectralView = mode === 'eigen' ? 'eigen' : 'kmeans';
+        if (Number.isInteger(colX)) state.spectralColX = colX;
+        if (Number.isInteger(colY)) state.spectralColY = colY;
+        renderFrame({ syncDendrogram: false });
+        return {
+            spectralView: state.spectralView,
+            spectralColX: state.spectralColX,
+            spectralColY: state.spectralColY
+        };
     },
     setHoverNode(nodeIndex) {
         const n = state.graph ? state.graph.n : 0;
@@ -1923,6 +2429,11 @@ const publicApi = {
             walktrapSteps: state.walktrapSteps,
             spectralK: state.spectralK,
             spectralPickedK: state.spectralPickedK,
+            spectralView: state.spectralView,
+            spectralColX: state.spectralColX,
+            spectralColY: state.spectralColY,
+            spectralPlot: state.lastSpectralPlot,
+            graphRender: state.lastGraphRender,
             converged: state.trace ? state.trace.converged !== false : true,
             hoverNode: state.hoverNode,
             graph: state.graph,

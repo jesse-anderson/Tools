@@ -5,9 +5,10 @@ GRAPH CLUSTERING (7 COMMUNITY DETECTION METHODS) v0.4.0
 ============================================
 Description: Interactive browser tool for Louvain, Leiden, Girvan-Newman,
 agglomerative, Walktrap, spectral, and label propagation community detection
-with step-by-step trace playback, 2D spectral eigenvector embedding, interactive
-dendrogram cutting, ARI seed-stability testing, degree-preserving null-model
-comparison, and internal connectivity checks.
+with step-by-step trace playback, row-normalized k-means and eigenvector
+spectral plots, Laplacian eigenvalues, Girvan-Newman edge betweenness,
+interactive dendrogram cutting, ARI seed-stability testing, degree-preserving
+null-model comparison, and internal connectivity checks.
 
 Dependencies:
 - graph_clustering_bg.wasm (the clustering engine, vendored in js/graph_clustering/WASM/)
@@ -28,8 +29,11 @@ Features:
   Badly-Connected Bridge demo, and a Planted Partition generator with mixing slider
 - Paste-your-own undirected edge list ("a,b" or "a b" per line)
 - Step-through trace playback (fine and coarse granularity) with modularity curve
-- 2D spectral eigenvector embedding (2nd and 3rd eigenvectors) linked to the graph
-  view with k-means++ centroid and iteration stepping
+- Spectral plot switch ("What k-means used" with engine centroids and unit
+  circle at k = 2, plus raw eigenvectors 2 and 3) and normalized Laplacian
+  eigenvalue readout
+- Girvan-Newman per-edge betweenness widths, non-overlapping score labels,
+  tie reporting, and full sorted betweenness table
 - Interactive dendrogram with draggable, keyboard-operable cut line (Girvan-Newman,
   agglomerative, and Walktrap)
 - Pairwise ARI seed-stability analysis and histogram (deterministic notice for
@@ -194,8 +198,8 @@ Last Updated: December 2026
                                 </label>
                             </div>
                             <div class="gc-field-pair gc-row-tight">
-                                <input class="gc-range" type="range" id="spectralKSlider" min="2" max="15" step="1" value="4" aria-label="Target cluster count k" disabled>
-                                <input class="gc-input gc-input-mono" type="number" id="spectralKInput" min="2" max="20" step="1" value="4" aria-label="Target cluster count k value" disabled>
+                                <input class="gc-range" type="range" id="spectralKSlider" min="1" max="15" step="1" value="4" aria-label="Target cluster count k" disabled>
+                                <input class="gc-input gc-input-mono" type="number" id="spectralKInput" min="1" max="200" step="1" value="4" aria-label="Target cluster count k value" disabled>
                             </div>
                             <p class="gc-hint" id="spectralKHint">Automatic tries k = 1 to 8 and keeps the partition with highest modularity Q at the current resolution.</p>
                         </div>
@@ -299,13 +303,30 @@ Last Updated: December 2026
 
                             <div class="gc-visual-col" id="embeddingColumn" hidden>
                                 <div class="gc-visual-head">
-                                    <span class="gc-subhead">2D Spectral Embedding</span>
-                                    <span class="gc-meta" id="embeddingMeta">Eigenvectors 2 &amp; 3</span>
+                                    <span class="gc-subhead">Spectral Plot</span>
+                                    <span class="gc-meta" id="embeddingMeta">What k-means used</span>
                                 </div>
+                                <div class="gc-spectral-controls">
+                                    <div class="gc-seg gc-seg-2" role="group" aria-label="Spectral plot view">
+                                        <button type="button" class="gc-seg-btn is-active" id="spectralViewKmeans" aria-pressed="true">What k-means used</button>
+                                        <button type="button" class="gc-seg-btn" id="spectralViewEigen" aria-pressed="false">Eigenvectors 2 and 3</button>
+                                    </div>
+                                    <div class="gc-axis-picker" id="spectralAxisControls" hidden>
+                                        <label class="gc-axis-field" for="spectralColX">
+                                            <span>X axis</span>
+                                            <select class="gc-select gc-axis-select" id="spectralColX"></select>
+                                        </label>
+                                        <label class="gc-axis-field" for="spectralColY">
+                                            <span>Y axis</span>
+                                            <select class="gc-select gc-axis-select" id="spectralColY"></select>
+                                        </label>
+                                    </div>
+                                </div>
+                                <p class="gc-view-note" id="embeddingViewNote" role="status"></p>
                                 <div class="gc-canvas-wrap">
-                                    <canvas class="gc-canvas gc-embedding-canvas" id="embeddingCanvas" aria-label="2D spectral embedding plotted on the second and third eigenvectors"></canvas>
+                                    <canvas class="gc-canvas gc-embedding-canvas" id="embeddingCanvas" aria-label="Spectral clustering 2D plot"></canvas>
                                 </div>
-                                <div class="gc-hover-bar" id="embeddingReadout">Hover a node here or on the graph to highlight both views. Diamonds mark k-means centroids projected onto eigenvectors 2 and 3.</div>
+                                <div class="gc-hover-bar" id="embeddingReadout">Hover a node here or on the graph to highlight both views. Diamonds mark the engine's k-means centroids.</div>
                             </div>
                         </div>
 
@@ -336,6 +357,8 @@ Last Updated: December 2026
                                 </div>
                                 <p class="gc-frame-note" id="frameNote" aria-live="polite">Loading trace...</p>
                                 <p class="gc-frame-metric" id="frameMetric"></p>
+                                <p class="gc-step-notice" id="gnTieNotice" role="status" hidden></p>
+                                <p class="gc-step-notice" id="gnCoarseNotice" role="status" hidden></p>
                                 <p class="gc-trace-cap" id="traceCapNotice" role="status" hidden></p>
                             </div>
 
@@ -344,6 +367,41 @@ Last Updated: December 2026
                             </div>
                         </div>
                     </div>
+
+                    <section class="gc-panel" id="eigenvaluesPanel" aria-labelledby="eigenvaluesHeading" hidden>
+                        <div class="gc-panel-head">
+                            <h2 class="gc-h2" id="eigenvaluesHeading">Normalized Laplacian Eigenvalues</h2>
+                            <span class="gc-meta" id="eigenvaluesMeta">--</span>
+                        </div>
+                        <p class="gc-hint" id="eigenvaluesExplain">Smallest eigenvalues of the normalized Laplacian I - D<sup>-1/2</sup> A D<sup>-1/2</sup> (the same vectors as the largest eigenvalues of D<sup>-1/2</sup> A D<sup>-1/2</sup>).</p>
+                        <p class="gc-hint" id="eigenvaluesZeroNote"></p>
+                        <p class="gc-step-notice" id="eigenvaluesTieNote" role="status" hidden></p>
+                        <div class="gc-eig-grid" id="eigenvaluesList" role="list" aria-label="Smallest normalized Laplacian eigenvalues"></div>
+                        <details class="gc-inline-fold" id="eigenvaluesAllFold" hidden>
+                            <summary class="gc-inline-fold-summary" id="eigenvaluesAllSummary">Show all eigenvalues</summary>
+                            <div class="gc-eig-grid gc-eig-grid-all" id="eigenvaluesAllList" role="list" aria-label="All normalized Laplacian eigenvalues"></div>
+                        </details>
+                    </section>
+
+                    <details class="gc-panel gc-betweenness-fold" id="gnBetweennessFold" hidden>
+                        <summary class="gc-step-guide-summary" id="gnBetweennessSummary">Edge betweenness scores</summary>
+                        <div class="gc-betweenness-body">
+                            <p class="gc-hint" id="gnBetweennessMeta"></p>
+                            <div class="gc-table-wrap" id="gnBetweennessTableWrap" hidden>
+                                <table class="gc-table" id="gnBetweennessTable">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">#</th>
+                                            <th scope="col">Edge</th>
+                                            <th scope="col">Betweenness</th>
+                                            <th scope="col">Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="gnBetweennessBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </details>
 
                     <section class="gc-panel" id="dendrogramPanel" aria-labelledby="dendrogramHeading" hidden>
                         <div class="gc-panel-head">
@@ -474,7 +532,7 @@ Last Updated: December 2026
                     </article>
                     <article class="gc-guide-card">
                         <h3>Spectral Clustering: Eigenvector Embedding &amp; k-Means</h3>
-                        <p>Normalized spectral clustering (Ng, Jordan, and Weiss 2001) maps the graph into geometry before partitioning: it forms D<sup>-1/2</sup> A D<sup>-1/2</sup>, takes the top k eigenvectors, normalizes each node's row, and runs k-means++ (10 restarts, keeping the lowest inertia). Groups that are well separated in the graph land far apart in the eigenvector picture, which is why k-means can separate them. The 2D embedding view plots the second and third eigenvectors (the first carries degree information) and steps through k-means++ centroid picks and reassignments directly in that space. Spectral is the only method here that requires k; setting k to Automatic tries k = 1 to 8 and keeps the partition with highest modularity Q at the current resolution (picking k = 4, Q = 0.4198 on Zachary's Karate Club). It can struggle when node degrees are very uneven, and k-means does not guarantee internally connected communities. Because dense eigendecomposition grows with the cube of the node count, O(n<sup>3</sup>), this tool caps Spectral at 200 nodes.</p>
+                        <p>Normalized spectral clustering (Ng, Jordan, and Weiss 2001) maps the graph into geometry before partitioning: it takes the k eigenvectors with the largest eigenvalues of D<sup>-1/2</sup> A D<sup>-1/2</sup> (the same vectors as the k smallest eigenvalues of the normalized Laplacian I - D<sup>-1/2</sup> A D<sup>-1/2</sup>), scales each node's row to unit length, and runs k-means++ (10 restarts, keeping the lowest inertia). Groups that are well separated in the graph land far apart in that space, which is why k-means can separate them. The spectral plot defaults to what k-means actually used (exact on the unit circle at k = 2, or a chosen 2D projection of k columns when k &gt; 2) with the engine's own centroids, and lets you switch to raw eigenvectors 2 and 3 (or 1 and 2 when n = 2), where diamonds mark each cluster's average position rather than k-means centroids. Spectral is the only method here that requires k; setting k to Automatic tries k = 1 to 8 and keeps the partition with highest modularity Q at the current resolution (picking k = 4, Q = 0.4198 on Zachary's Karate Club). It can struggle when node degrees are very uneven, and k-means does not guarantee internally connected communities. Because dense eigendecomposition grows with the cube of the node count, O(n<sup>3</sup>), this tool caps Spectral at 200 nodes.</p>
                     </article>
                     <article class="gc-guide-card">
                         <h3>Label Propagation: Linear-Time Majority Voting</h3>
@@ -585,12 +643,12 @@ Last Updated: December 2026
                         <div class="gc-step-section-body">
                             <ol>
                                 <li>Build the normalized adjacency matrix <code class="gc-step-code">S = D^(-1/2) A D^(-1/2)</code>: each edge's entry divided by the square roots of its two endpoints' degrees.</li>
-                                <li>Compute the eigenvectors of S (this engine uses the Jacobi method) and take the k with the largest eigenvalues as columns. Each node becomes a point in k dimensions.</li>
+                                <li>Compute the eigenvectors of S (this engine uses the Jacobi method) and take the k with the largest eigenvalues as columns (the same vectors as the k smallest eigenvalues of the normalized Laplacian I - S). Each node becomes a point in k dimensions.</li>
                                 <li>Scale each node's point to unit length.</li>
                                 <li>Run k-means on the points ten times from different k-means++ starts, and keep the run whose points sit closest to their cluster centers.</li>
                                 <li>The k-means clusters are the communities.</li>
                             </ol>
-                            <p>It is the only method here that needs k up front; if you leave k unset, the engine tries every k from 1 to 8 and keeps the one with the highest Q. Finding the eigenvectors takes time that grows with the cube of the node count, which is why the tool offers spectral only on graphs of up to 200 nodes. The picture of the embedding uses the second and third eigenvectors, because the first carries only degree information. Groups that are well separated in the graph land far apart in this picture, which is why k-means can find them.</p>
+                            <p>It is the only method here that needs k up front; if you leave k unset, the engine tries every k from 1 to 8 and keeps the one with the highest Q. Finding the eigenvectors takes time that grows with the cube of the node count, which is why the tool offers spectral only on graphs of up to 200 nodes. By default the spectral plot shows the row-normalized coordinates and centroids that k-means actually used (exact on the unit circle at k = 2, or a 2D projection of two chosen columns when k &gt; 2). You can also switch to raw eigenvectors 2 and 3 (or 1 and 2 when n = 2), a picture k-means did not use where the diamonds mark each cluster's average position rather than k-means centroids.</p>
                         </div>
                     </details>
                 </div>
