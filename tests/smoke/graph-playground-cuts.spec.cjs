@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
-const { expectContrastAA } = require('./helpers.cjs');
+const { expectContrastAA, readDownloadText } = require('./helpers.cjs');
 const { open } = require('./graph-playground-site.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -210,7 +210,7 @@ test('Karate club preset leaves only Run to press, preserves hand choices, leave
   await expect(page.locator('#algoTarget')).toHaveValue('5');
   await expect(page.locator('#algoOrient')).toHaveValue('NATURAL');
 
-  // Other samples behave identically to before: transit resets to NATURAL, uses farthest-node search and 'minutes'.
+  // Leaving a preset graph (karate) for transit or water resets orientation to default.
   await page.selectOption('#sample', 'transit');
   await expect(page.locator('#resultSummary')).toContainText('rows');
   await page.selectOption('#algoPick', 'gds.shortestPath.dijkstra.stream');
@@ -220,7 +220,14 @@ test('Karate club preset leaves only Run to press, preserves hand choices, leave
   await expect(page.locator('#algoUnitWeight')).not.toBeChecked();
   await expect(page.locator('#algoWeightProp')).toHaveValue('minutes');
 
-  // Reopening Karate club restores the preset in full.
+  // Non-preset graphs keep the reader's chosen direction across graph switches (transit -> water).
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await page.selectOption('#algoOrient', 'UNDIRECTED');
+  await page.selectOption('#sample', 'water');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await expect(page.locator('#algoOrient')).toHaveValue('UNDIRECTED');
+
+  // Reopening Karate club restores the preset in full, and leaving Karate for water resets to NATURAL.
   await page.selectOption('#sample', 'karate');
   await expect(page.locator('#resultSummary')).toContainText('rows');
   await expect(page.locator('#algoPick')).toHaveValue('gds.minCut.st.stream');
@@ -229,6 +236,16 @@ test('Karate club preset leaves only Run to press, preserves hand choices, leave
   await expect(page.locator('#algoOrient')).toHaveValue('UNDIRECTED');
   await expect(page.locator('#algoUnitWeight')).toBeChecked();
   await expect(page.locator('#algoTargetHint')).toBeHidden();
+
+  await page.selectOption('#sample', 'water');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await expect(page.locator('#algoOrient')).toHaveValue('NATURAL');
+
+  // Reopen Karate again before editing.
+  await page.selectOption('#sample', 'karate');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await expect(page.locator('#algoPick')).toHaveValue('gds.minCut.st.stream');
+  await expect(page.locator('#algoOrient')).toHaveValue('UNDIRECTED');
 
   // Editing Karate club creates a copy that does not force the preset.
   await page.click('#modeEdit');
@@ -433,17 +450,21 @@ test('weighted scores on transit and water match raw-edge calculations, and dire
     if (orient === 'UNDIRECTED') {
       const formula = `${exp.cutWeight}/${exp.volumeA} + ${exp.cutWeight}/${exp.volumeB} = ${exp.ncut.toFixed(4)}`;
       await expect(page.locator('#algoCutScore'), `water ${proc} ${orient}`).toContainText(formula);
+      await expect(page.locator('#algoCutScore'), `water ${proc} ${orient}`).toContainText('few links cut and neither side tiny');
     } else {
-      await expect(page.locator('#algoCutScore'), `water ${proc} ${orient}`).toContainText('Ignoring direction');
+      const dirMsg = 'Normalized cut needs links without direction. Choose "Ignoring direction" to see it.';
+      await expect(page.locator('#algoCutScore'), `water ${proc} ${orient}`).toContainText(dirMsg);
       await expect(page.locator('#algoCutScore'), `water ${proc} ${orient}`).not.toContainText('Volumes:');
-      await expect(page.locator('#stepCutScore'), `water ${proc} ${orient}`).toContainText('Ignoring direction');
+      await expect(page.locator('#algoCutScore'), `water ${proc} ${orient}`).not.toContainText('few links cut and neither side tiny');
+      await expect(page.locator('#stepCutScore'), `water ${proc} ${orient}`).toContainText(dirMsg);
+      await expect(page.locator('#stepCutScore'), `water ${proc} ${orient}`).not.toContainText('few links cut and neither side tiny');
       const maxStep = Number(await page.locator('#seek').getAttribute('max'));
       if (maxStep > 1) {
         await seekTo(page, 1);
         await expect(page.locator('#stepCutScore')).toBeHidden();
         await seekTo(page, maxStep);
         await expect(page.locator('#stepCutScore')).toBeVisible();
-        await expect(page.locator('#stepCutScore')).toContainText('Ignoring direction');
+        await expect(page.locator('#stepCutScore')).toContainText(dirMsg);
       }
     }
   }
@@ -561,6 +582,433 @@ test('Karate club cut scores pass WCAG AA contrast and have no sideways overflow
       ).toBeLessThanOrEqual(0);
     }
   }
+
+  expect(problems).toEqual([]);
+});
+
+test('s-t cut residual search steps match independent replay across karate, water, transit, undo-only, closed, omitted, and early stop', async ({ page }) => {
+  const problems = await open(page);
+
+  const check = await page.evaluate(async () => {
+    const { engine, SAMPLES, readAlgoSteps, nodeName } = window.GraphPlayground;
+    const by = (id) => SAMPLES.find((s) => s.id === id);
+    const failures = [];
+    let sawUndoOnly = false;
+    let sawClosed = false;
+    let karateSummary = null;
+
+    // Independently replay residual room on every link from raw edges + augment steps alone.
+    function verifyRun(label, graph, res, orientation, weightProp) {
+      const built = readAlgoSteps(res, graph, nodeName);
+      const who = (i) => nodeName(graph.nodes[i]);
+      const rawSteps = res.trace.steps;
+      if (built.steps.length !== rawSteps.length) {
+        failures.push(`${label}: built steps ${built.steps.length} vs trace ${rawSteps.length}`);
+        return null;
+      }
+
+      // Track net flow per edge id: positive = along stored (from -> to), negative = (to -> from).
+      const netEdge = new Float64Array(graph.edges.length);
+      const capEdge = graph.edges.map((e) => (weightProp ? Number(e.props[weightProp]) : 1));
+      const eps = 1e-9;
+
+      // Also track aggregated pair flow/capacity for verifying final flow labels.
+      const twoWay = orientation === 'UNDIRECTED';
+      const pairKey = (e) => (twoWay ? [Math.min(e.from, e.to), Math.max(e.from, e.to)] : [e.from, e.to]).join();
+      const pairMap = new Map();
+      graph.edges.forEach((e, idx) => {
+        if (e.from === e.to) return;
+        const k = pairKey(e);
+        if (!pairMap.has(k)) pairMap.set(k, { cap: capEdge[idx], net: 0, first: idx });
+        else pairMap.get(k).cap += capEdge[idx];
+      });
+
+      const fmt = (v) => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(5))));
+      const reached = new Set();
+      const searchOrder = [];
+      let augmentCount = 0;
+      let searchIdx = 0;
+
+      for (let i = 0; i < rawSteps.length; i++) {
+        const raw = rawSteps[i];
+        const step = built.steps[i];
+
+        if (raw.kind === 'augment') {
+          augmentCount++;
+          if (step.cutScore) failures.push(`${label} #${i}: augment must not carry cutScore`);
+          for (let k = 0; k < raw.edges.length; k++) {
+            const eId = raw.edges[k];
+            const e = graph.edges[eId];
+            const u = raw.nodes[k];
+            const v = raw.nodes[k + 1];
+            const alongStored = (u === e.from && v === e.to);
+            netEdge[eId] += alongStored ? raw.flow : -raw.flow;
+            if (Math.abs(netEdge[eId]) <= raw.flow * eps) netEdge[eId] = 0;
+
+            const p = pairMap.get(pairKey(e));
+            const forward = twoWay ? u < v : !(raw.undone?.[k] > 0);
+            p.net += forward ? raw.flow : -raw.flow;
+            if (Math.abs(p.net) <= raw.flow * eps) p.net = 0;
+          }
+          continue;
+        }
+
+        if (raw.kind === 'search') {
+          if (step.cutScore) failures.push(`${label} #${i}: search must not carry cutScore`);
+          searchOrder.push(raw.node);
+          reached.add(raw.node);
+
+          // Independently compute residual room and undo on each recorded link from netEdge/capEdge.
+          const newly = [];
+          for (const l of raw.links ?? []) {
+            const e = graph.edges[l.edge];
+            if (!e) { failures.push(`${label} #${i}: missing edge ${l.edge}`); continue; }
+            const cap = capEdge[l.edge];
+            const f = netEdge[l.edge]; // flow along stored from -> to
+            const isFrom = raw.node === e.from && l.to === e.to;
+            const isTo = raw.node === e.to && l.to === e.from;
+            if (!isFrom && !isTo) { failures.push(`${label} #${i}: edge ${l.edge} does not join ${raw.node} and ${l.to}`); continue; }
+
+            let expSpare = 0;
+            let expUndo = 0;
+            let hasForwardDir = false;
+            if (orientation === 'UNDIRECTED') {
+              hasForwardDir = true;
+              const flowAlong = isFrom ? f : -f;
+              expSpare = cap - flowAlong;
+              expUndo = Math.max(0, -flowAlong);
+            } else if (orientation === 'NATURAL') {
+              if (isFrom) {
+                hasForwardDir = true;
+                expSpare = cap - Math.max(0, f);
+                expUndo = 0;
+              } else {
+                hasForwardDir = false;
+                expSpare = Math.max(0, f);
+                expUndo = expSpare;
+              }
+            } else if (orientation === 'REVERSE') {
+              if (isTo) {
+                hasForwardDir = true;
+                // Stored from -> to is reversed to to -> from; net flow along reversed dir is -f.
+                expSpare = cap - Math.max(0, -f);
+                expUndo = 0;
+              } else {
+                hasForwardDir = false;
+                expSpare = Math.max(0, -f);
+                expUndo = expSpare;
+              }
+            }
+
+            if (Math.abs(l.spare - expSpare) > 1e-6 || Math.abs(l.undo - expUndo) > 1e-6) {
+              failures.push(`${label} #${i} edge ${l.edge}: spare/undo ${l.spare}/${l.undo} vs replayed ${expSpare}/${expUndo}`);
+            }
+
+            const expState = expSpare > eps
+              ? (reached.has(l.to) ? 'seen' : 'reached')
+              : (hasForwardDir ? 'full' : 'closed');
+            if (l.state !== expState) {
+              failures.push(`${label} #${i} edge ${l.edge}: state ${l.state} vs replayed ${expState}`);
+            }
+
+            if (expState === 'closed') sawClosed = true;
+            if (expState === 'reached') {
+              newly.push(l.to);
+              const undoOnly = expUndo > eps && (expSpare - expUndo) <= eps;
+              if (undoOnly) {
+                sawUndoOnly = true;
+                if (step.mark.edges.get(l.edge) !== 'undo') {
+                  failures.push(`${label} #${i} edge ${l.edge}: undo-only edge state ${step.mark.edges.get(l.edge)}`);
+                }
+                if (!step.text.includes(`only by undoing ${fmt(expUndo)} flow`)) {
+                  failures.push(`${label} #${i}: missing undo-only wording in "${step.text}"`);
+                }
+              } else if (step.mark.edges.get(l.edge) !== 'path') {
+                failures.push(`${label} #${i} edge ${l.edge}: reached edge state ${step.mark.edges.get(l.edge)}`);
+              }
+            } else if (expState === 'full') {
+              if (step.mark.edges.get(l.edge) !== 'no') {
+                failures.push(`${label} #${i} edge ${l.edge}: full edge state ${step.mark.edges.get(l.edge)}`);
+              }
+            } else if (step.mark.edges.get(l.edge) !== 'keep') {
+              failures.push(`${label} #${i} edge ${l.edge}: ${expState} edge state ${step.mark.edges.get(l.edge)}`);
+            }
+          }
+
+          // Check node marks: searching = try, newly = path, prior reached = wait, unreached = absent (never g1/T).
+          if (step.mark.nodes.get(raw.node) !== 'try') failures.push(`${label} #${i}: searching node not try`);
+          for (const n of newly) {
+            if (step.mark.nodes.get(n) !== 'path') failures.push(`${label} #${i}: newly reached ${n} not path`);
+          }
+          for (const n of reached) {
+            if (n !== raw.node && step.mark.nodes.get(n) !== 'wait') {
+              failures.push(`${label} #${i}: prior reached ${n} not wait`);
+            }
+          }
+          const newlySet = new Set(newly);
+          for (const [n, st] of step.mark.nodes) {
+            if (!reached.has(n) && !newlySet.has(n)) failures.push(`${label} #${i}: unreached node ${n} marked ${st}`);
+            if (st === 'g1') failures.push(`${label} #${i}: node ${n} prematurely marked g1`);
+          }
+
+          // Final flow / capacity labels stay intact during search.
+          for (const p of pairMap.values()) {
+            const wantLbl = `${fmt(Math.abs(p.net))} / ${fmt(p.cap)}`;
+            if (step.mark.labels?.get(p.first) !== wantLbl) {
+              failures.push(`${label} #${i}: flow label on edge ${p.first} is ${step.mark.labels?.get(p.first)} vs ${wantLbl}`);
+              break;
+            }
+          }
+
+          // Text checks.
+          if (!step.text.includes(who(raw.node))) failures.push(`${label} #${i}: text missing node name ${who(raw.node)}`);
+          if (searchIdx === 0 && !step.text.includes('No more flow fits')) {
+            failures.push(`${label} #${i}: first search missing intro in "${step.text}"`);
+          }
+          if (newly.length === 0 && !/reaches no new nodes/i.test(step.text)) {
+            failures.push(`${label} #${i}: missing no-new-nodes text in "${step.text}"`);
+          }
+          if (/undefined|NaN|[\u2013\u2014]/.test(step.text)) {
+            failures.push(`${label} #${i}: bad chars in "${step.text}"`);
+          }
+
+          for (const n of newly) reached.add(n);
+          searchIdx++;
+          continue;
+        }
+
+        if (raw.kind === 'cut') {
+          if (!step.cutScore) failures.push(`${label} #${i}: cut step missing cutScore`);
+          if ((raw.cutEdges ?? []).length > 0 && !step.text.includes('capacities add up to the max flow')) {
+            failures.push(`${label} #${i}: cut step missing why-cut wording in "${step.text}"`);
+          }
+        }
+      }
+
+      return {
+        augmentCount,
+        searchOrder,
+        totalSteps: built.steps.length,
+        firstSearchText: built.steps[augmentCount]?.text ?? '',
+        firstSearchFullMarked: [...(built.steps[augmentCount]?.mark.edges.values() ?? [])].filter((v) => v === 'no').length
+      };
+    }
+
+    const runs = [
+      { id: 'karate', orient: 'UNDIRECTED', prop: null, src: 0, dst: 33 },
+      { id: 'karate', orient: 'NATURAL', prop: null, src: 0, dst: 33 },
+      { id: 'karate', orient: 'REVERSE', prop: null, src: 33, dst: 0 },
+      { id: 'water', orient: 'NATURAL', prop: 'capacity', src: 0, dst: 7 },
+      { id: 'water', orient: 'REVERSE', prop: 'capacity', src: 7, dst: 0 },
+      { id: 'water', orient: 'UNDIRECTED', prop: 'capacity', src: 0, dst: 7 },
+      { id: 'transit', orient: 'NATURAL', prop: 'minutes', src: 0, dst: 6 },
+      { id: 'transit', orient: 'REVERSE', prop: 'minutes', src: 6, dst: 0 },
+      { id: 'transit', orient: 'UNDIRECTED', prop: 'minutes', src: 0, dst: 6 }
+    ];
+
+    for (const cfg of runs) {
+      const g = by(cfg.id).graph;
+      await engine.load(g);
+      const wOpt = cfg.prop ? `relationshipWeightProperty: '${cfg.prop}'` : 'assumeUnitWeight: true';
+      const q = `CALL gds.minCut.st.stream({orientation: '${cfg.orient}', ${wOpt}, sourceNode: ${cfg.src}, targetNode: ${cfg.dst}})`;
+      const res = await engine.query(q);
+      if (res.error) { failures.push(`${cfg.id}/${cfg.orient}: ${res.error.message}`); continue; }
+      const info = verifyRun(`${cfg.id}/${cfg.orient}`, g, res, cfg.orient, cfg.prop);
+      if (cfg.id === 'karate' && cfg.orient === 'UNDIRECTED') karateSummary = info;
+    }
+
+    // Dedicated graph guaranteed to exercise BOTH undo-only reach and closed links.
+    const undoClosedGraph = {
+      nodes: ['S', 'A', 'B', 'T', 'C', 'D'].map((name) => ({ label: 'N', props: { name } })),
+      edges: [
+        { from: 0, to: 1, type: 'E', props: { cap: 4 } },
+        { from: 1, to: 2, type: 'E', props: { cap: 4 } },
+        { from: 2, to: 3, type: 'E', props: { cap: 4 } },
+        { from: 0, to: 4, type: 'E', props: { cap: 10 } },
+        { from: 4, to: 5, type: 'E', props: { cap: 10 } },
+        { from: 5, to: 2, type: 'E', props: { cap: 10 } }
+      ]
+    };
+    await engine.load(undoClosedGraph);
+    const ucRes = await engine.query("CALL gds.minCut.st.stream({orientation: 'NATURAL', relationshipWeightProperty: 'cap', sourceNode: 0, targetNode: 3})");
+    verifyRun('undoClosed/NATURAL', undoClosedGraph, ucRes, 'NATURAL', 'cap');
+
+    // Synthetic trace for linksOmitted: true and early stop (trace.cut: true) during search.
+    const omittedBuilt = readAlgoSteps({
+      columns: ['sourceNode', 'targetNode', 'maxFlow', 'cutValue', 'sourceSide', 'targetSide', 'cutEdges'],
+      rows: [[{ node: 0 }, { node: 3 }, { float: 4 }, { float: 4 }, [{ node: 0 }, { node: 4 }], [{ node: 1 }, { node: 2 }, { node: 3 }, { node: 5 }], [{ rel: 0 }]]],
+      trace: {
+        cut: true,
+        meta: { algorithm: 'st_min_cut', orientation: 'NATURAL', weightMode: 'property', weightProperty: 'cap', summary: 'test', nodesInScope: 6, edgesInScope: 6 },
+        steps: [
+          { kind: 'augment', nodes: [0, 1, 2, 3], edges: [0, 1, 2], undone: [0, 0, 0], flow: 4, totalFlow: 4 },
+          { kind: 'search', node: 0, links: [], linksOmitted: true },
+          { kind: 'search', node: 4, from: 0, via: 3, links: [], linksOmitted: true }
+        ]
+      }
+    }, undoClosedGraph, nodeName);
+
+    return {
+      failures,
+      sawUndoOnly,
+      sawClosed,
+      karateSummary,
+      omittedFirstText: omittedBuilt.steps[1]?.text ?? '',
+      omittedSecondText: omittedBuilt.steps[2]?.text ?? '',
+      earlyStopText: omittedBuilt.steps[3]?.text ?? '',
+      earlyStopCutNotice: Boolean(omittedBuilt.steps[3]?.cutNotice),
+      earlyStopHasCutScore: Boolean(omittedBuilt.steps[3]?.cutScore),
+      earlyStopOpeningCutScore: Boolean(omittedBuilt.opening.cutScore)
+    };
+  });
+
+  expect(check.failures).toEqual([]);
+  expect(check.sawUndoOnly).toBe(true);
+  expect(check.sawClosed).toBe(true);
+
+  // Reference: karate 1 -> 34 UNDIRECTED has 10 pushes, 15 searches in exact order, 1 cut = 26 steps.
+  expect(check.karateSummary.augmentCount).toBe(10);
+  expect(check.karateSummary.searchOrder.map((i) => i + 1)).toEqual([1, 5, 6, 7, 11, 12, 22, 17, 2, 4, 8, 14, 18, 20, 13]);
+  expect(check.karateSummary.totalSteps).toBe(26);
+  // Node 1 (degree 16, max flow 10) has 10 full links: shortened in text ("and 5 more"), all 10 marked on the drawing.
+  expect(check.karateSummary.firstSearchText).toContain('and 5 more');
+  expect(check.karateSummary.firstSearchFullMarked).toBe(10);
+
+  // Omitted link list and early stop during search.
+  expect(check.omittedFirstText).toContain('No more flow fits');
+  expect(check.omittedFirstText).toContain('omitted from the trace');
+  expect(check.omittedSecondText).toContain('omitted from the trace');
+  expect(check.earlyStopCutNotice).toBe(true);
+  expect(check.earlyStopText).toContain('trace limit');
+  expect(check.earlyStopHasCutScore).toBe(false);
+  expect(check.earlyStopOpeningCutScore).toBe(true);
+
+  expect(problems).toEqual([]);
+});
+
+test('search steps work by keyboard, Play, saved SVG, guide copy, and contrast on water and karate', async ({ page }) => {
+  const problems = await open(page);
+
+  // 1. Water network: 3 augments + 5 searches + 1 cut = 9 steps.
+  await page.selectOption('#sample', 'water');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+
+  // "How this algorithm works" explains the residual search and full cut links.
+  await page.locator('#algoHowFold summary').click();
+  await expect(page.locator('#algoHowText')).toContainText('searches from the source along every link that still has room');
+  await expect(page.locator('#algoHowText')).toContainText('capacities add up to the maximum flow');
+
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#seek')).toHaveAttribute('max', '9');
+  await expect(page.locator('#counts')).toContainText('Result view (9 steps recorded).');
+  await expect(page.locator('#sentence')).toContainText('all 9 steps');
+  await expect(page.locator('#stepCutScore')).toBeVisible();
+
+  // Keyboard navigation through augments -> search steps -> cut.
+  await page.locator('#seek').focus();
+  for (let s = 1; s <= 4; s++) await page.keyboard.press('ArrowRight');
+  // Step 4: first search step at Intake.
+  await expect(page.locator('#counts')).toHaveText('Step 4 of 9.');
+  await expect(page.locator('#stepCutScore')).toBeHidden();
+  await expect(page.locator('#sentence')).toContainText('No more flow fits, so search from Intake');
+  await expect(page.locator('#sentence')).toContainText('Reaches South.');
+  await expect(page.locator('#sentence')).toContainText('Link to North is full.');
+  await expect(page.locator('#graph .gp-node[data-node="0"]')).toHaveAttribute('data-state', 'try');
+  await expect(page.locator('#graph .gp-node[data-node="2"]')).toHaveAttribute('data-state', 'path');
+  await expect(page.locator('#graph .gp-edge[data-edge="0"]')).toHaveAttribute('data-state', 'no');
+  await expect(page.locator('#legend')).toContainText('Searching now');
+  await expect(page.locator('#legend')).toContainText('Full link (no room)');
+  await expect(page.locator('#legend')).toContainText('Flow / capacity');
+
+  // Advance to step 6: Mill reaches North ONLY by undoing 2 flow, Mill-Valve is full, unreached nodes stay quiet.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#counts')).toHaveText('Step 6 of 9.');
+  await expect(page.locator('#stepCutScore')).toBeHidden();
+  await expect(page.locator('#sentence')).toContainText('Search from Mill: reaches North (only by undoing 2 flow). Link to Valve is full.');
+  await expect(page.locator('#graph .gp-node[data-node="3"]')).toHaveAttribute('data-state', 'try');
+  await expect(page.locator('#graph .gp-node[data-node="1"]')).toHaveAttribute('data-state', 'path');
+  await expect(page.locator('#graph .gp-node[data-node="0"]')).toHaveAttribute('data-state', 'wait');
+  await expect(page.locator('#graph .gp-edge[data-edge="1"]')).toHaveAttribute('data-state', 'undo');
+  await expect(page.locator('#graph .gp-edge[data-edge="2"]')).toHaveAttribute('data-state', 'no');
+  await expect(page.locator('#graph .gp-node[data-node="5"]')).not.toHaveAttribute('data-state', /.+/);
+  await expect(page.locator('#graph .gp-node[data-node="6"]')).not.toHaveAttribute('data-state', /.+/);
+  await expect(page.locator('#graph .gp-node[data-node="7"]')).not.toHaveAttribute('data-state', /.+/);
+  await expect(page.locator('#legend')).toContainText('Reached only by undoing');
+
+  // Visual states differ by stroke-dasharray as well as color, and final flow labels remain visible.
+  const dashes = await page.evaluate(() => ({
+    wait: getComputedStyle(document.querySelector('#graph .gp-node[data-node="0"] .gp-shape')).strokeDasharray,
+    try: getComputedStyle(document.querySelector('#graph .gp-node[data-node="3"] .gp-shape')).strokeDasharray,
+    path: getComputedStyle(document.querySelector('#graph .gp-node[data-node="1"] .gp-shape')).strokeDasharray,
+    full: getComputedStyle(document.querySelector('#graph .gp-edge[data-edge="2"] .gp-line')).strokeDasharray,
+    undo: getComputedStyle(document.querySelector('#graph .gp-edge[data-edge="1"] .gp-line')).strokeDasharray,
+    label1: document.querySelector('#graph .gp-edge[data-edge="1"] .gp-edge-text')?.textContent
+  }));
+  expect(dashes.path).toBe('none');
+  expect(dashes.wait).not.toBe('none');
+  expect(dashes.try).not.toBe('none');
+  expect(dashes.wait).not.toBe(dashes.try);
+  expect(dashes.full).not.toBe('none');
+  expect(dashes.undo).not.toBe('none');
+  expect(dashes.label1).toBe('2 / 6');
+
+  // Saved SVG picture on a search step carries dash patterns and flow labels.
+  const [svgDl] = await Promise.all([page.waitForEvent('download'), page.click('#saveSvg')]);
+  const svgText = await readDownloadText(svgDl);
+  expect(svgText).toContain('stroke-dasharray');
+  expect(svgText).toContain('2 / 6');
+
+  // Contrast AA and 390 px overflow check on search step in both themes.
+  await expectContrastAA(page, '#sentence, #counts, #legend span');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.click(`[data-theme-toggle="${theme}"]`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `search 390px ${theme}`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
+
+  // End jumps to step 9 (cut), Home returns to Start (Result view), and Play runs cleanly through all 9 steps.
+  await page.locator('#seek').focus();
+  await page.keyboard.press('End');
+  await expect(page.locator('#counts')).toHaveText('Step 9 of 9.');
+  await expect(page.locator('#sentence')).toContainText('Every link from the reached side to the rest is full, and their capacities add up to the max flow');
+  await expect(page.locator('#stepCutScore')).toBeVisible();
+  await expect(page.locator('#stepOn')).toBeDisabled();
+
+  await page.keyboard.press('Home');
+  await expect(page.locator('#counts')).toContainText('Result view (9 steps recorded).');
+  await page.selectOption('#speed', '250');
+  await page.click('#play');
+  await expect(page.locator('#counts')).toHaveText('Step 9 of 9.', { timeout: 10000 });
+  await expect(page.locator('#play')).toHaveText('Play');
+  await expect(page.locator('#stepCutScore')).toBeVisible();
+
+  // 2. Karate club: 26 steps total; first search (step 11), last search (step 25), and cut (step 26).
+  await page.selectOption('#sample', 'karate');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#seek')).toHaveAttribute('max', '26');
+  await expect(page.locator('#counts')).toContainText('Result view (26 steps recorded).');
+
+  await seekTo(page, 11);
+  await expect(page.locator('#stepCutScore')).toBeHidden();
+  await expect(page.locator('#sentence')).toContainText('No more flow fits, so search from 1');
+  await expect(page.locator('#sentence')).toContainText('and 5 more');
+  await expect(page.locator('#graph .gp-edge[data-state="no"]')).toHaveCount(10);
+
+  await seekTo(page, 25);
+  await expect(page.locator('#stepCutScore')).toBeHidden();
+  await expect(page.locator('#sentence')).toContainText('Search from 13: reaches no new nodes.');
+
+  await seekTo(page, 26);
+  await expect(page.locator('#stepCutScore')).toBeVisible();
+  await expect(page.locator('#stepCutScore')).toContainText('10/66 + 10/90 = 0.2626');
+  await expect(page.locator('#sentence')).toContainText('capacities add up to the max flow');
 
   expect(problems).toEqual([]);
 });
