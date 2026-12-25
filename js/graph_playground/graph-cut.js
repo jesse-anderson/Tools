@@ -14,7 +14,7 @@ function shortList(items, limit = SEARCH_LIST_LIMIT) {
     if (items.length === 0) return '';
     if (items.length === 1) return items[0];
     if (items.length === 2) return `${items[0]} and ${items[1]}`;
-    if (items.length <= limit) return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+    if (items.length <= limit + 1) return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
     return `${items.slice(0, limit).join(', ')} and ${items.length - limit} more`;
 }
 
