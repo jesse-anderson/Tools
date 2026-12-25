@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const benchmarkAmoJson: (a: number, b: number, c: number, d: number) => void;
+export const buildBakeryScheduleCpJson: (a: number) => void;
 export const buildInkala2012SudokuCpJson: (a: number) => void;
 export const buildKnapsackMipJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
 export const buildLinearSumAssignmentPresetJson: (a: number) => void;
@@ -29,6 +30,7 @@ export const solveBipartiteMatchingJson: (a: number, b: number, c: number, d: nu
 export const solveColoringJson: (a: number, b: number, c: number, d: number, e: number) => void;
 export const solveCpJson: (a: number, b: number, c: number, d: number, e: number) => void;
 export const solveDimacs: (a: number, b: number, c: number, d: number, e: number) => void;
+export const solveLcgJson: (a: number, b: number, c: number, d: number, e: number) => void;
 export const solveLinearSumAssignmentJson: (a: number, b: number, c: number, d: number, e: number) => void;
 export const solveLpJson: (a: number, b: number, c: number, d: number, e: number) => void;
 export const solveMaxFlowJson: (a: number, b: number, c: number, d: number, e: number) => void;

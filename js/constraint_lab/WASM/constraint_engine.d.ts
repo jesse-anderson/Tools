@@ -3,6 +3,8 @@
 
 export function benchmarkAmoJson(n: number, amo_encoding: string): string;
 
+export function buildBakeryScheduleCpJson(): string;
+
 export function buildInkala2012SudokuCpJson(): string;
 
 export function buildKnapsackMipJson(values_json: string, weights_json: string, capacity: number, integer: boolean): string;
@@ -60,6 +62,8 @@ export function solveCpJson(model_json: string, options_json: string): string;
 
 export function solveDimacs(dimacs_text: string, options_json: string): string;
 
+export function solveLcgJson(model_json: string, options_json: string): string;
+
 export function solveLinearSumAssignmentJson(model_json: string, options_json: string): string;
 
 export function solveLpJson(model_json: string, options_json: string): string;
@@ -77,6 +81,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly benchmarkAmoJson: (a: number, b: number, c: number, d: number) => void;
+    readonly buildBakeryScheduleCpJson: (a: number) => void;
     readonly buildInkala2012SudokuCpJson: (a: number) => void;
     readonly buildKnapsackMipJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly buildLinearSumAssignmentPresetJson: (a: number) => void;
@@ -104,6 +109,7 @@ export interface InitOutput {
     readonly solveColoringJson: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly solveCpJson: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly solveDimacs: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly solveLcgJson: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly solveLinearSumAssignmentJson: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly solveLpJson: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly solveMaxFlowJson: (a: number, b: number, c: number, d: number, e: number) => void;
