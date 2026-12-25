@@ -2,7 +2,7 @@
 // converter. Pure: computes no graph answers, only renders engine results.
 
 import { edgesInScope, fmtNum, numericWeight } from './graph-algo-util.js';
-import { scoreAlgoCut } from './graph-cut.js';
+import { buildCutSearchStep, scoreAlgoCut } from './graph-cut.js';
 import { literal } from './graph-walk.js';
 
 export { edgesInScope, fmtNum, numericWeight } from './graph-algo-util.js';
@@ -44,7 +44,7 @@ export const ALGO_GUIDE = {
         uniqueness: 'A graph can have several minimum cuts with the same cut value; this shows one optimal cut.'
     },
     st_min_cut: {
-        how: 'Pushes flow from source to target along augmenting paths (Dinic blocking flow) until no path with spare capacity remains. Along the way, a later path can send flow back against an earlier push, undoing part or all of it so the search can repair an earlier choice and route more total flow. Nodes still reachable from the source in the residual network form the source side, and the saturated edges leaving it form a minimum s-t cut whose capacity equals the maximum flow.',
+        how: 'Pushes flow from source to target along augmenting paths (Dinic blocking flow) until no path with spare capacity remains. Along the way, a later path can send flow back against an earlier push, undoing part or all of it so the search can repair an earlier choice and route more total flow. Once no more flow fits, it searches from the source along every link that still has room (including backward links that can undo earlier flow): every node reached forms the source side, every link leaving that side is full, and those full links form a minimum s-t cut whose capacities add up to the maximum flow.',
         uniqueness: 'Several s-t cuts can tie for the minimum capacity; this shows the cut closest to the source.'
     },
     pagerank: {
@@ -702,6 +702,8 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
     const discOf = new Map();
     const lowOf = new Map();
     const mergedSets = new Map();    // rep -> Set<node>
+    const searchReached = new Set();
+    let searchCount = 0;
     let phase = 0;
 
     const getGroup = (rep) => {
@@ -1243,14 +1245,34 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
                     mark: { nodes, edges, labels: tracker.labels(), dim: true },
                     legend: stepLegend
                 });
+            } else if (s.kind === 'search') {
+                searchReached.add(s.node);
+                const built = buildCutSearchStep(s, searchReached, {
+                    who,
+                    labels: tracker.labels(),
+                    flowLegend: tracker.legend,
+                    isFirst: searchCount === 0
+                });
+                searchCount++;
+                for (const n of built.newlyReached) searchReached.add(n);
+                steps.push({
+                    text: built.text,
+                    focus: built.focus,
+                    mark: built.mark,
+                    legend: built.legend
+                });
             } else if (s.kind === 'cut') {
                 const nodes = new Map();
                 const badges = new Map();
                 for (const n of s.sideA ?? []) { nodes.set(n, 'g0'); badges.set(n, 'S'); }
                 for (const n of s.sideB ?? []) { nodes.set(n, 'g1'); badges.set(n, 'T'); }
                 const edges = new Map((s.cutEdges ?? []).map((e) => [e, 'no']));
+                const cutCount = (s.cutEdges ?? []).length;
+                const cutText = cutCount === 0 && (s.cutValue ?? 0) === 0
+                    ? 'The search is done. No link crosses from the reached side to the rest, so max flow and minimum cut are 0 across 0 cut relationships.'
+                    : `The search is done. Every link from the reached side to the rest is full, and their capacities add up to the max flow: minimum cut ${fmtNum(s.cutValue)} across ${plural(cutCount, 'cut relationship')}.`;
                 steps.push({
-                    text: `No augmenting path remains. Max flow equals minimum cut ${fmtNum(s.cutValue)} across ${plural((s.cutEdges ?? []).length, 'cut relationship')}.`,
+                    text: cutText,
                     focus: [...(s.sideA ?? []).slice(0, 6), ...(s.sideB ?? []).slice(0, 6)],
                     mark: { nodes, edges, badges, labels: tracker.labels(), dim: nodes.size < graph.nodes.length },
                     legend: overview.legend,

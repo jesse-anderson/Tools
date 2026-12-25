@@ -6,6 +6,122 @@ import { edgesInScope, fmtNum, numericWeight } from './graph-algo-util.js';
 
 export const NCUT_EXPLAIN = 'A low normalized cut means few links cut and neither side tiny, while a minimum cut only looks at the links.';
 
+const SEARCH_LIST_LIMIT = 5;
+
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+function shortList(items, limit = SEARCH_LIST_LIMIT) {
+    if (items.length === 0) return '';
+    if (items.length === 1) return items[0];
+    if (items.length === 2) return `${items[0]} and ${items[1]}`;
+    if (items.length <= limit) return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+    return `${items.slice(0, limit).join(', ')} and ${items.length - limit} more`;
+}
+
+/** True when a residual link's entire spare room comes from undoing earlier flow. */
+export function isUndoOnlyLink(link) {
+    const spare = link?.spare ?? 0;
+    const undo = link?.undo ?? 0;
+    const eps = Math.abs(spare) * 1e-9;
+    return undo > eps && (spare - undo) <= eps;
+}
+
+/**
+ * Build one player step for a residual search event between the last augment
+ * and the cut. Uses only the trace's own link states, spare room and undo values.
+ */
+export function buildCutSearchStep(step, reachedSoFar, { who, labels, flowLegend = null, isFirst = false }) {
+    const links = Array.isArray(step.links) ? step.links : [];
+    const omitted = Boolean(step.linksOmitted);
+    const reached = omitted ? [] : links.filter((l) => l.state === 'reached');
+    const full = omitted ? [] : links.filter((l) => l.state === 'full');
+    const seen = omitted ? [] : links.filter((l) => l.state === 'seen');
+    const closed = omitted ? [] : links.filter((l) => l.state === 'closed');
+
+    const nodes = new Map();
+    for (const n of reachedSoFar) nodes.set(n, 'wait');
+    nodes.set(step.node, 'try');
+    const newlyReached = [];
+    for (const l of reached) {
+        nodes.set(l.to, 'path');
+        newlyReached.push(l.to);
+    }
+
+    const edges = new Map();
+    for (const l of seen) edges.set(l.edge, 'keep');
+    for (const l of closed) edges.set(l.edge, 'keep');
+    for (const l of full) edges.set(l.edge, 'no');
+    for (const l of reached) edges.set(l.edge, isUndoOnlyLink(l) ? 'undo' : 'path');
+
+    const hasWait = [...reachedSoFar].some((n) => n !== step.node);
+    const hasReached = newlyReached.length > 0;
+    const hasUndoReached = reached.some(isUndoOnlyLink);
+    const hasNormalReached = reached.some((l) => !isUndoOnlyLink(l));
+    const hasFull = full.length > 0;
+    const hasQuiet = seen.length > 0 || closed.length > 0;
+
+    const legend = {
+        kind: 'cut-search',
+        items: [
+            { state: 'try', label: 'Searching now' },
+            ...(hasReached ? [{ state: 'path', label: 'Reached just now' }] : []),
+            ...(hasWait ? [{ state: 'wait', label: 'Reached so far' }] : []),
+            ...(hasNormalReached ? [{ line: 'flow', label: 'Link with room' }] : []),
+            ...(hasUndoReached ? [{ line: 'undo', label: 'Reached only by undoing (dashed)' }] : []),
+            ...(hasFull ? [{ line: 'full', label: 'Full link (no room)' }] : []),
+            ...(hasQuiet ? [{ line: 'quiet', label: 'Already reached or closed' }] : []),
+            ...(flowLegend ? [flowLegend] : [])
+        ]
+    };
+
+    const nodeName = who(step.node);
+    let text;
+    if (omitted) {
+        text = isFirst
+            ? `No more flow fits, so search from ${nodeName} along every link that still has room; whatever is reached is the source side. Its link list was omitted from the trace because this node has too many links.`
+            : `Search from ${nodeName}: its link list was omitted from the trace because this node has too many links.`;
+    } else {
+        const parts = [];
+        const reachedLabels = reached.map((l) => (
+            isUndoOnlyLink(l) ? `${who(l.to)} (only by undoing ${fmtNum(l.undo)} flow)` : who(l.to)
+        ));
+        if (isFirst) {
+            parts.push(`No more flow fits, so search from ${nodeName} along every link that still has room; whatever is reached is the source side.`);
+            parts.push(reachedLabels.length ? `Reaches ${shortList(reachedLabels)}.` : 'Reaches no new nodes.');
+        } else {
+            parts.push(reachedLabels.length
+                ? `Search from ${nodeName}: reaches ${shortList(reachedLabels)}.`
+                : `Search from ${nodeName}: reaches no new nodes.`);
+        }
+
+        if (full.length > 0) {
+            const fullCounts = new Map();
+            for (const l of full) fullCounts.set(l.to, (fullCounts.get(l.to) ?? 0) + 1);
+            const fullLabels = [...fullCounts].map(([to, c]) => (c > 1 ? `${who(to)} (${c} links)` : who(to)));
+            parts.push(full.length === 1
+                ? `Link to ${fullLabels[0]} is full.`
+                : `Links to ${shortList(fullLabels)} are full.`);
+        }
+
+        if (seen.length > 0 && closed.length > 0) {
+            parts.push(`${plural(seen.length, 'link')} to already reached ${seen.length === 1 ? 'node' : 'nodes'}; ${plural(closed.length, 'incoming link')} closed (nothing to undo).`);
+        } else if (seen.length > 0) {
+            parts.push(`${plural(seen.length, 'other link')} to already reached ${seen.length === 1 ? 'node' : 'nodes'}.`);
+        } else if (closed.length > 0) {
+            parts.push(`${plural(closed.length, 'incoming link')} closed (nothing to undo).`);
+        }
+        text = parts.join(' ');
+    }
+
+    return {
+        text,
+        focus: [step.node, ...newlyReached.slice(0, 12)],
+        mark: { nodes, edges, labels, dim: true },
+        legend,
+        newlyReached
+    };
+}
+
 function extractSides(result, stepCut) {
     if (stepCut && Array.isArray(stepCut.sideA) && Array.isArray(stepCut.sideB)) {
         return { sideA: stepCut.sideA, sideB: stepCut.sideB };
