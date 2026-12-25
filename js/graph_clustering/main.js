@@ -1804,7 +1804,7 @@ function renderFrame(opts = {}) {
             active: true,
             graph: g,
             lineModel: lineRes?.model || null,
-            kmeansMembership: state.directMembership || frame.membership,
+            leftMask: cutLineCtrl?.getGraphOverlay(true)?.leftMask ?? null,
             hoverNode: state.hoverNode,
             showLabels: state.showLabels
         });
@@ -2693,12 +2693,14 @@ async function bootstrap() {
             if (!state.graph || !dom.graphCanvas) return;
             const frame = currentFrame();
             const isLine = state.algorithm === 'spectral' && state.spectralView === 'line';
+            const cutOverlay = cutLineCtrl.getGraphOverlay(isLine);
+            cutRoundsCtrl?.setSides(cutOverlay?.leftMask ?? null);
             state.lastGraphRender = drawGraphCanvas(dom.graphCanvas, {
                 graph: state.graph,
                 membership: frame ? frame.membership : state.directMembership,
                 hoverNode: state.hoverNode,
                 showLabels: state.showLabels,
-                cutOverlay: cutLineCtrl.getGraphOverlay(isLine)
+                cutOverlay
             });
             updateHoverReadout();
         },

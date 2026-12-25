@@ -321,7 +321,6 @@ export function drawCutLineCanvas(canvas, options) {
         graph,
         model,
         j,
-        kmeansMembership,
         hoverNode = -1,
         showLabels = true
     } = options;
@@ -422,7 +421,7 @@ export function drawCutLineCanvas(canvas, options) {
     }
     ctx.restore();
 
-    // Nodes colored by k-means group.
+    // Nodes colored by side of the cut, as on the main drawing.
     const drawTextLabels = showLabels && n <= 45;
     ctx.font = `${Math.max(8, Math.round(baseRadius * 0.9))}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';
@@ -432,8 +431,8 @@ export function drawCutLineCanvas(canvas, options) {
     for (let r = 0; r < n; r++) {
         const id = model.order[r];
         const pt = points[id];
-        const comm = kmeansMembership ? (kmeansMembership[id] ?? 0) : 0;
         const cutSide = r < safeJ ? 0 : 1;
+        const fill = getCommunityColor(cutSide, theme.light);
         const isHover = id === hoverNode;
         const radius = isHover ? baseRadius * 1.3 : baseRadius;
 
@@ -451,7 +450,7 @@ export function drawCutLineCanvas(canvas, options) {
 
         ctx.beginPath();
         ctx.arc(pt.sx, pt.sy, radius, 0, Math.PI * 2);
-        ctx.fillStyle = getCommunityColor(comm, theme.light);
+        ctx.fillStyle = fill;
         ctx.fill();
         ctx.lineWidth = isHover ? 2.2 : 1.3;
         ctx.strokeStyle = isHover ? theme.focus : theme.canvasBg;
@@ -460,7 +459,7 @@ export function drawCutLineCanvas(canvas, options) {
         if (drawTextLabels) {
             const label = graph.labels[id] ?? String(id);
             const shortLabel = label.length > 3 ? label.slice(0, 3) : label;
-            const brightFill = !theme.light && (comm % 12 === 7 || comm % 12 === 1 || comm % 12 === 2);
+            const brightFill = !theme.light && cutSide === 1;
             ctx.fillStyle = brightFill ? theme.nodeTextOnFillLight : theme.nodeTextOnFill;
             ctx.fillText(shortLabel, pt.sx, pt.sy + 0.5);
         }
@@ -471,8 +470,8 @@ export function drawCutLineCanvas(canvas, options) {
             pos: pt.pos,
             sx: pt.sx,
             sy: pt.sy,
-            community: comm,
-            cutSide
+            cutSide,
+            color: fill
         };
     }
 
@@ -731,7 +730,7 @@ export function createCutLineController(hooks) {
         return model.cuts[safeJ - 1];
     }
 
-    function updateHoverReadout(graph, hoverNode, kmeansMembership) {
+    function updateHoverReadout(graph, hoverNode) {
         if (!dom.cutLineReadout) return;
         if (!model || model.status !== 'ok' || !graph) {
             dom.cutLineReadout.textContent = '';
@@ -744,8 +743,8 @@ export function createCutLineController(hooks) {
         const label = graph.labels[hoverNode] ?? String(hoverNode);
         const pos = model.positions[hoverNode];
         const side = model.rank[hoverNode] < currentJ ? 'left (A)' : 'right (B)';
-        const km = kmeansMembership ? kmeansMembership[hoverNode] : 0;
-        dom.cutLineReadout.textContent = `Node ${label} | position ${pos.toFixed(4)} | cut side: ${side} | k-means group ${km}`;
+        const km = lastKmeansDiff?.diffNodes.includes(hoverNode) ? 'other side' : 'same side';
+        dom.cutLineReadout.textContent = `Node ${label} | position ${pos.toFixed(4)} | cut side: ${side} | k-means: ${km}`;
     }
 
     function render(ctx) {
@@ -814,7 +813,7 @@ export function createCutLineController(hooks) {
         if (dom.embeddingViewNote) {
             const anchorLabel = graph.labels[model.anchorNode] ?? String(model.anchorNode);
             dom.embeddingViewNote.hidden = false;
-            dom.embeddingViewNote.textContent = `Horizontal position is the second eigenvector divided by the square root of the degree, flipped so node ${anchorLabel} is negative. Vertical spread only separates overlapping nodes and means nothing. Node color is the k-means group. ${formatKmeansDiffNote(diff)}`;
+            dom.embeddingViewNote.textContent = `Horizontal position is the second eigenvector divided by the square root of the degree, flipped so node ${anchorLabel} is negative. Vertical spread only separates overlapping nodes and means nothing. Color is the side of the cut. ${formatKmeansDiffNote(diff)}`;
         }
         if (dom.lineDegenerateNote) {
             dom.lineDegenerateNote.hidden = !model.degenerateSecond;
@@ -868,7 +867,6 @@ export function createCutLineController(hooks) {
                 graph,
                 model,
                 j: currentJ,
-                kmeansMembership,
                 hoverNode,
                 showLabels
             });
@@ -880,7 +878,7 @@ export function createCutLineController(hooks) {
             });
         }
 
-        updateHoverReadout(graph, hoverNode, kmeansMembership);
+        updateHoverReadout(graph, hoverNode);
         return {
             model,
             j: currentJ,

@@ -34,7 +34,7 @@ export function drawRoundsLineCanvas(canvas, options) {
         graph,
         trace,
         round = 0,
-        kmeansMembership,
+        leftMask = null,
         inspectNode = -1,
         showLabels = true
     } = options;
@@ -146,10 +146,11 @@ export function drawRoundsLineCanvas(canvas, options) {
         for (let idx = 0; idx < n; idx++) {
             const id = solvedOrder[idx];
             const sp = solvedLayout.points[id];
-            const comm = kmeansMembership ? (kmeansMembership[id] ?? 0) : 0;
+            const side = leftMask && leftMask[id] ? 0 : 1;
+            const color = getCommunityColor(side, theme.light);
             ctx.beginPath();
             ctx.arc(sp.sx, sp.sy, ringRadius, 0, Math.PI * 2);
-            ctx.strokeStyle = getCommunityColor(comm, theme.light);
+            ctx.strokeStyle = color;
             ctx.globalAlpha = id === inspectNode ? 1 : 0.78;
             ctx.lineWidth = id === inspectNode ? 2.4 : 1.7;
             ctx.stroke();
@@ -158,7 +159,8 @@ export function drawRoundsLineCanvas(canvas, options) {
                 pos: trace.solvedStretched[id],
                 sx: sp.sx,
                 sy: sp.sy,
-                community: comm
+                cutSide: side,
+                color
             };
         }
         ctx.restore();
@@ -222,7 +224,7 @@ export function drawRoundsLineCanvas(canvas, options) {
         ctx.restore();
     }
 
-    // Filled nodes at the current round, keeping k-means community colors.
+    // Filled nodes at the current round, colored by side of the cut chosen above.
     const drawTextLabels = showLabels && n <= 45;
     ctx.font = `${Math.max(8, Math.round(baseRadius * 0.9))}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';
@@ -232,7 +234,8 @@ export function drawRoundsLineCanvas(canvas, options) {
     for (let idx = 0; idx < n; idx++) {
         const id = order[idx];
         const pt = points[id];
-        const comm = kmeansMembership ? (kmeansMembership[id] ?? 0) : 0;
+        const side = leftMask && leftMask[id] ? 0 : 1;
+        const fill = getCommunityColor(side, theme.light);
         const isInspect = id === inspectNode;
         const isNeighbor = neighborSet.has(id);
         const radius = isInspect ? baseRadius * 1.28 : baseRadius;
@@ -259,7 +262,7 @@ export function drawRoundsLineCanvas(canvas, options) {
 
         ctx.beginPath();
         ctx.arc(pt.sx, pt.sy, radius, 0, Math.PI * 2);
-        ctx.fillStyle = getCommunityColor(comm, theme.light);
+        ctx.fillStyle = fill;
         ctx.fill();
         ctx.lineWidth = isInspect ? 2.2 : 1.3;
         ctx.strokeStyle = isInspect ? theme.focus : theme.canvasBg;
@@ -268,7 +271,7 @@ export function drawRoundsLineCanvas(canvas, options) {
         if (drawTextLabels) {
             const label = graph.labels[id] ?? String(id);
             const shortLabel = label.length > 3 ? label.slice(0, 3) : label;
-            const brightFill = !theme.light && (comm % 12 === 7 || comm % 12 === 1 || comm % 12 === 2);
+            const brightFill = !theme.light && side === 1;
             ctx.fillStyle = brightFill ? theme.nodeTextOnFillLight : theme.nodeTextOnFill;
             ctx.fillText(shortLabel, pt.sx, pt.sy + 0.5);
         }
@@ -279,7 +282,8 @@ export function drawRoundsLineCanvas(canvas, options) {
             pos: pt.pos,
             sx: pt.sx,
             sy: pt.sy,
-            community: comm
+            cutSide: side,
+            color: fill
         };
     }
 
@@ -444,7 +448,7 @@ export function createCutRoundsController(hooks) {
                 graph: g,
                 trace,
                 round: currentRound,
-                kmeansMembership: lastContext.kmeansMembership,
+                leftMask: lastContext.leftMask,
                 inspectNode: inspect,
                 showLabels: lastContext.showLabels !== false
             });
@@ -495,6 +499,13 @@ export function createCutRoundsController(hooks) {
         }
 
         return drawCurrent();
+    }
+
+    // Recolors the current round when the cut above moves.
+    function setSides(leftMask) {
+        if (!lastContext) return;
+        lastContext.leftMask = leftMask;
+        drawCurrent();
     }
 
     function openFold(shouldOpen = true) {
@@ -706,6 +717,7 @@ export function createCutRoundsController(hooks) {
 
     return {
         render,
+        setSides,
         openFold,
         setRound,
         stepForward,

@@ -794,3 +794,52 @@ test('both themes at 1280 and 390 px: no sideways scroll and WCAG AA contrast on
 
   expect(runtimeErrors).toEqual([]);
 });
+
+test('line and rounds colors follow the side of the cut, matching the main drawing', async ({ page, baseURL }) => {
+  await openReady(page, baseURL);
+  await page.getByRole('button', { name: /^Spectral/ }).first().click();
+  await page.locator('#spectralViewLine').click();
+  await page.locator('#lineSetK2Btn').click();
+  await expect(page.locator('#cutSweepReadout')).toContainText('Cut 15 of 33');
+  await page.locator('#roundsFold > summary').click();
+
+  // Fill color actually painted beside each label, for the line, the rounds and the main drawing.
+  const painted = () => page.evaluate(() => {
+    const s = window.GraphClustering.getState();
+    const at = (id, x, y) => {
+      const c = document.getElementById(id);
+      const k = c.width / c.getBoundingClientRect().width;
+      return [...c.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data].slice(0, 3).join();
+    };
+    const line = s.cutLine.lineRender;
+    const rounds = s.cutRounds.render;
+    const up = (r) => r * 0.72;
+    return {
+      line: line.points.map((p) => at('cutLineCanvas', p.sx, p.sy - up(line.baseRadius))),
+      sides: line.points.map((p) => p.cutSide),
+      rounds: rounds.points.map((p) => p.color),
+      solved: rounds.solvedPoints.map((p) => p.color),
+      lineNames: line.points.map((p) => p.color)
+    };
+  });
+
+  for (const [button, left] of [['#cutAtZeroBtn', 15], ['#cutLowestBtn', 16]]) {
+    if (await page.locator(button).isEnabled()) await page.locator(button).click();
+    await expect(page.locator('#cutSlider')).toHaveValue(String(left));
+    const got = await painted();
+    const member3 = got.sides[2];
+    expect(member3).toBe(left === 16 ? 0 : 1);
+    expect(got.sides.filter((v) => v === 0)).toHaveLength(left);
+    // One painted color per side, and never the same one on both.
+    const colors = [0, 1].map((side) => new Set(got.line.filter((_, i) => got.sides[i] === side)));
+    expect(colors[0].size).toBe(1);
+    expect(colors[1].size).toBe(1);
+    expect([...colors[0]][0]).not.toBe([...colors[1]][0]);
+    expect(got.line[2]).toBe([...colors[member3]][0]);
+    expect(got.rounds).toEqual(got.lineNames);
+    expect(got.solved).toEqual(got.lineNames);
+  }
+  await expect(page.locator('#embeddingViewNote')).toContainText('Color is the side of the cut.');
+  await expect(page.locator('#embeddingViewNote')).toContainText('1 node on a different side from k-means: 3.');
+  await expect(page.locator('.gc-rounds-disclaimer')).toContainText('Colors follow the cut chosen above.');
+});
