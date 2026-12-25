@@ -96,7 +96,75 @@ export function computeSimpleDegrees(n, edges) {
     return deg;
 }
 
-// Extracts 1D line positions v2[i] / sqrt(deg[i]), flipped so node 0 sits on the negative side.
+// Snaps near-zero values to 0, flips sign so the first nonzero node is negative,
+// and assigns one canonical value to every group of tied positions within POSITION_TIE_TOL.
+export function canonicalizePositions(rawPositions) {
+    const count = rawPositions ? rawPositions.length : 0;
+    const positions = new Float64Array(count);
+    for (let i = 0; i < count; i++) {
+        const v = Number(rawPositions[i]) || 0;
+        positions[i] = Math.abs(v) <= POSITION_TIE_TOL ? 0 : v;
+    }
+
+    let anchorNode = 0;
+    let flip = false;
+    if (count > 0) {
+        if (positions[0] !== 0) {
+            flip = positions[0] > 0;
+        } else {
+            for (let i = 1; i < count; i++) {
+                if (positions[i] !== 0) {
+                    anchorNode = i;
+                    flip = positions[i] > 0;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (flip) {
+        for (let i = 0; i < count; i++) {
+            positions[i] = positions[i] === 0 ? 0 : -positions[i];
+        }
+    }
+
+    const sortedIdx = Array.from({ length: count }, (_, i) => i)
+        .sort((a, b) => (positions[a] - positions[b]) || (a - b));
+    let start = 0;
+    while (start < count) {
+        let end = start + 1;
+        while (
+            end < count
+            && Math.abs(positions[sortedIdx[end]] - positions[sortedIdx[start]]) <= POSITION_TIE_TOL
+        ) {
+            end++;
+        }
+        if (end - start > 1) {
+            let hasZero = false;
+            let sum = 0;
+            for (let k = start; k < end; k++) {
+                const v = positions[sortedIdx[k]];
+                if (v === 0) hasZero = true;
+                sum += v;
+            }
+            const rep = hasZero ? 0 : sum / (end - start);
+            for (let k = start; k < end; k++) {
+                positions[sortedIdx[k]] = rep;
+            }
+        }
+        start = end;
+    }
+
+    const zeroNodes = [];
+    for (let i = 0; i < count; i++) {
+        if (positions[i] === 0) zeroNodes.push(i);
+    }
+
+    return { positions, anchorNode, zeroNodes };
+}
+
+// Extracts 1D line positions v2[i] / sqrt(deg[i]), canonicalizing ties and zeros
+// before sorting so rounding noise never flips a zero node or tie order.
 // trace.embedding[i] holds [v2, v3], except when n = 2 where it holds [v1, v2].
 export function computeFiedlerPositions(n, edges, trace) {
     const count = Number(n) || 0;
@@ -122,40 +190,28 @@ export function computeFiedlerPositions(n, edges, trace) {
     const degenerateSecond = eigenvalues.length >= 3
         && Math.abs(eigenvalues[1] - eigenvalues[2]) <= EIGENVALUE_TIE_TOL;
 
-    const positions = new Float64Array(count);
+    let positions = new Float64Array(count);
+    let anchorNode = 0;
+    let zeroNodes = [];
     const hasEmbedding = embedding.length === count && count >= 2;
 
     if (hasEmbedding) {
         const colIdx = count === 2 ? 1 : 0;
+        const raw = new Float64Array(count);
         for (let i = 0; i < count; i++) {
-            const raw = Number(embedding[i]?.[colIdx]) || 0;
-            positions[i] = degrees[i] > 0 ? raw / Math.sqrt(degrees[i]) : 0;
+            const val = Number(embedding[i]?.[colIdx]) || 0;
+            raw[i] = degrees[i] > 0 ? val / Math.sqrt(degrees[i]) : 0;
         }
-
-        // Eigenvector sign is arbitrary; flip so node 0 is on the negative side.
-        let flip = false;
-        if (positions[0] > 0) {
-            flip = true;
-        } else if (positions[0] === 0) {
-            for (let i = 1; i < count; i++) {
-                if (positions[i] !== 0) {
-                    flip = positions[i] > 0;
-                    break;
-                }
-            }
-        }
-        if (flip) {
-            for (let i = 0; i < count; i++) {
-                positions[i] = -positions[i];
-            }
-        }
-        for (let i = 0; i < count; i++) {
-            if (positions[i] === 0) positions[i] = 0;
-        }
+        const canonical = canonicalizePositions(raw);
+        positions = canonical.positions;
+        anchorNode = canonical.anchorNode;
+        zeroNodes = canonical.zeroNodes;
     }
 
     return {
         positions,
+        anchorNode,
+        zeroNodes,
         degrees,
         eigenvalues,
         zeroCount,
@@ -233,7 +289,7 @@ export function computeCutSweep(n, edges, positions) {
         const rightStartNode = order[j];
         const posLeft = positions[leftEndNode];
         const posRight = positions[rightStartNode];
-        const separatesTie = Math.abs(posRight - posLeft) <= POSITION_TIE_TOL;
+        const separatesTie = posLeft === posRight || Math.abs(posRight - posLeft) <= POSITION_TIE_TOL;
         const spansZero = posLeft < 0 && posRight >= 0;
         const cutX = spansZero ? 0 : 0.5 * (posLeft + posRight);
 
@@ -392,6 +448,8 @@ export function buildLineCutModel(graph, trace, pickedK) {
         k,
         n,
         positions: Array.from(fiedler.positions),
+        anchorNode: fiedler.anchorNode,
+        zeroNodes: fiedler.zeroNodes,
         degrees: Array.from(fiedler.degrees),
         eigenvalues: fiedler.eigenvalues,
         zeroCount: fiedler.zeroCount,
@@ -408,6 +466,19 @@ export function buildLineCutModel(graph, trace, pickedK) {
         totalVolume: sweep.totalVolume,
         tieGroups
     };
+}
+
+// Formats a note naming nodes that sit exactly at 0, which the cut at 0 places on the right.
+export function formatZeroNodesNote(zeroNodes, labels = null) {
+    if (!Array.isArray(zeroNodes) || zeroNodes.length === 0) return '';
+    const names = zeroNodes.map((id) => (labels && labels[id] !== undefined ? String(labels[id]) : String(id)));
+    if (names.length === 1) {
+        return `Node ${names[0]} sits exactly at 0, so either side is as good (placed on the right).`;
+    }
+    if (names.length <= 5) {
+        return `Nodes ${names.join(', ')} sit exactly at 0, so either side is as good (placed on the right).`;
+    }
+    return `${names.length} nodes sit exactly at 0 (${names.slice(0, 5).join(', ')}, and ${names.length - 5} more), so either side is as good (placed on the right).`;
 }
 
 // Formats a concise human-readable note comparing the current cut with k-means.
