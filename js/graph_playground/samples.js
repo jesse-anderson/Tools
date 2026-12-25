@@ -34,6 +34,19 @@ const transit = build((node, edge) => {
     line('Express', [['Airport'], ['Central', 25]]);
 });
 
+const water = build((node, edge) => {
+    const at = {};
+    for (const [name, x, y] of [
+        ['Intake', 0, 1], ['North', 1.1, 0], ['South', 1.1, 2], ['Mill', 2.3, 2],
+        ['Hill', 2.3, 0], ['Ridge', 3.5, 0], ['Valve', 4.5, 1], ['Town', 5.7, 1]
+    ]) at[name] = node('Junction', { name }, [x, y]);
+    for (const [from, to, capacity] of [
+        ['Intake', 'North', 8], ['North', 'Mill', 6], ['Mill', 'Valve', 6], ['Valve', 'Town', 15],
+        ['Intake', 'South', 7], ['South', 'Mill', 5], ['North', 'Hill', 7], ['Hill', 'Ridge', 6],
+        ['Ridge', 'Valve', 8]
+    ]) edge(at[from], 'PIPE', at[to], { capacity });
+});
+
 const workbook = build((node, edge) => {
     const at = {};
     const sheets = Object.fromEntries(['Inputs', 'Costs', 'Summary'].map((name) => [name, node('Sheet', { name })]));
@@ -121,6 +134,22 @@ export const SAMPLES = [
                 notice: 'The star lets one relationship stand for a walk, here of one or two steps.' },
             { title: 'Airport to Central', text: "MATCH (:Station {name: 'Airport'})-[a:CONNECTS]-(x:Station)-[b:CONNECTS]-(y:Station)-[c:CONNECTS]-(:Station {name: 'Central'})\nRETURN x.name, y.name, a.minutes, b.minutes, c.minutes",
                 notice: 'Three stops take 14 minutes. The express is a single hop and takes 25. Fewest hops is not the same as fastest.' }
+        ]
+    },
+    {
+        id: 'water', name: 'Water network', ...water,
+        about: 'An invented town water main from Intake to Town. Each PIPE carries a numeric capacity in liters per second, and water flows along the arrows.',
+        queries: [
+            { title: 'Pipes leaving Intake', text: "MATCH (:Junction {name: 'Intake'})-[p:PIPE]->(j:Junction)\nRETURN j.name, p.capacity\nORDER BY p.capacity DESC, j.name",
+                notice: 'Two mains leave Intake, feeding the north and south branches.' },
+            { title: 'Every pipe by capacity', text: 'MATCH (a:Junction)-[p:PIPE]->(b:Junction)\nRETURN a.name, b.name, p.capacity\nORDER BY p.capacity, a.name, b.name',
+                notice: 'Sorting from smallest to largest shows the narrowest pipes first.' },
+            { title: 'Two-hop paths from Intake', text: "MATCH (:Junction {name: 'Intake'})-[a:PIPE]->(mid:Junction)-[b:PIPE]->(end:Junction)\nRETURN mid.name, end.name, a.capacity, b.capacity\nORDER BY mid.name, end.name",
+                notice: 'Mill appears twice because both North and South feed into it.' },
+            { title: 'Junctions with two incoming pipes', text: 'MATCH (a:Junction)-[:PIPE]->(j:Junction)<-[:PIPE]-(b:Junction)\nWHERE a.name < b.name\nRETURN j.name, a.name, b.name\nORDER BY j.name',
+                notice: 'Using < keeps each merging pair once. Both Mill and Valve join two upstream branches.' },
+            { title: 'Every junction Intake can feed', text: "MATCH (:Junction {name: 'Intake'})-[:PIPE*]->(j:Junction)\nRETURN DISTINCT j.name\nORDER BY j.name",
+                notice: 'The star follows any number of pipes downstream, reaching all seven other junctions.' }
         ]
     },
     {
