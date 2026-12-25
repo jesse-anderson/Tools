@@ -5,6 +5,7 @@ import { createProjectStore } from '../diagram_common/projects.js';
 import { downloadBlob, fileStem } from '../diagram_common/export.js';
 import { $, button, count, make, onPress, propText, tabList } from './dom.js';
 import { ALGO_GUIDE, buildAlgoCypher, formatOrientation, formatWeightMode, inspectWeights, parseMissingWeightEdges, pickAlgoRow, pickFarthestTarget, readAlgoSteps } from './graph-algo.js';
+import { formatCutScore, scoreAlgoCut } from './graph-cut.js';
 import { LIMITS, cleanState } from './graph-edit.js';
 import { GraphEngine } from './graph-engine.js';
 import { layout, seedLayout } from './graph-layout.js';
@@ -413,12 +414,25 @@ async function starter(i) {
 
 function clearAnswer() {
     run = null;
-    for (const id of ['queryError', 'starterNotice', 'sqlPair', 'patternText', 'algoResultMeta', 'algoSwRow']) $(id).hidden = true;
-    for (const id of ['queryNotes', 'results', 'sqlNotes', 'algoResultMeta']) $(id).replaceChildren();
+    for (const id of ['queryError', 'starterNotice', 'sqlPair', 'patternText', 'algoResultMeta', 'algoCutScore', 'stepCutScore', 'algoSwRow']) $(id).hidden = true;
+    for (const id of ['queryNotes', 'results', 'sqlNotes', 'algoResultMeta', 'algoCutScore', 'stepCutScore']) $(id).replaceChildren();
     $('picked').textContent = '';
     $('resultSummary').textContent = 'Run a query to see its rows.';
     $('sqlSummary').textContent = 'Run a query to see it as SQL.';
     if (mode === modes.modeSteps || mode === modes.modeAlgo) { showPlayer(0); view.mark(); legend(); }
+}
+
+function renderCutScore(box, score) {
+    const formatted = formatCutScore(score);
+    if (!formatted) {
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+    }
+    const stats = make('div', { className: 'gp-cut-score-items' }, ...formatted.items.map((textContent) => make('span', { textContent })));
+    const note = make('p', { className: 'gp-cut-score-note', textContent: formatted.explain });
+    box.replaceChildren(stats, note);
+    box.hidden = false;
 }
 
 function showError({ message, at, end }) {
@@ -514,6 +528,7 @@ function showResults() {
         if (guide?.extraNote) metaParts.push(guide.extraNote);
         $('algoResultMeta').replaceChildren(...metaParts.map((textContent) => make('span', { textContent })));
         $('algoResultMeta').hidden = false;
+        renderCutScore($('algoCutScore'), run.algo.cutScore);
         $('queryNotes').replaceChildren(...notices.map((n) => make('li', { textContent: n })));
         fillTable($('results'), columns, shown.map((r) => r.map(show)), pickRow);
         return;
@@ -524,6 +539,7 @@ function showResults() {
         STOPPED[why] ?? '', rows.length > shown.length ? `The first ${SHOWN_ROWS} are listed.` : '', behind ? 'Choose a row to see its path.' : ''
     ].filter(Boolean).join(' ');
     $('algoResultMeta').hidden = true;
+    renderCutScore($('algoCutScore'), null);
     $('queryNotes').replaceChildren(...notices.map((n) => make('li', { textContent: n })));
     fillTable($('results'), columns, shown.map((r) => r.map(show)), pickRow);
 }
@@ -646,6 +662,7 @@ function stepAlgo(i) {
                 : `Result view (${count(recorded, 'step')} recorded).`
             : 'Complete.';
         $('sentence').textContent = algo.opening.text;
+        renderCutScore($('stepCutScore'), algo.opening.cutScore);
         need([...(algo.opening.mark.nodes?.keys() ?? [])].slice(0, 60));
         view.mark(algo.opening.mark);
         setLegend(algo.opening.legend);
@@ -658,6 +675,7 @@ function stepAlgo(i) {
             ? `Step ${i + 1} of ${recorded} recorded. Trace stopped at the limit; results are complete.`
             : `Step ${i + 1} of ${recorded}.`;
     $('sentence').textContent = s.text;
+    renderCutScore($('stepCutScore'), s.cutScore ?? null);
     need(s.focus ?? []);
     view.mark(s.mark);
     setLegend(s.legend ?? null);
@@ -720,6 +738,7 @@ const stepsMode = {
     },
     step(i) {
         if (run?.algo) { stepAlgo(i); return; }
+        renderCutScore($('stepCutScore'), null);
         const { steps, result } = run;
         unmarkRows();
         $('picked').textContent = '';
@@ -751,6 +770,7 @@ const ctx = {
     choices: () => state.graph.nodes.flatMap((_, i) => (partial() && !view.drawn(i) ? [] : [i])),
     get allowed() { return allowed; },
     get fixed() { return loose !== null; },
+    get algoDefaults() { return (!mine && !loose) ? (sample.algoDefaults ?? null) : null; },
     get graph() { return state.graph; },
     get state() { return state; },
     currentRun: () => run,
@@ -788,6 +808,7 @@ const chooseMode = tabList($('modes'), (tab) => {
     $('picked').textContent = '';
     $('player').hidden = true;
     $('algoSwRow').hidden = true;
+    renderCutScore($('stepCutScore'), null);
     $('frontierBox').hidden = mode !== modes.modeSearch;
     if (mode !== modes.modeAlgo && mode !== modes.modeSteps) legend();
     mode.enter();
@@ -909,6 +930,6 @@ async function init() {
     document.documentElement.dataset.ready = 'true';
 }
 
-window.GraphPlayground = { subgraph, parseCsv, guess, relate, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, readAlgoSteps, buildAlgoCypher, inspectWeights, pickFarthestTarget, search, toCypher, ways, view, cleanState, take, current: () => state };
+window.GraphPlayground = { subgraph, parseCsv, guess, relate, buildGraph, references, formulaGraph, pickNodes, SAMPLES, LIMITS, engine, layout, nodeName, readSteps, readAlgoSteps, scoreAlgoCut, formatCutScore, buildAlgoCypher, inspectWeights, pickFarthestTarget, search, toCypher, ways, view, cleanState, take, current: () => state };
 
 init();

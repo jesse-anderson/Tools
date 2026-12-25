@@ -1,6 +1,7 @@
 // Algorithm Cypher builder, orientation/weight descriptions, and trace-to-steps
 // converter. Pure: computes no graph answers, only renders engine results.
 
+import { scoreAlgoCut } from './graph-cut.js';
 import { literal } from './graph-walk.js';
 
 export const ORIENTATION_INFO = {
@@ -1200,7 +1201,8 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
                     text: `Global minimum cut has weight ${fmtNum(s.cutValue)} across ${plural((s.cutEdges ?? []).length, 'relationship')}.`,
                     focus: [...(s.sideA ?? []).slice(0, 6), ...(s.sideB ?? []).slice(0, 6)],
                     mark: { nodes, edges, badges, dim: nodes.size < graph.nodes.length },
-                    legend: overview.legend
+                    legend: overview.legend,
+                    cutScore: scoreAlgoCut(result, graph, s)
                 });
             }
             continue;
@@ -1277,7 +1279,8 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
                     text: `No augmenting path remains. Max flow equals minimum cut ${fmtNum(s.cutValue)} across ${plural((s.cutEdges ?? []).length, 'cut relationship')}.`,
                     focus: [...(s.sideA ?? []).slice(0, 6), ...(s.sideB ?? []).slice(0, 6)],
                     mark: { nodes, edges, badges, labels: tracker.labels(), dim: nodes.size < graph.nodes.length },
-                    legend: overview.legend
+                    legend: overview.legend,
+                    cutScore: scoreAlgoCut(result, graph, s)
                 });
             }
             continue;
@@ -1389,11 +1392,13 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
         legend: withOrientationLegend(step.legend, orientation)
     }));
 
+    const cutScore = scoreAlgoCut(result, graph);
     return {
         meta: trace.meta,
         cut,
         recordedSteps,
-        opening: { text: openingText, mark: overview.mark, legend: overview.legend },
+        cutScore,
+        opening: { text: openingText, mark: overview.mark, legend: overview.legend, cutScore },
         steps: orientedSteps
     };
 }

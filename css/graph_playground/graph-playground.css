@@ -310,6 +310,22 @@
     line-height: 1.5;
 }
 .gp-algo-meta span { overflow-wrap: anywhere; }
+.gp-cut-score {
+    display: grid;
+    gap: 4px;
+    padding: 8px 10px;
+    margin: 6px 0 8px;
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--gp-c0);
+    border-radius: 6px;
+    background: var(--bg-secondary);
+    font-size: 0.875rem;
+    color: var(--text-primary);
+    line-height: 1.5;
+}
+.gp-cut-score-items { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.gp-cut-score-items span { overflow-wrap: anywhere; font-weight: 500; }
+.gp-cut-score-note { margin: 0; font-size: 0.875rem; color: var(--text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
 .gp-algo-warn {
     border: 1px solid var(--gp-no);
     border-left: 3px solid var(--gp-no);
