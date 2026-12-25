@@ -253,6 +253,10 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.gc-seg-spectral {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.35fr) minmax(68px, 0.72fr);
+}
+
 .gc-seg-btn {
     min-width: 0;
     min-height: 36px;
@@ -481,6 +485,28 @@
     color: var(--text-primary);
 }
 
+/* Partition summary two-group normalized cut block */
+.gc-cut-summary {
+    margin-top: 8px;
+}
+
+.gc-cut-notice,
+.gc-cut-detail {
+    margin: 2px 0 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+.gc-cut-formula {
+    display: block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
 /* Canvas and trace player */
 .gc-visual-grid {
     display: grid;
@@ -533,6 +559,76 @@
 
 .gc-embedding-canvas {
     cursor: crosshair;
+}
+
+.gc-visual-grid.has-embedding .gc-canvas.gc-line-canvas {
+    height: 240px;
+    cursor: crosshair;
+}
+
+.gc-line-status {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 16px 14px;
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+}
+
+.gc-line-status-msg {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+
+.gc-line-body {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.gc-cut-controls {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    min-width: 0;
+}
+
+.gc-cut-readout {
+    margin: 0;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.gc-cut-slider-row {
+    display: grid;
+    gap: 4px;
+}
+
+.gc-cut-slider-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.gc-cut-legend {
+    font-size: 0.72rem;
+}
+
+.gc-cut-chart {
+    display: block;
+    width: 100%;
+    height: 118px;
+    cursor: pointer;
+    touch-action: none;
 }
 
 .gc-canvas.is-dragging {
@@ -1211,6 +1307,10 @@
         height: 320px;
     }
 
+    .gc-visual-grid.has-embedding .gc-canvas.gc-line-canvas {
+        height: 215px;
+    }
+
     .gc-dendro-canvas {
         height: 240px;
     }
@@ -1233,7 +1333,8 @@
         padding: 12px;
     }
 
-    .gc-seg-3 {
+    .gc-seg-3,
+    .gc-seg-spectral {
         grid-template-columns: 1fr;
     }
 

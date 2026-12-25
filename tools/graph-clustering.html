@@ -1,12 +1,13 @@
 <!DOCTYPE html>
 <!--
 ============================================
-GRAPH CLUSTERING (7 COMMUNITY DETECTION METHODS) v0.4.0
+GRAPH CLUSTERING (7 COMMUNITY DETECTION METHODS) v0.5.0
 ============================================
 Description: Interactive browser tool for Louvain, Leiden, Girvan-Newman,
 agglomerative, Walktrap, spectral, and label propagation community detection
-with step-by-step trace playback, row-normalized k-means and eigenvector
-spectral plots, Laplacian eigenvalues, Girvan-Newman edge betweenness,
+with step-by-step trace playback, row-normalized k-means, eigenvector, and
+Fiedler Line spectral views with single-pass normalized cut sweep, Laplacian
+eigenvalues, two-group normalized cut scoring, Girvan-Newman edge betweenness,
 interactive dendrogram cutting, ARI seed-stability testing, degree-preserving
 null-model comparison, and internal connectivity checks.
 
@@ -30,8 +31,11 @@ Features:
 - Paste-your-own undirected edge list ("a,b" or "a b" per line)
 - Step-through trace playback (fine and coarse granularity) with modularity curve
 - Spectral plot switch ("What k-means used" with engine centroids and unit
-  circle at k = 2, plus raw eigenvectors 2 and 3) and normalized Laplacian
-  eigenvalue readout
+  circle at k = 2, raw eigenvectors 2 and 3, and the 1D Fiedler "Line" view
+  with single-pass normalized cut sweep, interactive slider, and sweep chart)
+  plus normalized Laplacian eigenvalue readout
+- Two-group normalized cut score in Partition Summary (links cut, both volumes,
+  and formula) following the active partition and dendrogram cut across all methods
 - Girvan-Newman per-edge betweenness widths, non-overlapping score labels,
   tie reporting, and full sorted betweenness table
 - Interactive dendrogram with draggable, keyboard-operable cut line (Girvan-Newman,
@@ -41,7 +45,7 @@ Features:
 - Degree-preserving rewired null-model comparison
 - Internal community connectivity checks across all seven methods
 
-Last Updated: December 2026
+Last Updated: December 25, 2026
 ============================================
 -->
 <html lang="en">
@@ -275,6 +279,14 @@ Last Updated: December 2026
                             </div>
                         </div>
                         <p class="gc-hint" id="connectivityDetail"></p>
+                        <div class="gc-stat gc-cut-summary" id="summaryCutBox">
+                            <span class="gc-stat-label">Normalized Cut</span>
+                            <p class="gc-cut-notice" id="summaryCutNotice">Normalized cut is shown when the result has exactly two groups.</p>
+                            <div id="summaryCutValues" hidden>
+                                <span class="gc-cut-formula" id="summaryCutFormula">--</span>
+                                <p class="gc-cut-detail" id="summaryCutDetail"></p>
+                            </div>
+                        </div>
                         <p class="gc-cap-notice gc-convergence-warn" id="convergenceNotice" role="status" hidden></p>
                         <div class="gc-planted-row" id="plantedAriRow" hidden>
                             <span>ARI vs reference</span>
@@ -307,9 +319,10 @@ Last Updated: December 2026
                                     <span class="gc-meta" id="embeddingMeta">What k-means used</span>
                                 </div>
                                 <div class="gc-spectral-controls">
-                                    <div class="gc-seg gc-seg-2" role="group" aria-label="Spectral plot view">
+                                    <div class="gc-seg gc-seg-spectral" role="group" aria-label="Spectral plot view">
                                         <button type="button" class="gc-seg-btn is-active" id="spectralViewKmeans" aria-pressed="true">What k-means used</button>
                                         <button type="button" class="gc-seg-btn" id="spectralViewEigen" aria-pressed="false">Eigenvectors 2 and 3</button>
+                                        <button type="button" class="gc-seg-btn" id="spectralViewLine" aria-pressed="false">Line</button>
                                     </div>
                                     <div class="gc-axis-picker" id="spectralAxisControls" hidden>
                                         <label class="gc-axis-field" for="spectralColX">
@@ -323,10 +336,42 @@ Last Updated: December 2026
                                     </div>
                                 </div>
                                 <p class="gc-view-note" id="embeddingViewNote" role="status"></p>
-                                <div class="gc-canvas-wrap">
+                                <div class="gc-canvas-wrap" id="embeddingCanvasWrap">
                                     <canvas class="gc-canvas gc-embedding-canvas" id="embeddingCanvas" aria-label="Spectral clustering 2D plot"></canvas>
                                 </div>
                                 <div class="gc-hover-bar" id="embeddingReadout">Hover a node here or on the graph to highlight both views. Diamonds mark the engine's k-means centroids.</div>
+
+                                <div class="gc-line-status" id="lineStatusPanel" role="status" hidden>
+                                    <p class="gc-line-status-msg" id="lineStatusMessage"></p>
+                                    <button type="button" class="gc-btn gc-btn-small gc-btn-primary" id="lineSetK2Btn" hidden>Set k = 2 and run</button>
+                                </div>
+
+                                <div class="gc-line-body" id="lineActiveBody" hidden>
+                                    <p class="gc-step-notice" id="lineDegenerateNote" role="status" hidden></p>
+                                    <div class="gc-canvas-wrap">
+                                        <canvas class="gc-canvas gc-line-canvas" id="cutLineCanvas" aria-label="Spectral Fiedler line cut view"></canvas>
+                                    </div>
+                                    <div class="gc-hover-bar" id="cutLineReadout">Hover a node here or on the graph to highlight both views.</div>
+
+                                    <div class="gc-cut-controls" id="cutSweepControls">
+                                        <p class="gc-cut-readout" id="cutSweepReadout" role="status"></p>
+                                        <p class="gc-step-notice" id="cutTieNotice" role="status" hidden></p>
+                                        <div class="gc-cut-slider-row">
+                                            <label class="gc-cut-slider-label" for="cutSlider">Cut along line</label>
+                                            <input class="gc-range" type="range" id="cutSlider" min="1" max="1" step="1" value="1" aria-label="Cut position along the line">
+                                        </div>
+                                        <div class="gc-row gc-row-between">
+                                            <div class="gc-row">
+                                                <button type="button" class="gc-btn gc-btn-small" id="cutAtZeroBtn">Cut at 0</button>
+                                                <button type="button" class="gc-btn gc-btn-small" id="cutLowestBtn" title="Move to the lowest normalized cut along this line">Lowest</button>
+                                            </div>
+                                            <span class="gc-meta gc-cut-legend">Square: cut at 0 &middot; Diamond: lowest along line &middot; Dot: current</span>
+                                        </div>
+                                        <div class="gc-chart-wrap">
+                                            <canvas class="gc-cut-chart" id="cutSweepChart" aria-label="Normalized cut score across every cut along the line"></canvas>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
@@ -649,6 +694,7 @@ Last Updated: December 2026
                                 <li>The k-means clusters are the communities.</li>
                             </ol>
                             <p>It is the only method here that needs k up front; if you leave k unset, the engine tries every k from 1 to 8 and keeps the one with the highest Q. Finding the eigenvectors takes time that grows with the cube of the node count, which is why the tool offers spectral only on graphs of up to 200 nodes. By default the spectral plot shows the row-normalized coordinates and centroids that k-means actually used (exact on the unit circle at k = 2, or a 2D projection of two chosen columns when k &gt; 2). You can also switch to raw eigenvectors 2 and 3 (or 1 and 2 when n = 2), a picture k-means did not use where the diamonds mark each cluster's average position rather than k-means centroids.</p>
+                            <p>The Line view places each node at its value in the second eigenvector divided by the square root of its degree. Cutting that line at 0 splits the graph in two. The slider tries every other place to cut the line and scores each one with the normalized cut: for each side, the links cut divided by the sum of that side's degrees, added together. A low score means few links cut and neither side tiny.</p>
                         </div>
                     </details>
                 </div>

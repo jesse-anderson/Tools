@@ -56,6 +56,25 @@ import {
     layoutDendrogramTree,
     cutDendrogramAtLevel
 } from '../algo_viz_common/dendrogram.js';
+import {
+    EIGENVALUE_ZERO_TOL,
+    EIGENVALUE_TIE_TOL,
+    POSITION_TIE_TOL,
+    edgePairsFromFlat,
+    scorePartitionCut,
+    computeFiedlerPositions,
+    computeCutSweep,
+    findPositionTieGroups,
+    compareCutWithKmeans,
+    buildLineCutModel,
+    formatKmeansDiffNote
+} from './cut-line.js';
+import {
+    renderPartitionCutSummary,
+    createCutLineController,
+    hitTestCutLineNode,
+    hitTestSweepChartJ
+} from './cut-line-view.js';
 
 const PHASE_INFO = {
     init: 'Every node starts in its own singleton community.',
@@ -179,6 +198,7 @@ const state = {
     spectralColY: 1,
     lastSpectralPlot: null,
     lastGraphRender: null,
+    lastPartitionCut: null,
     mixing: 0.15,
     graphSeed: 7,
     stabilitySeeds: 20,
@@ -214,6 +234,7 @@ const state = {
 
 const dom = {};
 let dendroCtrl = null;
+let cutLineCtrl = null;
 let gnWorker = null;
 let gnRunToken = 0;
 let idleWaiters = [];
@@ -301,9 +322,13 @@ function collectDom() {
         'seedInput', 'seedHint', 'granularitySelect', 'granFineOpt', 'granCoarseOpt',
         'runBtn', 'showLabelsCheck',
         'visualGrid', 'graphCanvas', 'graphMeta', 'hoverReadout',
-        'embeddingColumn', 'embeddingMeta', 'embeddingCanvas', 'embeddingReadout',
-        'spectralViewKmeans', 'spectralViewEigen', 'spectralAxisControls',
+        'embeddingColumn', 'embeddingMeta', 'embeddingCanvasWrap', 'embeddingCanvas', 'embeddingReadout',
+        'spectralViewKmeans', 'spectralViewEigen', 'spectralViewLine', 'spectralAxisControls',
         'spectralColX', 'spectralColY', 'embeddingViewNote',
+        'lineStatusPanel', 'lineStatusMessage', 'lineSetK2Btn',
+        'lineActiveBody', 'lineDegenerateNote', 'cutLineCanvas', 'cutLineReadout',
+        'cutSweepControls', 'cutSweepReadout', 'cutTieNotice',
+        'cutSlider', 'cutAtZeroBtn', 'cutLowestBtn', 'cutSweepChart',
         'eigenvaluesPanel', 'eigenvaluesMeta', 'eigenvaluesExplain',
         'eigenvaluesZeroNote', 'eigenvaluesTieNote', 'eigenvaluesList',
         'eigenvaluesAllFold', 'eigenvaluesAllSummary', 'eigenvaluesAllList',
@@ -315,6 +340,7 @@ function collectDom() {
         'modularityChart',
         'dendrogramPanel', 'dendrogramCanvas', 'dendroCutMeta', 'resetBestCutBtn', 'dendroReadout',
         'metricQ', 'metricK', 'metricConnected', 'connectivityDetail', 'convergenceNotice',
+        'summaryCutBox', 'summaryCutNotice', 'summaryCutValues', 'summaryCutFormula', 'summaryCutDetail',
         'plantedAriRow', 'metricPlantedAri',
         'ariControls', 'ariDeterministicNote', 'ariDeterministicDetail', 'ariSweepBody',
         'ariSeedsInput', 'runAriBtn', 'ariMean', 'ariMin', 'ariMax',
@@ -966,6 +992,7 @@ function handleGnWorkerMessage(event) {
             state.dendroHover = null;
             if (dendroCtrl) dendroCtrl.setTree(null);
             if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
+            cutLineCtrl?.resetForNewTrace();
 
             const stepState = extractSpectralStepState(rawTrace, state.frameIndex);
             state.spectralPickedK = stepState.pickedK || state.directCommunities;
@@ -1089,6 +1116,7 @@ function runClustering() {
     state.activeCut = null;
     state.dendroHover = null;
     state.spectralPickedK = null;
+    cutLineCtrl?.resetForNewTrace();
     if (dendroCtrl) dendroCtrl.setTree(null);
     if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
     if (dom.embeddingColumn) dom.embeddingColumn.hidden = true;
@@ -1221,6 +1249,8 @@ function renderSummaryMetrics(override = null) {
         dom.convergenceNotice.hidden = !notice;
         dom.convergenceNotice.textContent = notice;
     }
+
+    state.lastPartitionCut = renderPartitionCutSummary(dom, g, membership);
 
     if (dom.plantedAriRow && dom.metricPlantedAri) {
         if (g && g.planted && membership && g.planted.length === g.n) {
@@ -1374,17 +1404,23 @@ function syncSpectralAxisControls(kmeansDims) {
 }
 
 function syncSpectralViewUi(resolved) {
-    const isKmeans = state.spectralView !== 'eigen';
+    const isKmeans = state.spectralView === 'kmeans';
+    const isEigen = state.spectralView === 'eigen';
+    const isLine = state.spectralView === 'line';
     if (dom.spectralViewKmeans) {
         dom.spectralViewKmeans.classList.toggle('is-active', isKmeans);
         dom.spectralViewKmeans.setAttribute('aria-pressed', String(isKmeans));
     }
     if (dom.spectralViewEigen) {
-        dom.spectralViewEigen.classList.toggle('is-active', !isKmeans);
-        dom.spectralViewEigen.setAttribute('aria-pressed', String(!isKmeans));
+        dom.spectralViewEigen.classList.toggle('is-active', isEigen);
+        dom.spectralViewEigen.setAttribute('aria-pressed', String(isEigen));
+    }
+    if (dom.spectralViewLine) {
+        dom.spectralViewLine.classList.toggle('is-active', isLine);
+        dom.spectralViewLine.setAttribute('aria-pressed', String(isLine));
     }
 
-    if (!resolved) return;
+    if (isLine || !resolved) return;
 
     const kVal = resolved.k || state.directCommunities;
     const kLabel = state.spectralK === 0
@@ -1705,24 +1741,26 @@ function renderFrame(opts = {}) {
         : (frame.removed_edges || []);
 
     const gnScoresInfo = renderGirvanNewmanBetweenness(frame);
+    const isSpectralLine = state.algorithm === 'spectral' && state.spectralView === 'line';
 
-    if (dom.graphCanvas) {
-        state.lastGraphRender = drawGraphCanvas(dom.graphCanvas, {
+    if (state.algorithm === 'spectral' && isSpectralLine) {
+        const preStep = extractSpectralStepState(state.trace, idx);
+        const pickedK = preStep.pickedK || state.spectralPickedK || state.directCommunities;
+        syncSpectralAxisControls(0);
+        syncSpectralViewUi(null);
+        state.lastSpectralPlot = null;
+        cutLineCtrl?.render({
+            active: true,
             graph: g,
-            membership: membershipToDraw,
-            focusNodes: frame.focus_nodes || [],
-            focusEdges: frame.focus_edges || [],
-            removedEdges: removedToDraw,
-            edgeList: gnScoresInfo.hasScores ? gnScoresInfo.edgeList : null,
-            edgeScores: gnScoresInfo.hasScores ? gnScoresInfo.edgeScores : null,
-            lastRemovedEdge: gnScoresInfo.hasScores ? gnScoresInfo.lastRemovedEdge : null,
-            disconnectedCommunities: frameDiscSet,
+            trace: state.trace,
+            pickedK,
+            kmeansMembership: state.directMembership || frame.membership,
             hoverNode: state.hoverNode,
             showLabels: state.showLabels
         });
-    }
-
-    if (state.algorithm === 'spectral' && dom.embeddingCanvas) {
+        renderEigenvaluesPanel();
+    } else if (state.algorithm === 'spectral' && dom.embeddingCanvas) {
+        cutLineCtrl?.render({ active: false });
         const preStep = extractSpectralStepState(state.trace, idx);
         syncSpectralAxisControls(preStep.kmeansDims);
         const resolved = resolveSpectralPlotData(
@@ -1746,8 +1784,26 @@ function renderFrame(opts = {}) {
         });
         renderEigenvaluesPanel();
     } else {
+        cutLineCtrl?.render({ active: false });
         state.lastSpectralPlot = null;
         if (dom.eigenvaluesPanel) dom.eigenvaluesPanel.hidden = true;
+    }
+
+    if (dom.graphCanvas) {
+        state.lastGraphRender = drawGraphCanvas(dom.graphCanvas, {
+            graph: g,
+            membership: membershipToDraw,
+            focusNodes: frame.focus_nodes || [],
+            focusEdges: frame.focus_edges || [],
+            removedEdges: removedToDraw,
+            edgeList: gnScoresInfo.hasScores ? gnScoresInfo.edgeList : null,
+            edgeScores: gnScoresInfo.hasScores ? gnScoresInfo.edgeScores : null,
+            lastRemovedEdge: gnScoresInfo.hasScores ? gnScoresInfo.lastRemovedEdge : null,
+            disconnectedCommunities: frameDiscSet,
+            hoverNode: state.hoverNode,
+            showLabels: state.showLabels,
+            cutOverlay: cutLineCtrl ? cutLineCtrl.getGraphOverlay(isSpectralLine) : null
+        });
     }
 
     if (dom.modularityChart) {
@@ -1782,7 +1838,9 @@ function updateHoverReadout() {
     const plot = state.lastSpectralPlot;
     if (state.hoverNode < 0 || !activeMembership) {
         dom.hoverReadout.textContent = 'Hover a node to inspect its degree and community. Drag nodes to rearrange.';
-        if (dom.embeddingReadout && state.algorithm === 'spectral') {
+        if (state.algorithm === 'spectral' && state.spectralView === 'line') {
+            cutLineCtrl?.updateHoverReadout(state.graph, -1, state.directMembership || frame?.membership);
+        } else if (dom.embeddingReadout && state.algorithm === 'spectral') {
             if (state.spectralView === 'eigen') {
                 const pairText = state.graph.n === 2 ? '(v1, v2)' : '(v2, v3)';
                 dom.embeddingReadout.textContent = `Hover a node here or on the graph to highlight both views. Diamonds mark each cluster's average ${pairText} position.`;
@@ -1800,7 +1858,9 @@ function updateHoverReadout() {
     const comm = activeMembership[i];
     dom.hoverReadout.textContent = `Node ${label} (id ${i}) | degree ${deg} | community ${comm}`;
 
-    if (dom.embeddingReadout && state.algorithm === 'spectral') {
+    if (state.algorithm === 'spectral' && state.spectralView === 'line') {
+        cutLineCtrl?.updateHoverReadout(state.graph, i, state.directMembership || frame?.membership);
+    } else if (dom.embeddingReadout && state.algorithm === 'spectral') {
         if (plot && plot.status === 'ok' && plot.points[i]) {
             const pt = plot.points[i];
             const [cxName, cyName] = plot.coordNames || ['x', 'y'];
@@ -2114,6 +2174,12 @@ function wireEvents() {
         renderFrame({ syncDendrogram: false });
     });
 
+    dom.spectralViewLine?.addEventListener('click', () => {
+        if (state.spectralView === 'line') return;
+        state.spectralView = 'line';
+        renderFrame({ syncDendrogram: false });
+    });
+
     dom.spectralColX?.addEventListener('change', () => {
         const nextX = Number(dom.spectralColX.value);
         if (!Number.isInteger(nextX)) return;
@@ -2317,6 +2383,19 @@ const publicApi = {
     extractSpectralStepState,
     computeEmbeddingBounds,
     hitTestEmbeddingNode,
+    EIGENVALUE_ZERO_TOL,
+    EIGENVALUE_TIE_TOL,
+    POSITION_TIE_TOL,
+    edgePairsFromFlat,
+    scorePartitionCut,
+    computeFiedlerPositions,
+    computeCutSweep,
+    findPositionTieGroups,
+    compareCutWithKmeans,
+    buildLineCutModel,
+    formatKmeansDiffNote,
+    hitTestCutLineNode,
+    hitTestSweepChartJ,
     formatConvergenceNotice,
     defaultNullDraws,
     defaultSpectralStabilitySeeds,
@@ -2329,6 +2408,10 @@ const publicApi = {
     formatNullVerdict,
     loadSample(id, opts) {
         loadSampleById(id, opts);
+        return this.getState();
+    },
+    loadGraph(graph, applyRecommended = false) {
+        loadGraphObject(graph, applyRecommended);
         return this.getState();
     },
     setParams(opts = {}) {
@@ -2387,7 +2470,7 @@ const publicApi = {
         return runClustering();
     },
     setSpectralView(mode, colX, colY) {
-        state.spectralView = mode === 'eigen' ? 'eigen' : 'kmeans';
+        state.spectralView = mode === 'eigen' ? 'eigen' : mode === 'line' ? 'line' : 'kmeans';
         if (Number.isInteger(colX)) state.spectralColX = colX;
         if (Number.isInteger(colY)) state.spectralColY = colY;
         renderFrame({ syncDendrogram: false });
@@ -2396,6 +2479,9 @@ const publicApi = {
             spectralColX: state.spectralColX,
             spectralColY: state.spectralColY
         };
+    },
+    setCutJ(j) {
+        return cutLineCtrl ? cutLineCtrl.setCutJ(j) : null;
     },
     setHoverNode(nodeIndex) {
         const n = state.graph ? state.graph.n : 0;
@@ -2448,6 +2534,8 @@ const publicApi = {
             spectralColY: state.spectralColY,
             spectralPlot: state.lastSpectralPlot,
             graphRender: state.lastGraphRender,
+            partitionCut: state.lastPartitionCut,
+            cutLine: cutLineCtrl ? cutLineCtrl.getState() : null,
             converged: state.trace ? state.trace.converged !== false : true,
             hoverNode: state.hoverNode,
             graph: state.graph,
@@ -2489,6 +2577,33 @@ async function bootstrap() {
             getTheme: () => readThemeColors()
         });
     }
+    cutLineCtrl = createCutLineController({
+        dom,
+        onSetK2: () => {
+            state.spectralK = 2;
+            state.spectralFixedK = 2;
+            syncSpectralControlsUi();
+            runClustering();
+        },
+        onCutChange: () => {
+            if (!state.graph || !dom.graphCanvas) return;
+            const frame = currentFrame();
+            const isLine = state.algorithm === 'spectral' && state.spectralView === 'line';
+            state.lastGraphRender = drawGraphCanvas(dom.graphCanvas, {
+                graph: state.graph,
+                membership: frame ? frame.membership : state.directMembership,
+                hoverNode: state.hoverNode,
+                showLabels: state.showLabels,
+                cutOverlay: cutLineCtrl.getGraphOverlay(isLine)
+            });
+            updateHoverReadout();
+        },
+        onHoverChange: (hit) => {
+            if (hit === state.hoverNode) return;
+            state.hoverNode = hit;
+            renderFrame({ syncDendrogram: false });
+        }
+    });
     wireEvents();
     openGuideFromHash();
     showBanner('Loading WebAssembly clustering engine...');
