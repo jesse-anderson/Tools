@@ -2,35 +2,9 @@
 // Pure module: delegates undirected scoring to algo_viz_common/cut-score.js.
 
 import { scoreCut } from '../algo_viz_common/cut-score.js';
+import { edgesInScope, fmtNum, numericWeight } from './graph-algo-util.js';
 
 export const NCUT_EXPLAIN = 'A low normalized cut means few links cut and neither side tiny, while a minimum cut only looks at the links.';
-
-function fmtNum(v) {
-    if (v === null || v === undefined) return 'null';
-    if (typeof v === 'object' && 'float' in v) v = v.float;
-    if (typeof v !== 'number') return String(v);
-    if (Number.isInteger(v)) return String(v);
-    if (Math.abs(v) > 0 && Math.abs(v) < 1e-4) return v.toExponential(2);
-    return String(Number(v.toPrecision(5)));
-}
-
-function numericWeight(v) {
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-    if (v && typeof v === 'object' && typeof v.float === 'number' && Number.isFinite(v.float)) return v.float;
-    return null;
-}
-
-function scopeEdges(graph, { nodeLabels = [], relationshipTypes = [] } = {}) {
-    const labelSet = nodeLabels.length ? new Set(nodeLabels) : null;
-    const typeSet = relationshipTypes.length ? new Set(relationshipTypes) : null;
-    const out = [];
-    for (const e of graph.edges) {
-        if (typeSet && !typeSet.has(e.type)) continue;
-        if (labelSet && (!labelSet.has(graph.nodes[e.from]?.label) || !labelSet.has(graph.nodes[e.to]?.label))) continue;
-        out.push(e);
-    }
-    return out;
-}
 
 function extractSides(result, stepCut) {
     if (stepCut && Array.isArray(stepCut.sideA) && Array.isArray(stepCut.sideB)) {
@@ -63,7 +37,7 @@ export function scoreAlgoCut(result, graph, stepCut = null) {
     const directed = orientation === 'NATURAL' || orientation === 'REVERSE';
     const weighted = meta.weightMode === 'property' && Boolean(meta.weightProperty);
     const weightProp = weighted ? meta.weightProperty : null;
-    const inScope = scopeEdges(graph, meta);
+    const inScope = edgesInScope(graph, meta).map((i) => graph.edges[i]);
     const weightOf = (e) => (weighted ? (numericWeight(e.props?.[weightProp]) ?? 0) : 1);
 
     const setA = new Set(sides.sideA);
@@ -136,12 +110,12 @@ export function formatCutScore(score) {
     }
 
     if (score.directed) {
-        items.push('Normalized cut: choose "Ignoring direction" for the normalized cut (it is for links without direction).');
-    } else {
-        items.push(`Volumes: ${score.labelA} ${fmtNum(score.volumeA)}, ${score.labelB} ${fmtNum(score.volumeB)}`);
-        items.push(score.formula
-            ? `Normalized cut: ${score.formula}`
-            : 'Normalized cut: undefined (a side has no volume)');
+        items.push('Normalized cut needs links without direction. Choose "Ignoring direction" to see it.');
+        return { items, explain: null };
     }
+    items.push(`Volumes: ${score.labelA} ${fmtNum(score.volumeA)}, ${score.labelB} ${fmtNum(score.volumeB)}`);
+    items.push(score.formula
+        ? `Normalized cut: ${score.formula}`
+        : 'Normalized cut: undefined (a side has no volume)');
     return { items, explain: NCUT_EXPLAIN };
 }

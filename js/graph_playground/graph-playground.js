@@ -429,9 +429,9 @@ function renderCutScore(box, score) {
         box.replaceChildren();
         return;
     }
-    const stats = make('div', { className: 'gp-cut-score-items' }, ...formatted.items.map((textContent) => make('span', { textContent })));
-    const note = make('p', { className: 'gp-cut-score-note', textContent: formatted.explain });
-    box.replaceChildren(stats, note);
+    const parts = [make('div', { className: 'gp-cut-score-items' }, ...formatted.items.map((textContent) => make('span', { textContent })))];
+    if (formatted.explain) parts.push(make('p', { className: 'gp-cut-score-note', textContent: formatted.explain }));
+    box.replaceChildren(...parts);
     box.hidden = false;
 }
 

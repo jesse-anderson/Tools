@@ -394,15 +394,17 @@ export function algoPanel(ctx) {
         enter() {
             active = true;
             const graphChanged = lastGraphRef !== ctx.graph;
+            const leftPreset = graphChanged && orientPreset;
             if (graphChanged) resetForGraph();
+            const resetOrientation = leftPreset || (graphChanged && orientPreset);
             const needTarget = graphChanged || (!targetPinned && !targetHint);
             const cur = ctx.currentRun();
             if (cur?.algo) {
-                syncUi({ highlightMissing: false, resetOrientation: graphChanged, refreshTarget: needTarget });
+                syncUi({ highlightMissing: false, resetOrientation, refreshTarget: needTarget });
                 ctx.showPlayer(cur.algo.steps.length);
                 if (!cur.algo.steps.length) ctx.stepAlgo(-1);
             } else {
-                syncUi({ highlightMissing: true, resetOrientation: graphChanged, refreshTarget: needTarget });
+                syncUi({ highlightMissing: true, resetOrientation, refreshTarget: needTarget });
                 ctx.showPlayer(0);
             }
         },
@@ -414,9 +416,11 @@ export function algoPanel(ctx) {
         },
         changed() {
             const graphChanged = lastGraphRef !== ctx.graph;
+            const leftPreset = graphChanged && orientPreset;
             if (graphChanged) resetForGraph();
             else fillNodeSelects();
-            syncUi({ highlightMissing: active, resetOrientation: graphChanged, refreshTarget: active && graphLoadedRef === ctx.graph });
+            const resetOrientation = leftPreset || (graphChanged && orientPreset);
+            syncUi({ highlightMissing: active, resetOrientation, refreshTarget: active && graphLoadedRef === ctx.graph });
             if (active) ctx.showPlayer(0);
         },
         loaded() {
