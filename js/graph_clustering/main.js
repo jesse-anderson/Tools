@@ -2694,7 +2694,7 @@ async function bootstrap() {
             const frame = currentFrame();
             const isLine = state.algorithm === 'spectral' && state.spectralView === 'line';
             const cutOverlay = cutLineCtrl.getGraphOverlay(isLine);
-            cutRoundsCtrl?.setSides(cutOverlay?.leftMask ?? null);
+            cutRoundsCtrl?.setSides?.(cutOverlay?.leftMask ?? null);
             state.lastGraphRender = drawGraphCanvas(dom.graphCanvas, {
                 graph: state.graph,
                 membership: frame ? frame.membership : state.directMembership,

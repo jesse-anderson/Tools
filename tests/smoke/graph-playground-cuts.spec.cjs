@@ -75,6 +75,7 @@ test('Karate club sample structure, attribution, and starter query notices match
   // Check graph structure against the shared karate module.
   const check = await page.evaluate(async () => {
     const { KARATE_EDGE_PAIRS, KARATE_PUBLISHED_SPLIT } = await import('/js/algo_viz_common/karate.js');
+    const { KARATE_STRENGTHS } = await import('/js/algo_viz_common/karate-strengths.js');
     const { SAMPLES, engine } = window.GraphPlayground;
     const s = SAMPLES.find((x) => x.id === 'karate');
     await engine.load(s.graph);
@@ -101,7 +102,9 @@ test('Karate club sample structure, attribution, and starter query notices match
       sidesMatch: s.graph.nodes.every((n, i) => n.props.side === (KARATE_PUBLISHED_SPLIT[i] === 0 ? 'Mr. Hi' : 'Officer')),
       allTie: s.graph.edges.every((e) => e.type === 'TIE'),
       allLowToHigh: s.graph.edges.every((e) => e.from < e.to),
-      noWeights: s.graph.edges.every((e) => Object.keys(e.props ?? {}).length === 0),
+      strengthsMatch: s.graph.edges.every((e, i) => Object.keys(e.props).join() === 'strength' && e.props.strength === KARATE_STRENGTHS[i]),
+      strengthSum: KARATE_STRENGTHS.reduce((a, b) => a + b, 0),
+      strengthAtMember: s.graph.edges.reduce((sum, e) => { sum[e.from] += e.props.strength; sum[e.to] += e.props.strength; return sum; }, Array(34).fill(0)),
       edgePairsMatch: s.graph.edges.length === KARATE_EDGE_PAIRS.length
         && s.graph.edges.every((e, i) => e.from === Math.min(KARATE_EDGE_PAIRS[i][0], KARATE_EDGE_PAIRS[i][1])
           && e.to === Math.max(KARATE_EDGE_PAIRS[i][0], KARATE_EDGE_PAIRS[i][1])),
@@ -121,7 +124,11 @@ test('Karate club sample structure, attribution, and starter query notices match
   expect(check.sidesMatch).toBe(true);
   expect(check.allTie).toBe(true);
   expect(check.allLowToHigh).toBe(true);
-  expect(check.noWeights).toBe(true);
+  expect(check.strengthsMatch).toBe(true);
+  // From networkx: 231 in all, and only these four members cost 3 to cut off alone.
+  expect(check.strengthSum).toBe(231);
+  expect(Math.min(...check.strengthAtMember)).toBe(3);
+  expect(check.strengthAtMember.flatMap((w, i) => (w === 3 ? [i + 1] : []))).toEqual([10, 12, 18, 19]);
   expect(check.edgePairsMatch).toBe(true);
   expect(check.deg1Nodes).toEqual([12]);
   expect(check.nbr12).toEqual([1]);
@@ -147,6 +154,10 @@ test('Karate club sample structure, attribution, and starter query notices match
   expect(m9.filter((r) => r[1] === 'Mr. Hi')).toHaveLength(2);
   expect(q['Least connected members'].rows[0]).toEqual(['12', 'Mr. Hi', 1]);
   expect(q['Least connected members'].rows.slice(1).every((r) => r[2] >= 2)).toBe(true);
+
+  expect(q['Strongest friendships'].rows[0]).toEqual(['26', '32', 7]);
+  expect(q['Strongest friendships'].rows).toHaveLength(9);
+  expect(q['Strongest friendships'].rows.slice(1).every((r) => r[2] < 7)).toBe(true);
 
   // Open the sample in the UI and confirm the first starter notice renders cleanly.
   await page.selectOption('#sample', 'karate');
@@ -1413,5 +1424,41 @@ test('three small samples have no sideways overflow at 1280 and 390 px in both t
     await page.setViewportSize({ width: 1280, height: 844 });
   }
 
+  expect(problems).toEqual([]);
+});
+
+test('Karate club cuts by friendship strength after one click: 22 from 1 to 34, and 3 anywhere', async ({ page }) => {
+  const problems = await open(page);
+  await page.selectOption('#sample', 'karate');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await expect(page.locator('#algoUnitWeight')).toBeChecked();
+  await expect(page.locator('#algoWeightProp')).toHaveValue('strength');
+
+  // Unchecking the box is all it takes; the property is already filled in and complete.
+  await page.uncheck('#algoUnitWeight');
+  await expect(page.locator('#algoWeightProp')).toBeEnabled();
+  await expect(page.locator('#algoMissingWeights')).toBeHidden();
+  await expect(page.locator('#algoCypher')).toContainText("relationshipWeightProperty: 'strength'");
+  await page.click('#algoRun');
+  const score = page.locator('#algoCutScore');
+  await expect(score).toContainText('Cut weight: 22 (strength)');
+  await expect(score).toContainText('Links cut: 10');
+  await expect(score).toContainText('22/220 + 22/242 = 0.1909');
+  const cut = () => page.evaluate(async () => {
+    const r = await window.GraphPlayground.engine.query(document.querySelector('#query').value);
+    const c = r.trace.steps.find((s) => s.kind === 'cut');
+    return { a: c.sideA.map((i) => i + 1), b: c.sideB.map((i) => i + 1) };
+  });
+  expect((await cut()).a).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 17, 18, 20, 22]);
+
+  // The choice carries over to the global minimum cut.
+  await page.selectOption('#algoPick', 'gds.minCut.stoerWagner.stream');
+  await expect(page.locator('#algoUnitWeight')).not.toBeChecked();
+  await page.click('#algoRun');
+  await expect(score).toContainText('Cut weight: 3 (strength)');
+  await expect(score).toContainText('3/3 + 3/459 = 1.0065');
+  const global = await cut();
+  expect(global.a.length < global.b.length ? global.a : global.b).toEqual([19]);
   expect(problems).toEqual([]);
 });

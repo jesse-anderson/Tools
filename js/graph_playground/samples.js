@@ -2,6 +2,7 @@
 // { nodes: [{ label, props }], edges: [{ from, to, type, props }] }.
 
 import { KARATE_EDGE_PAIRS, KARATE_PUBLISHED_SPLIT } from '../algo_viz_common/karate.js';
+import { KARATE_STRENGTHS } from '../algo_viz_common/karate-strengths.js';
 import { OFFICE_LINKS, OFFICE_NODES, TOY_LINKS, TOY_NODES, TRIANGLE_LINKS, TRIANGLE_NODES } from '../algo_viz_common/small-graphs.js';
 import { DEPENDS_ON, PACKAGES, PACKAGES_DATE, PACKAGES_ROOT, PACKAGES_VERSION } from './sample-packages.js';
 import { CYCLE, CYCLE_COMPOUNDS, EATS, GAS, GAS_COMPOUNDS, MAMMALS } from './sample-sourced.js';
@@ -139,7 +140,7 @@ const karate = build((node, edge) => {
     for (let i = 0; i < KARATE_PUBLISHED_SPLIT.length; i++) {
         node('Member', { name: String(i + 1), side: KARATE_PUBLISHED_SPLIT[i] === 0 ? 'Mr. Hi' : 'Officer' });
     }
-    for (const [u, v] of KARATE_EDGE_PAIRS) edge(Math.min(u, v), 'TIE', Math.max(u, v));
+    KARATE_EDGE_PAIRS.forEach(([u, v], i) => edge(Math.min(u, v), 'TIE', Math.max(u, v), { strength: KARATE_STRENGTHS[i] }));
 });
 
 export const SAMPLES = [
@@ -339,12 +340,13 @@ export const SAMPLES = [
     },
     {
         id: 'karate', name: 'Karate club', ...karate,
-        about: "The 34 members and 78 friendships of Zachary's 1977 karate club, with the side each member joined (Mr. Hi or Officer) when the club split. TIE arrows point from the lower member number to the higher only for storage; the direction carries no meaning. Member 12 has a single tie, to member 1.",
+        about: "The 34 members and 78 friendships of Zachary's 1977 karate club, with the side each member joined (Mr. Hi or Officer) when the club split. Each tie has a strength from 1 to 7. TIE arrows point from the lower member number to the higher only for storage; the direction carries no meaning. Member 12 has a single tie, to member 1.",
         algoDefaults: {
             algorithm: 'st_min_cut',
             sourceNode: 0,
             targetNode: 33,
             orientation: 'UNDIRECTED',
+            weightProp: 'strength',
             assumeUnitWeight: true
         },
         queries: [
@@ -357,7 +359,9 @@ export const SAMPLES = [
             { title: "Member 9's ties", text: "MATCH (:Member {name: '9'})-[:TIE]-(other:Member)\nRETURN other.name, other.side\nORDER BY other.side, other.name",
                 notice: 'Member 9 had three ties to the officer side and only two to Mr. Hi, yet went with Mr. Hi when the club split.' },
             { title: 'Least connected members', text: 'MATCH (m:Member)-[:TIE]-(other:Member)\nRETURN m.name, m.side, count(*) AS ties\nORDER BY ties, m.name\nLIMIT 10',
-                notice: 'Member 12 is the only member with a single tie (to member 1), which is why a global minimum cut separates member 12 alone.' }
+                notice: 'Member 12 is the only member with a single tie (to member 1), which is why a global minimum cut with weight 1 separates member 12 alone.' },
+            { title: 'Strongest friendships', text: 'MATCH (a:Member)-[t:TIE]->(b:Member)\nWHERE t.strength >= 5\nRETURN a.name, b.name, t.strength\nORDER BY t.strength DESC, a.name, b.name',
+                notice: 'Members 26 and 32 share the strongest tie, 7. In the Algorithms tab, uncheck "Assume weight 1" to cut by strength. From member 1 to 34 the smallest cut then weighs 22, and member 3 stays on the side of member 1. The global minimum cut weighs 3: members 10, 12, 18 and 19 each cost 3 to cut off alone, and the page shows 19.' }
         ]
     }
 ];
