@@ -46,7 +46,7 @@ export const CPSAT_PRESETS = {
         label: 'Ordered chain (no learning payoff)',
         shortLabel: 'Ordered chain (no payoff)',
         lead: 'Three back-to-back jobs with fixed "before" rules (Dough -> Bread -> Pie) on one oven. Plain propagation locks in the only valid schedule without a single guess or undo, so clause learning has nothing to reuse.',
-        honestyNote: 'Learning does not pay off on every schedule. Here plain CP finishes in 1 node and 0 undos (12 steps), while the learning solver learns 0 rules and reuses 0 rules (17 steps).',
+        honestyNote: 'Learning does not pay off on every schedule. Here plain CP finishes in 1 node and 0 undos, while the learning solver learns 0 rules and reuses 0 rules.',
         clockBase: CPSAT_CLOCK_BASE,
         jobs: [
             { id: 'dough', name: 'Dough', duration: 2, earliest: 0, doneBy: 6, oven: 'Oven A', colorKey: 'ok' },
@@ -376,8 +376,8 @@ function describeCpConstraint(payload, geom) {
             return `Day finish rule (${name})`;
         }
     }
-    if (payload?.constraintKind === 'Interval') {
-        const vn = payload.variable || '';
+    if (payload?.constraintKind === 'intervalLink' || payload?.constraintKind === 'Interval') {
+        const vn = payload.variable || (Array.isArray(payload.pruned) && payload.pruned[0]?.[0]) || '';
         const info = parseScheduleVarName(vn, geom);
         if (info.jobName) {
             const dur = geom?.jobById?.get(info.jobId)?.duration;
@@ -385,11 +385,421 @@ function describeCpConstraint(payload, geom) {
         }
         return 'Job length rule';
     }
-    if (typeof payload?.incumbentObjective === 'number' && payload?.variable === 'finish') {
-        const cutoff = payload.incumbentObjective - 1;
-        return `Best-finish target (finish by ${formatClockOffset(cutoff, geom?.clockBase)})`;
+    if (payload?.constraintKind === 'objectiveBound' || (typeof payload?.incumbentObjective === 'number' && payload?.variable === 'finish')) {
+        const cutoff = typeof payload?.incumbentObjective === 'number' ? payload.incumbentObjective - 1 : null;
+        return cutoff !== null
+            ? `Best-finish target (by ${formatClockOffset(cutoff, geom?.clockBase)})`
+            : 'Best-finish target';
     }
-    return 'Solver rule';
+    return 'Schedule rule';
+}
+
+function formatHours(n) {
+    return n === 1 ? '1 hour' : `${n} hours`;
+}
+
+// Describe one variable's bound or exact single value (only when domains proves size 1).
+function describeFactState(lit, domains, geom, mode = 'forced') {
+    const clockBase = geom?.clockBase ?? CPSAT_CLOCK_BASE;
+    const info = parseScheduleVarName(lit.var, geom);
+    const dom = domains?.get(lit.var);
+    const single = dom && dom.size === 1 ? [...dom][0] : null;
+    const t = formatClockOffset(single !== null ? single : lit.value, clockBase);
+    const isGe = lit.op === 'ge';
+
+    if (info.kind === 'finish') {
+        if (single !== null) {
+            return mode === 'forced' ? `the day must finish at ${t}` : `the day finishes at ${t}`;
+        }
+        if (mode === 'forced') {
+            return isGe ? `the day cannot finish before ${t}` : `the day must finish by ${t}`;
+        }
+        return isGe ? `the day finishes at ${t} or later` : `the day finishes by ${t}`;
+    }
+
+    if (info.kind === 'start') {
+        if (single !== null) {
+            return mode === 'forced' ? `${info.jobName} must start at ${t}` : `${info.jobName} starts at ${t}`;
+        }
+        if (mode === 'forced') {
+            return isGe ? `${info.jobName} cannot start before ${t}` : `${info.jobName} must start by ${t}`;
+        }
+        return isGe ? `${info.jobName} starts at ${t} or later` : `${info.jobName} starts by ${t}`;
+    }
+
+    if (info.kind === 'end') {
+        if (single !== null) {
+            return mode === 'forced' ? `${info.jobName} finishes at ${t}` : `${info.jobName} finishes at ${t}`;
+        }
+        if (mode === 'forced') {
+            return isGe ? `${info.jobName} cannot finish before ${t}` : `${info.jobName} must be done by ${t}`;
+        }
+        return isGe ? `${info.jobName} finishes at ${t} or later` : `${info.jobName} is done by ${t}`;
+    }
+
+    return formatBoundLiteral(lit, geom, mode === 'forced' ? 'requirement' : 'condition');
+}
+
+// Combine antecedents on the same variable into compact, spoken phrases.
+function formatGroupedAntecedents(lits, domains, geom) {
+    const clockBase = geom?.clockBase ?? CPSAT_CLOCK_BASE;
+    const byVar = new Map();
+    const order = [];
+    for (const lit of lits || []) {
+        if (!byVar.has(lit.var)) {
+            byVar.set(lit.var, { lo: null, hi: null });
+            order.push(lit.var);
+        }
+        const b = byVar.get(lit.var);
+        if (lit.op === 'ge') b.lo = b.lo === null ? lit.value : Math.max(b.lo, lit.value);
+        if (lit.op === 'le') b.hi = b.hi === null ? lit.value : Math.min(b.hi, lit.value);
+    }
+
+    const phrases = [];
+    for (const vn of order) {
+        const { lo, hi } = byVar.get(vn);
+        const info = parseScheduleVarName(vn, geom);
+        const dom = domains?.get(vn);
+        const single = dom && dom.size === 1 ? [...dom][0] : null;
+        const subject = info.kind === 'finish' ? 'the day' : (info.jobName || vn);
+        const verb = info.kind === 'start' ? 'starts' : 'finishes';
+
+        if (single !== null || (lo !== null && hi !== null && lo === hi)) {
+            const v = single !== null ? single : lo;
+            phrases.push(`${subject} ${verb} at ${formatClockOffset(v, clockBase)}`);
+        } else if (lo !== null && hi !== null) {
+            phrases.push(`${subject} ${verb} between ${formatClockOffset(lo, clockBase)} and ${formatClockOffset(hi, clockBase)}`);
+        } else if (lo !== null) {
+            phrases.push(`${subject} ${verb} at ${formatClockOffset(lo, clockBase)} or later`);
+        } else if (hi !== null) {
+            phrases.push(info.kind === 'end'
+                ? `${subject} is done by ${formatClockOffset(hi, clockBase)}`
+                : `${subject} ${verb} by ${formatClockOffset(hi, clockBase)}`);
+        }
+    }
+    return phrases;
+}
+
+function formatPrunedItems(prunedByVar, geom) {
+    const clockBase = geom?.clockBase ?? CPSAT_CLOCK_BASE;
+    const parts = [];
+    let count = 0;
+    for (const [vn, vals] of prunedByVar.entries()) {
+        if (!vals || vals.length === 0) continue;
+        const sorted = [...vals].sort((a, b) => a - b);
+        count += sorted.length;
+        const times = sorted.map((v) => formatClockOffset(v, clockBase));
+        const info = parseScheduleVarName(vn, geom);
+        if (info.kind === 'start') {
+            parts.push(`${info.jobName} at ${formatList(times, 'or')}`);
+        } else if (info.kind === 'end') {
+            parts.push(`${info.jobName} ending at ${formatList(times, 'or')}`);
+        } else if (info.kind === 'finish') {
+            parts.push(`finishing the day at ${formatList(times, 'or')}`);
+        } else {
+            parts.push(`${vn} = ${formatList(sorted, 'or')}`);
+        }
+    }
+    return { text: formatList(parts), count };
+}
+
+function buildLcgPropagateSentence(frame, geom, { isRuleReuse, activeRuleMode, ruleMeta }) {
+    const p = frame.payload || {};
+    const rs = p.reasonSource || null;
+    const fact = p.fact || null;
+    const clockBase = geom?.clockBase ?? CPSAT_CLOCK_BASE;
+    const antPhrases = formatGroupedAntecedents(p.antecedents || [], frame.domainsBefore, geom);
+    const antText = formatList(antPhrases);
+    const forcedText = fact ? describeFactState(fact, frame.domains, geom, 'forced') : '';
+    const prunedInfo = formatPrunedItems(frame.prunedByVar, geom);
+
+    if (isRuleReuse) {
+        const ruleNum = ruleMeta?.number ?? ((rs?.ruleId ?? 0) + 1);
+        const lead = antText
+            ? `Learned Rule #${ruleNum} fires again: since ${antText}, ${forcedText}.`
+            : `Learned Rule #${ruleNum} fires again: ${forcedText}.`;
+        if (prunedInfo.text) {
+            const pron = prunedInfo.count === 1 ? 'it' : 'them';
+            return `${lead} That rules out ${prunedInfo.text} without trying ${pron} again.`;
+        }
+        return lead;
+    }
+
+    if (activeRuleMode === 'asserting') {
+        const ruleNum = ruleMeta?.number ?? ((rs?.ruleId ?? 0) + 1);
+        return antText
+            ? `New Learned Rule #${ruleNum} takes effect: because ${antText}, ${forcedText}.`
+            : `New Learned Rule #${ruleNum} takes effect: ${forcedText}.`;
+    }
+
+    if (rs?.kind === 'intervalLink' && fact) {
+        const job = geom?.jobById?.get(rs.interval);
+        const name = job?.name || rs.interval;
+        const dur = job?.duration ?? 1;
+        const durWord = formatHours(dur);
+        const info = parseScheduleVarName(fact.var, geom);
+        const dom = frame.domains.get(fact.var);
+        const single = dom && dom.size === 1 ? [...dom][0] : null;
+        const t = formatClockOffset(single !== null ? single : fact.value, clockBase);
+
+        if (info.kind === 'end') {
+            const startOff = fact.value - dur;
+            const startDom = frame.domainsBefore.get(`start_${job?.id || rs.interval}`);
+            const startSingle = startDom && startDom.size === 1 ? [...startDom][0] : null;
+            const startClock = formatClockOffset(startSingle !== null ? startSingle : startOff, clockBase);
+            if (fact.op === 'le') {
+                const startPhrase = startSingle !== null ? `starts at ${startClock}` : `starts by ${startClock}`;
+                const endPhrase = single !== null ? `it finishes at ${t}` : `it is done by ${t}`;
+                return `${name} takes ${durWord} and ${startPhrase}, so ${endPhrase}.`;
+            }
+            const startPhrase = startSingle !== null ? `starts at ${startClock}` : `starts at ${startClock} or later`;
+            const endPhrase = single !== null ? `it finishes at ${t}` : `it cannot finish before ${t}`;
+            return `${name} takes ${durWord} and ${startPhrase}, so ${endPhrase}.`;
+        }
+        if (info.kind === 'start') {
+            const endOff = fact.value + dur;
+            const endClock = formatClockOffset(endOff, clockBase);
+            if (fact.op === 'le') {
+                const startPhrase = single !== null ? `it must start at ${t}` : `it must start by ${t}`;
+                return `${name} takes ${durWord} and must be done by ${endClock}, so ${startPhrase}.`;
+            }
+            const startPhrase = single !== null ? `it must start at ${t}` : `it cannot start before ${t}`;
+            return `${name} takes ${durWord} and cannot finish before ${endClock}, so ${startPhrase}.`;
+        }
+    }
+
+    if (rs?.kind === 'objectiveCutoff' && fact) {
+        const incClock = p.incumbentObjective !== undefined && p.incumbentObjective !== null
+            ? formatClockOffset(p.incumbentObjective, clockBase)
+            : null;
+        const targetClock = formatClockOffset(fact.value, clockBase);
+        const dom = frame.domains.get('finish');
+        const finishPhrase = dom && dom.size === 1
+            ? `the day must finish at ${targetClock}`
+            : `the day must finish by ${targetClock}`;
+        return incClock
+            ? `To beat the ${incClock} schedule, ${finishPhrase}.`
+            : `Best-finish target: ${finishPhrase}.`;
+    }
+
+    if (rs?.kind === 'constraint' && fact) {
+        const meta = geom?.constraintMeta?.[rs.constraintIndex];
+        if (meta?.kind === 'finishBound') {
+            const jobName = geom?.jobById?.get(meta.jobId)?.name || meta.jobId;
+            if (fact.var === 'finish') {
+                const endDom = frame.domainsBefore.get(`end_${meta.jobId}`);
+                const t = formatClockOffset(fact.value, clockBase);
+                const cause = endDom && endDom.size === 1
+                    ? `${jobName} finishes at ${t}`
+                    : `${jobName} cannot finish before ${t}`;
+                return `${cause}, so ${forcedText}.`;
+            }
+            const t = formatClockOffset(fact.value, clockBase);
+            const finDom = frame.domainsBefore.get('finish');
+            const cause = finDom && finDom.size === 1
+                ? `the day must finish at ${t}`
+                : `the day must finish by ${t}`;
+            return `Because ${cause}, ${forcedText}.`;
+        }
+
+        if (meta?.kind === 'precedence') {
+            const beforeName = geom?.jobById?.get(meta.before)?.name || meta.before;
+            const afterName = geom?.jobById?.get(meta.after)?.name || meta.after;
+            return `${beforeName} must finish before ${afterName} starts, so ${forcedText}.`;
+        }
+
+        if (meta?.kind === 'noOverlap') {
+            const afterMatch = /'([^']+)' \(duration \d+\) cannot run after '([^']+)'/.exec(frame.note || '');
+            if (afterMatch) {
+                const firstJob = geom?.jobById?.get(afterMatch[1])?.name || afterMatch[1];
+                const secondJob = geom?.jobById?.get(afterMatch[2])?.name || afterMatch[2];
+                const onlySelf = (p.antecedents || []).every((a) => a.var === fact.var);
+                if (onlySelf && antText) {
+                    return `On ${meta.oven}, ${antText}, so ${firstJob} cannot run after ${secondJob} and ${forcedText}.`;
+                }
+            }
+            return antText
+                ? `On ${meta.oven}, ${antText}, so ${forcedText} to avoid overlap.`
+                : `On ${meta.oven}, ${forcedText} to avoid overlap.`;
+        }
+    }
+
+    return antText
+        ? `${describeReasonSource(rs, geom)}: because ${antText}, ${forcedText}.`
+        : `${describeReasonSource(rs, geom)}: ${capitalizeSentence(forcedText)}.`;
+}
+
+// Describe what collided at an LCG conflict step directly from its antecedents / reasonClause.
+function describeLcgCollision(frame, geom) {
+    const p = frame.payload || {};
+    const rs = p.reasonSource || null;
+    const clockBase = geom?.clockBase ?? CPSAT_CLOCK_BASE;
+    const rawAnts = Array.isArray(p.antecedents) && p.antecedents.length > 0
+        ? p.antecedents
+        : (p.reasonClause || []).map(negateBoundLiteral).filter(Boolean);
+
+    if (rs?.kind === 'intervalLink') {
+        const job = geom?.jobById?.get(rs.interval);
+        const name = job?.name || rs.interval;
+        const durWord = formatHours(job?.duration ?? 1);
+        const startAnt = rawAnts.find((a) => a.var === `start_${rs.interval}`);
+        const endAnt = rawAnts.find((a) => a.var === `end_${rs.interval}`);
+        if (startAnt && endAnt) {
+            if (startAnt.op === 'ge' && endAnt.op === 'le') {
+                return `${name} cannot start before ${formatClockOffset(startAnt.value, clockBase)}, takes ${durWord}, and must be done by ${formatClockOffset(endAnt.value, clockBase)}.`;
+            }
+            if (startAnt.op === 'le' && endAnt.op === 'ge') {
+                return `${name} must start by ${formatClockOffset(startAnt.value, clockBase)}, takes ${durWord}, and cannot finish before ${formatClockOffset(endAnt.value, clockBase)}.`;
+            }
+        }
+        const phrases = formatGroupedAntecedents(rawAnts, frame.domainsBefore, geom);
+        if (phrases.length > 0) {
+            return `${capitalizeSentence(formatList(phrases))}, which does not fit ${name}'s ${durWord} length.`;
+        }
+        return `${name} (${durWord}) has no valid start and finish pair left.`;
+    }
+
+    if (rs?.kind === 'objectiveCutoff') {
+        const cutClock = formatClockOffset(rs.cutoff, clockBase);
+        const finAnt = rawAnts.find((a) => a.var === 'finish' && a.op === 'ge');
+        if (finAnt) {
+            return `The day cannot finish before ${formatClockOffset(finAnt.value, clockBase)}, which misses the ${cutClock} target.`;
+        }
+        return `No remaining schedule can finish by the ${cutClock} target.`;
+    }
+
+    if (rs?.kind === 'constraint') {
+        const meta = geom?.constraintMeta?.[rs.constraintIndex];
+        if (meta?.kind === 'noOverlap') {
+            const phrases = formatGroupedAntecedents(rawAnts, frame.domainsBefore, geom);
+            if (phrases.length >= 2) {
+                return `${capitalizeSentence(formatList(phrases))}, so they overlap on ${meta.oven}.`;
+            }
+            if (phrases.length === 1) {
+                return `${capitalizeSentence(phrases[0])}, leaving no non-overlapping slot on ${meta.oven}.`;
+            }
+            const jobNames = (meta.jobIds || []).map((id) => {
+                const j = geom?.jobById?.get(id);
+                return j ? `${j.name} (${formatHours(j.duration)})` : id;
+            });
+            return `${formatList(jobNames)} cannot all fit on ${meta.oven} without overlapping.`;
+        }
+        if (meta?.kind === 'precedence') {
+            const a = geom?.jobById?.get(meta.before)?.name || meta.before;
+            const b = geom?.jobById?.get(meta.after)?.name || meta.after;
+            const phrases = formatGroupedAntecedents(rawAnts, frame.domainsBefore, geom);
+            return phrases.length > 0
+                ? `${capitalizeSentence(formatList(phrases))}, so ${a} cannot finish before ${b} starts.`
+                : `${a} cannot finish before ${b} starts in the remaining window.`;
+        }
+        if (meta?.kind === 'finishBound') {
+            const name = geom?.jobById?.get(meta.jobId)?.name || meta.jobId;
+            const phrases = formatGroupedAntecedents(rawAnts, frame.domainsBefore, geom);
+            return phrases.length > 0
+                ? `${capitalizeSentence(formatList(phrases))}, so ${name} runs past the day finish.`
+                : `${name} cannot finish before the day ends.`;
+        }
+    }
+
+    const phrases = formatGroupedAntecedents(rawAnts, frame.domainsBefore, geom);
+    return phrases.length > 0
+        ? `${capitalizeSentence(formatList(phrases))}, which cannot all hold together.`
+        : `${describeReasonSource(rs, geom)} hit a contradiction.`;
+}
+
+function buildCpPropagateSentence(frame, geom) {
+    const p = frame.payload || {};
+    const clockBase = geom?.clockBase ?? CPSAT_CLOCK_BASE;
+    const prunedInfo = formatPrunedItems(frame.prunedByVar, geom);
+    const singleVar = p.variable && frame.domains.get(p.variable)?.size === 1 ? p.variable : null;
+    const singleVal = singleVar ? [...frame.domains.get(singleVar)][0] : null;
+
+    const describeFixed = () => {
+        if (!singleVar) return null;
+        const info = parseScheduleVarName(singleVar, geom);
+        const t = formatClockOffset(singleVal, clockBase);
+        if (info.kind === 'start') return `${info.jobName} must start at ${t}`;
+        if (info.kind === 'end') return `${info.jobName} finishes at ${t}`;
+        if (info.kind === 'finish') return `the day must finish at ${t}`;
+        return `${singleVar} = ${singleVal}`;
+    };
+
+    if (p.constraintIndex !== undefined) {
+        const meta = geom?.constraintMeta?.[p.constraintIndex];
+        if (meta?.kind === 'noOverlap') {
+            const fixed = describeFixed();
+            if (fixed && frame.prunedByVar.size === 1) {
+                return `On ${meta.oven}, avoiding overlap means ${fixed} (rules out ${prunedInfo.text}).`;
+            }
+            return `On ${meta.oven}, avoiding overlap rules out ${prunedInfo.text || 'impossible times'}.`;
+        }
+        if (meta?.kind === 'precedence') {
+            const a = geom?.jobById?.get(meta.before)?.name || meta.before;
+            const b = geom?.jobById?.get(meta.after)?.name || meta.after;
+            return `${a} must finish before ${b} starts, ruling out ${prunedInfo.text || 'impossible times'}.`;
+        }
+        if (meta?.kind === 'finishBound') {
+            const name = geom?.jobById?.get(meta.jobId)?.name || meta.jobId;
+            if (p.variable === 'finish') {
+                return `The day cannot end before ${name} finishes, ruling out ${prunedInfo.text || 'earlier finishes'}.`;
+            }
+            return `To keep ${name} within the day finish, rule out ${prunedInfo.text || 'later end times'}.`;
+        }
+    }
+
+    if (p.constraintKind === 'intervalLink' || p.constraintKind === 'Interval') {
+        const vn = p.variable || [...frame.prunedByVar.keys()][0] || '';
+        const info = parseScheduleVarName(vn, geom);
+        const job = info.jobId ? geom?.jobById?.get(info.jobId) : null;
+        if (job) {
+            const fixed = describeFixed();
+            if (fixed && frame.prunedByVar.size === 1) {
+                return `${job.name} takes ${formatHours(job.duration)}, so ${fixed}.`;
+            }
+            return `${job.name} takes ${formatHours(job.duration)}, ruling out ${prunedInfo.text || 'impossible times'}.`;
+        }
+    }
+
+    if (p.constraintKind === 'objectiveBound' || (typeof p.incumbentObjective === 'number' && p.variable === 'finish')) {
+        const bestClock = formatClockOffset(p.incumbentObjective, clockBase);
+        return `To beat the ${bestClock} schedule, rule out ${prunedInfo.text || `finishing at ${bestClock}`}.`;
+    }
+
+    return `${describeCpConstraint(p, geom)} rules out ${prunedInfo.text || 'impossible times'}.`;
+}
+
+function buildCpConflictSentence(frame, geom) {
+    const p = frame.payload || {};
+    const emptiedJobs = [];
+    for (const [vn, dom] of frame.domains.entries()) {
+        if (dom.size === 0) {
+            const info = parseScheduleVarName(vn, geom);
+            if (info.jobName && !emptiedJobs.includes(info.jobName)) emptiedJobs.push(info.jobName);
+        }
+    }
+
+    if (p.constraintIndex !== undefined) {
+        const meta = geom?.constraintMeta?.[p.constraintIndex];
+        if (meta?.kind === 'noOverlap') {
+            const who = emptiedJobs.length > 0 ? formatList(emptiedJobs) : 'A job';
+            return `Dead end on ${meta.oven}: ${who} has no start time left that avoids overlapping the other jobs. Plain CP undoes the last guess without saving a rule.`;
+        }
+        if (meta?.kind === 'precedence') {
+            const a = geom?.jobById?.get(meta.before)?.name || meta.before;
+            const b = geom?.jobById?.get(meta.after)?.name || meta.after;
+            return `Dead end: ${a} cannot finish before ${b} starts in the remaining window. Plain CP undoes the last guess without saving a rule.`;
+        }
+    }
+
+    if (p.constraintKind === 'intervalLink' || p.constraintKind === 'Interval' || emptiedJobs.length > 0) {
+        const who = emptiedJobs[0];
+        const job = geom.jobs.find((j) => j.name === who);
+        if (job) {
+            return `Dead end: ${job.name} has no slot left that fits its ${job.duration}-hour length. Plain CP undoes the last guess without saving a rule.`;
+        }
+    }
+
+    return `Dead end on ${describeCpConstraint(p, geom)}. Plain CP undoes the last guess without saving a rule.`;
 }
 
 function formatPrunedSummary(prunedByVar, geom) {
@@ -705,10 +1115,8 @@ export function buildCpSatLcgLesson(model, result, geom) {
 
         if (frame.kind === 'propagate') {
             const rs = p.reasonSource || null;
-            const factText = p.fact ? formatBoundLiteral(p.fact, geom, 'requirement') : '';
-            const antTexts = (p.antecedents || []).map((a) => formatBoundLiteral(a, geom, 'condition'));
+            const antPhrases = formatGroupedAntecedents(p.antecedents || [], frame.domainsBefore, geom);
             const reasonLabel = describeReasonSource(rs, geom);
-            const prunedText = formatPrunedSummary(frame.prunedByVar, geom);
 
             let activeRuleId = null;
             let activeRuleMode = null;
@@ -735,25 +1143,8 @@ export function buildCpSatLcgLesson(model, result, geom) {
                 stepKind = 'forced';
             }
 
-            let sentence;
-            if (isRuleReuse) {
-                const ruleMeta = rulesById.get(activeRuleId);
-                const becausePart = antTexts.length > 0 ? ` because ${antTexts.join(' and ')}` : '';
-                const prunedPart = prunedText ? ` (removes ${prunedText})` : '';
-                sentence = `Learned Rule #${ruleMeta?.number ?? (activeRuleId + 1)} fires again! Since ${antTexts.length > 0 ? antTexts.join(' and ') : 'the earlier condition holds'}, ${factText}${prunedPart}. No re-search needed.`;
-                if (antTexts.length === 0) {
-                    sentence = `Learned Rule #${ruleMeta?.number ?? (activeRuleId + 1)} fires again: ${factText}${becausePart}${prunedPart}.`;
-                }
-            } else if (activeRuleMode === 'asserting') {
-                const ruleMeta = rulesById.get(activeRuleId);
-                const becausePart = antTexts.length > 0 ? ` because ${antTexts.join(' and ')}` : '';
-                const prunedPart = prunedText ? `, removing ${prunedText}` : '';
-                sentence = `New Learned Rule #${ruleMeta?.number ?? (activeRuleId + 1)} immediately forces that ${factText}${becausePart}${prunedPart}.`;
-            } else {
-                const becausePart = antTexts.length > 0 ? ` because ${antTexts.join(' and ')}` : '';
-                const prunedPart = prunedText ? ` (removes ${prunedText})` : '';
-                sentence = `${reasonLabel} forces that ${factText}${becausePart}${prunedPart}.`;
-            }
+            const ruleMeta = activeRuleId !== null ? rulesById.get(activeRuleId) : null;
+            const sentence = buildLcgPropagateSentence(frame, geom, { isRuleReuse, activeRuleMode, ruleMeta });
 
             steps.push({
                 kind: stepKind,
@@ -768,7 +1159,7 @@ export function buildCpSatLcgLesson(model, result, geom) {
                 antecedents: p.antecedents || [],
                 reasonSource: rs,
                 reasonLabel,
-                reasonDetail: antTexts.length > 0 ? `Because ${antTexts.join(' and ')}` : 'Holds from initial bounds',
+                reasonDetail: antPhrases.length > 0 ? `Because ${formatList(antPhrases)}` : 'From initial job windows',
                 learnedRules: snapshotRules(),
                 activeRuleId,
                 activeRuleMode,
@@ -780,8 +1171,8 @@ export function buildCpSatLcgLesson(model, result, geom) {
                 ...domSummary
             });
         } else if (frame.kind === 'decide') {
-            const factText = p.fact ? formatBoundLiteral(p.fact, geom, 'condition') : frame.note;
-            const prunedText = formatPrunedSummary(frame.prunedByVar, geom);
+            const factPhrase = p.fact ? describeFactState(p.fact, frame.domains, geom, 'condition') : frame.note;
+            const prunedInfo = formatPrunedItems(frame.prunedByVar, geom);
             steps.push({
                 kind: 'guess',
                 solverKind: 'lcg',
@@ -795,7 +1186,7 @@ export function buildCpSatLcgLesson(model, result, geom) {
                 antecedents: [],
                 reasonSource: null,
                 reasonLabel: `Guess at level ${frame.decisionLevel}`,
-                reasonDetail: prunedText ? `Temporarily sets aside ${prunedText}` : '',
+                reasonDetail: prunedInfo.text ? `Sets aside ${prunedInfo.text}` : '',
                 learnedRules: snapshotRules(),
                 activeRuleId: null,
                 activeRuleMode: null,
@@ -803,12 +1194,13 @@ export function buildCpSatLcgLesson(model, result, geom) {
                 resolutionTrace: null,
                 incumbentObjective: incObj,
                 objectiveCutoff: objCut,
-                sentence: `Guess (level ${frame.decisionLevel}): try letting ${factText}.`,
+                sentence: `Guess (level ${frame.decisionLevel}): ${factPhrase}.`,
                 ...domSummary
             });
         } else if (frame.kind === 'conflict') {
             const rs = p.reasonSource || null;
             const reasonLabel = describeReasonSource(rs, geom);
+            const collisionSummary = describeLcgCollision(frame, geom);
             const hasLearned = typeof p.learnedRuleId === 'number' && Array.isArray(p.learnedClause);
 
             let activeRuleId = null;
@@ -841,6 +1233,7 @@ export function buildCpSatLcgLesson(model, result, geom) {
 
                 resolutionTrace = {
                     conflictSource: reasonLabel,
+                    collisionSummary,
                     conflictClauseSentence: formatLearnedRuleSentence(p.reasonClause || [], geom),
                     conflictClauseSymbols: formatClauseSymbols(p.reasonClause || [], geom),
                     steps: (p.resolutionSteps || []).map((rsStep, idx) => ({
@@ -859,17 +1252,15 @@ export function buildCpSatLcgLesson(model, result, geom) {
                     levelsSkipped: skipped
                 };
 
-                const stepCount = (p.resolutionSteps || []).length;
-                const tracePart = stepCount > 0
-                    ? `Tracing back through ${stepCount} ${stepCount === 1 ? 'reason' : 'reasons'} derives`
-                    : 'This directly derives';
-                sentence = `Dead end on ${reasonLabel}. ${tracePart} Learned Rule #${ruleMeta.number}: "${ruleMeta.sentence}"`;
+                sentence = `Dead end: ${collisionSummary} Tracing back yields Learned Rule #${ruleMeta.number}: "${ruleMeta.sentence}"`;
             } else if (frame.decisionLevel === 0 && incObj !== null) {
-                sentence = `Dead end at level 0 on ${reasonLabel}: no schedule can finish by ${formatClockOffset(objCut ?? (incObj - 1), clockBase)}, proving ${formatClockOffset(incObj, clockBase)} is the earliest possible finish.`;
+                const cutClock = formatClockOffset(objCut ?? (incObj - 1), clockBase);
+                const bestClock = formatClockOffset(incObj, clockBase);
+                sentence = `Dead end: ${collisionSummary} No schedule can finish by ${cutClock}, proving ${bestClock} is the earliest possible finish.`;
             } else if (frame.decisionLevel === 0) {
-                sentence = `Dead end at level 0 on ${reasonLabel}: no valid schedule exists for these jobs.`;
+                sentence = `Dead end: ${collisionSummary} No valid schedule exists for these jobs.`;
             } else {
-                sentence = `Dead end at level ${frame.decisionLevel} on ${reasonLabel}.`;
+                sentence = `Dead end at level ${frame.decisionLevel}: ${collisionSummary}`;
             }
 
             steps.push({
@@ -903,7 +1294,7 @@ export function buildCpSatLcgLesson(model, result, geom) {
             const toLvl = p.backjumpLevel ?? frame.decisionLevel;
             const skipped = Math.max(0, fromLvl - toLvl - 1);
             const skipText = skipped > 0
-                ? ` (skipping ${skipped} intermediate ${skipped === 1 ? 'level' : 'levels'}!)`
+                ? ` (skipping ${skipped} intermediate ${skipped === 1 ? 'level' : 'levels'})`
                 : '';
             const purpose = objCut !== null && toLvl === 0 && frame.note.includes('cutoff')
                 ? ` to search for a finish by ${formatClockOffset(objCut, clockBase)}`
@@ -1071,10 +1462,11 @@ export function buildCpSatLcgLesson(model, result, geom) {
                 ? ` finishing at ${formatClockOffset(bestObj, clockBase)}`
                 : '';
             const reuseCount = result.stats?.learnedRuleReuses ?? 0;
+            const learnedCount = result.stats?.learnedRules ?? 0;
             const reuseSummary = reuseCount > 0
-                ? ` Learned ${result.stats?.learnedRules ?? 0} ${result.stats?.learnedRules === 1 ? 'rule' : 'rules'} and reused ${reuseCount === 1 ? 'it once' : `${reuseCount} times`}.`
-                : (result.stats?.learnedRules > 0
-                    ? ` Learned ${result.stats.learnedRules} ${result.stats.learnedRules === 1 ? 'rule' : 'rules'}, with no later reuse.`
+                ? ` Learned ${learnedCount} ${learnedCount === 1 ? 'rule' : 'rules'} and used ${reuseCount === 1 ? (learnedCount === 1 ? 'it again once' : 'one again once') : `learned rules again ${reuseCount} times`}.`
+                : (learnedCount > 0
+                    ? ` Learned ${learnedCount} ${learnedCount === 1 ? 'rule' : 'rules'}, with no later reuse.`
                     : ' No rules were learned.');
             steps.push({
                 kind: 'solution',
@@ -1156,7 +1548,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
 
         if (frame.kind === 'propagate') {
             const reasonLabel = describeCpConstraint(p, geom);
-            const prunedText = formatPrunedSummary(frame.prunedByVar, geom);
+            const prunedInfo = formatPrunedItems(frame.prunedByVar, geom);
             const forced = p.variable && frame.domains.get(p.variable)?.size === 1;
             steps.push({
                 kind: forced ? 'forced' : 'narrow',
@@ -1168,7 +1560,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
                 prunedByVar: frame.prunedByVar,
                 restoredVars: [],
                 reasonLabel,
-                reasonDetail: prunedText ? `Removes ${prunedText}` : '',
+                reasonDetail: prunedInfo.text ? `Rules out ${prunedInfo.text}` : '',
                 learnedRules: [],
                 activeRuleId: null,
                 activeRuleMode: null,
@@ -1176,18 +1568,21 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
                 resolutionTrace: null,
                 incumbentObjective: incObj,
                 objectiveCutoff: incObj !== null ? incObj - 1 : null,
-                sentence: `${reasonLabel} removes ${prunedText || 'impossible times'}.`,
+                sentence: buildCpPropagateSentence(frame, geom),
                 ...domSummary
             });
         } else if (frame.kind === 'branch') {
             const info = parseScheduleVarName(p.variable || '', geom);
             const t = formatClockOffset(p.value, clockBase);
-            const choiceText = info.kind === 'start'
-                ? `${info.jobName} starting at ${t}`
-                : (info.kind === 'finish' ? `day finishing at ${t}` : `${p.variable} = ${p.value}`);
-            const undoPrefix = frame.undoInfo
-                ? `Undo back to depth ${frame.undoInfo.targetDepth} and try `
-                : `Guess (depth ${frame.depth}): try `;
+            const guessText = info.kind === 'start'
+                ? `${info.jobName} starts at ${t}`
+                : (info.kind === 'finish' ? `the day finishes at ${t}` : `${p.variable} = ${p.value}`);
+            const tryText = info.kind === 'start'
+                ? `${info.jobName} at ${t}`
+                : (info.kind === 'finish' ? `finishing the day at ${t}` : `${p.variable} = ${p.value}`);
+            const sentence = frame.undoInfo
+                ? `Undo to depth ${frame.undoInfo.targetDepth} and try ${tryText}.`
+                : `Guess (depth ${frame.depth}): ${guessText}.`;
             steps.push({
                 kind: frame.undoInfo ? 'backtrack' : 'guess',
                 solverKind: 'cp',
@@ -1206,7 +1601,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
                 resolutionTrace: null,
                 incumbentObjective: incObj,
                 objectiveCutoff: incObj !== null ? incObj - 1 : null,
-                sentence: `${undoPrefix}${choiceText}.`,
+                sentence,
                 ...domSummary
             });
         } else if (frame.kind === 'conflict') {
@@ -1229,7 +1624,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
                 resolutionTrace: null,
                 incumbentObjective: incObj,
                 objectiveCutoff: incObj !== null ? incObj - 1 : null,
-                sentence: `Dead end at depth ${frame.depth} on ${reasonLabel}. Plain CP undoes the last guess without saving a rule.`,
+                sentence: buildCpConflictSentence(frame, geom),
                 ...domSummary
             });
         } else if (frame.kind === 'incumbent') {
@@ -1384,6 +1779,12 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
             const finText = bestObj !== null && bestObj !== undefined
                 ? ` finishing at ${formatClockOffset(bestObj, clockBase)}`
                 : '';
+            const nodes = result.stats?.nodes ?? 0;
+            const undos = result.stats?.backtracks ?? 0;
+            const finClock = bestObj !== null && bestObj !== undefined ? formatClockOffset(bestObj, clockBase) : null;
+            const lead = result.status === 'OPTIMAL' && finClock
+                ? `Plain CP proved the earliest finish is ${finClock}`
+                : (finClock ? `Plain CP found a schedule finishing at ${finClock}` : 'Plain CP found a valid schedule');
             steps.push({
                 kind: 'solution',
                 solverKind: 'cp',
@@ -1394,7 +1795,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
                 prunedByVar: new Map(),
                 restoredVars: [],
                 reasonLabel: result.status === 'OPTIMAL' ? 'Optimal schedule proved' : 'Valid schedule found',
-                reasonDetail: bestObj !== undefined && bestObj !== null ? `Earliest finish: ${formatClockOffset(bestObj, clockBase)}` : '',
+                reasonDetail: finClock ? `Earliest finish: ${finClock}` : '',
                 learnedRules: [],
                 activeRuleId: null,
                 activeRuleMode: null,
@@ -1403,7 +1804,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
                 incumbentObjective: bestObj ?? null,
                 objectiveCutoff: null,
                 isSolutionSummary: true,
-                sentence: `Plain CP finished${finText} after ${result.stats?.nodes ?? 0} nodes and ${result.stats?.backtracks ?? 0} undos.`,
+                sentence: `${lead} after ${nodes} ${nodes === 1 ? 'node' : 'nodes'} and ${undos} ${undos === 1 ? 'undo' : 'undos'}.`,
                 ...summarizeDomains(solDomains, geom)
             });
         }
@@ -1445,13 +1846,13 @@ export function summarizeCpSatComparison(cpResult, lcgResult, geom) {
         takeaway = 'One or both solvers hit the teaching search limit before finishing. Try fewer jobs or tighter windows.';
     } else if (rulesReused > 0) {
         const jumpNote = nonChron > 0
-            ? ` and skipped intermediate levels ${nonChron} ${nonChron === 1 ? 'time' : 'times'}`
+            ? `, and skipped intermediate levels ${nonChron} ${nonChron === 1 ? 'time' : 'times'}`
             : '';
-        takeaway = `Learning paid off here: ${rulesLearned} ${rulesLearned === 1 ? 'rule' : 'rules'} learned, used again ${rulesReused === 1 ? 'once' : `${rulesReused} times`}${jumpNote} (${lcgTotalSteps} trace steps vs ${cpTotalSteps} for plain CP).`;
+        takeaway = `Learning paid off here: ${rulesLearned} ${rulesLearned === 1 ? 'rule' : 'rules'} learned, used again ${rulesReused === 1 ? 'once' : `${rulesReused} times`}${jumpNote}.`;
     } else if (rulesLearned > 0) {
-        takeaway = `Learned ${rulesLearned} ${rulesLearned === 1 ? 'rule' : 'rules'}, but no rule was used again on these jobs (${lcgTotalSteps} trace steps vs ${cpTotalSteps} for plain CP).`;
+        takeaway = `Learned ${rulesLearned} ${rulesLearned === 1 ? 'rule' : 'rules'}, but no rule was used again on these jobs.`;
     } else {
-        takeaway = `No rule was learned and no rule was used again on these jobs (${lcgTotalSteps} trace steps vs ${cpTotalSteps} for plain CP).`;
+        takeaway = 'No rule was learned and no rule was used again on these jobs.';
     }
 
     return {
