@@ -10,6 +10,8 @@ const STEP_BADGES = {
     guess: { label: 'Guess', tone: 'is-learned' },
     conflict: { label: 'Dead end', tone: 'is-conflict' },
     learn: { label: 'Learn & jump', tone: 'is-learned' },
+    backjump: { label: 'Jump back', tone: 'is-learned' },
+    rule_reuse: { label: 'Rule reused', tone: 'is-learned' },
     backtrack: { label: 'Undo', tone: 'is-prune' },
     color: { label: 'Color', tone: 'is-solution' },
     try_k: { label: 'Try k', tone: 'is-learned' },
