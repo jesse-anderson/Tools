@@ -18,6 +18,10 @@
     --cl-info-bg: rgba(56, 189, 248, 0.14);
     --cl-purple-text: #c4b5fd;
     --cl-purple-bg: rgba(167, 139, 250, 0.15);
+    --cl-teal-text: #2dd4bf;
+    --cl-teal-bg: rgba(45, 212, 191, 0.14);
+    --cl-rose-text: #fb7185;
+    --cl-rose-bg: rgba(251, 113, 133, 0.15);
     --cl-grid-line: #2e2e36;
     --cl-grid-bold: #64748b;
     --cl-cell-given: rgba(34, 197, 94, 0.12);
@@ -55,6 +59,10 @@
     --cl-info-bg: rgba(2, 132, 199, 0.11);
     --cl-purple-text: #5b21b6;
     --cl-purple-bg: rgba(124, 58, 237, 0.12);
+    --cl-teal-text: #115e59;
+    --cl-teal-bg: rgba(13, 148, 136, 0.12);
+    --cl-rose-text: #9f1239;
+    --cl-rose-bg: rgba(225, 29, 72, 0.11);
     --cl-grid-line: #cbd5e1;
     --cl-grid-bold: #475569;
     --cl-cell-given: rgba(22, 163, 74, 0.11);
@@ -3380,5 +3388,861 @@ details[open] > .cl-step-guide-summary::before {
 @media (max-width: 480px) {
     .cl-sudoku-in-input {
         font-size: 0.94rem;
+    }
+}
+
+/* CP-SAT Learning vs Plain CP Stage */
+.cl-bridge-actions {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.cl-cpsat-stage {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+}
+
+.cl-cpsat-compare-wrap {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.cl-cpsat-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.cl-cpsat-solver-card {
+    display: grid;
+    gap: 8px;
+    text-align: left;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1.5px solid var(--border-color);
+    background: var(--cl-surface-alt);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cl-cpsat-solver-card:hover {
+    border-color: var(--cl-grid-bold);
+}
+
+.cl-cpsat-solver-card:focus-visible {
+    outline: 2px solid var(--cl-focus);
+    outline-offset: 2px;
+}
+
+.cl-cpsat-solver-card.is-active {
+    border-color: var(--cl-ok-text);
+    background: var(--cl-canvas-bg);
+    box-shadow: 0 0 0 1px var(--cl-ok-text);
+}
+
+.cl-cpsat-solver-card.is-lcg.is-active {
+    border-color: var(--cl-purple-text);
+    box-shadow: 0 0 0 1px var(--cl-purple-text);
+}
+
+.cl-cpsat-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cl-cpsat-card-title {
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-card-tag {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    background: var(--cl-surface-alt);
+}
+
+.cl-cpsat-solver-card.is-active .cl-cpsat-card-tag {
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+    background: var(--cl-ok-bg);
+}
+
+.cl-cpsat-solver-card.is-lcg.is-active .cl-cpsat-card-tag {
+    border-color: var(--cl-purple-text);
+    color: var(--cl-purple-text);
+    background: var(--cl-purple-bg);
+}
+
+.cl-cpsat-card-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+}
+
+.cl-cpsat-metric {
+    display: flex;
+    flex-direction: column;
+    min-width: 58px;
+}
+
+.cl-cpsat-metric-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.15;
+}
+
+.cl-cpsat-metric-lbl {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-cutoff-pill {
+    display: inline-block;
+    width: fit-content;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--cl-warn-bg);
+    color: var(--cl-warn-text);
+    border: 1px solid var(--cl-warn-text);
+}
+
+.cl-cpsat-takeaway {
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-units-note,
+.cl-cpsat-scope-note {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.48;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-reason-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+}
+
+.cl-cpsat-reason-bar.is-rule-reuse {
+    border-color: var(--cl-purple-text);
+    background: var(--cl-purple-bg);
+}
+
+.cl-cpsat-reason-bar.is-conflict {
+    border-color: var(--cl-bad-text);
+    background: var(--cl-bad-bg);
+}
+
+.cl-cpsat-reason-bar.is-backjump {
+    border-color: var(--cl-info-text);
+    background: var(--cl-info-bg);
+}
+
+.cl-cpsat-reason-bar.is-truncated {
+    border-color: var(--cl-warn-text);
+    background: var(--cl-warn-bg);
+}
+
+.cl-cpsat-reason-badge {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-reason-bar.is-rule-reuse .cl-cpsat-reason-badge {
+    color: var(--cl-purple-text);
+}
+
+.cl-cpsat-reason-bar.is-conflict .cl-cpsat-reason-badge {
+    color: var(--cl-bad-text);
+}
+
+.cl-cpsat-reason-detail {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-reason-bar.is-rule-reuse .cl-cpsat-reason-detail,
+.cl-cpsat-reason-bar.is-conflict .cl-cpsat-reason-detail,
+.cl-cpsat-reason-bar.is-truncated .cl-cpsat-reason-detail {
+    color: var(--text-primary);
+}
+
+.cl-cpsat-meta-pill {
+    margin-left: auto;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.cl-cpsat-meta-pill.is-best {
+    background: var(--cl-ok-bg);
+    color: var(--cl-ok-text);
+    border: 1px solid var(--cl-ok-text);
+}
+
+.cl-cpsat-meta-pill.is-cutoff {
+    background: var(--cl-warn-bg);
+    color: var(--cl-warn-text);
+    border: 1px solid var(--cl-warn-text);
+}
+
+.cl-cpsat-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    min-width: 0;
+}
+
+.cl-cpsat-body.has-rules {
+    grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
+    align-items: start;
+}
+
+.cl-cpsat-timeline-col {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+/* CP-SAT Timeline Grid (zero inline styles for strict CSP) */
+.cl-cpsat-timeline {
+    display: grid;
+    gap: 4px;
+    min-width: 440px;
+}
+
+.cl-cpsat-row {
+    display: grid;
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+}
+
+.cl-cpsat-row-label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.cl-cpsat-ruler-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.cl-cpsat-job-name {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cl-cpsat-job-meta {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-grid {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+.cl-cpsat-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+.cl-cpsat-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cl-cpsat-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cl-cpsat-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cl-cpsat-cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.cl-cpsat-cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.cl-cpsat-cols-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cl-cpsat-cols-8 { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.cl-cpsat-cols-9 { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+.cl-cpsat-cols-10 { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.cl-cpsat-cols-11 { grid-template-columns: repeat(11, minmax(0, 1fr)); }
+.cl-cpsat-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.cl-cpsat-cols-13 { grid-template-columns: repeat(13, minmax(0, 1fr)); }
+.cl-cpsat-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); }
+.cl-cpsat-cols-15 { grid-template-columns: repeat(15, minmax(0, 1fr)); }
+
+.cl-cpsat-start-0 { grid-column-start: 1; }
+.cl-cpsat-start-1 { grid-column-start: 2; }
+.cl-cpsat-start-2 { grid-column-start: 3; }
+.cl-cpsat-start-3 { grid-column-start: 4; }
+.cl-cpsat-start-4 { grid-column-start: 5; }
+.cl-cpsat-start-5 { grid-column-start: 6; }
+.cl-cpsat-start-6 { grid-column-start: 7; }
+.cl-cpsat-start-7 { grid-column-start: 8; }
+.cl-cpsat-start-8 { grid-column-start: 9; }
+.cl-cpsat-start-9 { grid-column-start: 10; }
+.cl-cpsat-start-10 { grid-column-start: 11; }
+.cl-cpsat-start-11 { grid-column-start: 12; }
+.cl-cpsat-start-12 { grid-column-start: 13; }
+.cl-cpsat-start-13 { grid-column-start: 14; }
+.cl-cpsat-start-14 { grid-column-start: 15; }
+
+.cl-cpsat-span-1 { grid-column-end: span 1; }
+.cl-cpsat-span-2 { grid-column-end: span 2; }
+.cl-cpsat-span-3 { grid-column-end: span 3; }
+.cl-cpsat-span-4 { grid-column-end: span 4; }
+.cl-cpsat-span-5 { grid-column-end: span 5; }
+.cl-cpsat-span-6 { grid-column-end: span 6; }
+.cl-cpsat-span-7 { grid-column-end: span 7; }
+.cl-cpsat-span-8 { grid-column-end: span 8; }
+.cl-cpsat-span-9 { grid-column-end: span 9; }
+.cl-cpsat-span-10 { grid-column-end: span 10; }
+.cl-cpsat-span-11 { grid-column-end: span 11; }
+.cl-cpsat-span-12 { grid-column-end: span 12; }
+.cl-cpsat-span-13 { grid-column-end: span 13; }
+.cl-cpsat-span-14 { grid-column-end: span 14; }
+
+.cl-cpsat-row-1 { grid-row: 1; }
+.cl-cpsat-row-2 { grid-row: 2; }
+.cl-cpsat-row-3 { grid-row: 3; }
+
+.cl-cpsat-hour-head {
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    padding: 3px 2px;
+    border-bottom: 1px solid var(--cl-grid-line);
+}
+
+.cl-cpsat-oven-track {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
+}
+
+.cl-cpsat-track-grid {
+    grid-auto-rows: minmax(38px, auto);
+    align-items: stretch;
+}
+
+.cl-cpsat-track-slot {
+    border-radius: 6px;
+    border: 1px dashed var(--cl-grid-line);
+    background: var(--cl-canvas-bg);
+    min-height: 38px;
+}
+
+.cl-cpsat-solid-bar {
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 4px 6px;
+    border-radius: 6px;
+    border: 1.5px solid var(--cl-ok-text);
+    background: var(--cl-ok-bg);
+    color: var(--cl-ok-text);
+    min-width: 0;
+    overflow: hidden;
+}
+
+.cl-cpsat-bar-name {
+    font-size: 0.76rem;
+    font-weight: 700;
+    line-height: 1.15;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cl-cpsat-bar-time {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.66rem;
+    line-height: 1.15;
+}
+
+.cl-cpsat-solid-bar.is-job-ok,
+.cl-cpsat-opt-pill.is-chosen.is-job-ok {
+    background: var(--cl-ok-bg);
+    border-color: var(--cl-ok-text);
+    color: var(--cl-ok-text);
+}
+
+.cl-cpsat-solid-bar.is-job-info,
+.cl-cpsat-opt-pill.is-chosen.is-job-info {
+    background: var(--cl-info-bg);
+    border-color: var(--cl-info-text);
+    color: var(--cl-info-text);
+}
+
+.cl-cpsat-solid-bar.is-job-purple,
+.cl-cpsat-opt-pill.is-chosen.is-job-purple {
+    background: var(--cl-purple-bg);
+    border-color: var(--cl-purple-text);
+    color: var(--cl-purple-text);
+}
+
+.cl-cpsat-solid-bar.is-job-warn,
+.cl-cpsat-opt-pill.is-chosen.is-job-warn {
+    background: var(--cl-warn-bg);
+    border-color: var(--cl-warn-text);
+    color: var(--cl-warn-text);
+}
+
+.cl-cpsat-solid-bar.is-job-teal,
+.cl-cpsat-opt-pill.is-chosen.is-job-teal {
+    background: var(--cl-teal-bg);
+    border-color: var(--cl-teal-text);
+    color: var(--cl-teal-text);
+}
+
+.cl-cpsat-solid-bar.is-job-rose,
+.cl-cpsat-opt-pill.is-chosen.is-job-rose {
+    background: var(--cl-rose-bg);
+    border-color: var(--cl-rose-text);
+    color: var(--cl-rose-text);
+}
+
+.cl-cpsat-solid-bar.is-rule-pruned {
+    box-shadow: 0 0 0 2px var(--cl-purple-text);
+}
+
+.cl-cpsat-opt-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    border-radius: 5px;
+    background: var(--cl-canvas-bg);
+    border: 1px solid transparent;
+}
+
+.cl-cpsat-opt-cell.is-unavailable {
+    background: transparent;
+    border-color: transparent;
+}
+
+.cl-cpsat-opt-cell.is-eliminated {
+    border: 1px dotted var(--cl-grid-line);
+    opacity: 0.45;
+}
+
+.cl-cpsat-opt-cell.is-conflict {
+    border-color: var(--cl-bad-text);
+    background: var(--cl-bad-bg);
+    opacity: 1;
+}
+
+.cl-cpsat-opt-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 26px;
+    padding: 2px 3px;
+    border-radius: 5px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 700;
+    border: 1.5px solid var(--cl-grid-line);
+    color: var(--text-primary);
+}
+
+.cl-cpsat-opt-pill.is-open {
+    border-style: dashed;
+    background: var(--cl-surface-alt);
+    color: var(--text-primary);
+}
+
+.cl-cpsat-opt-pill.is-restored {
+    border-color: var(--cl-ok-text);
+    background: var(--cl-cell-restored);
+}
+
+.cl-cpsat-opt-pill.is-pruned {
+    background: var(--cl-warn-bg);
+    border-color: var(--cl-warn-text);
+    color: var(--cl-warn-text);
+    text-decoration: line-through;
+}
+
+.cl-cpsat-opt-pill.is-pruned.is-rule-reused {
+    background: var(--cl-purple-bg);
+    border-color: var(--cl-purple-text);
+    color: var(--cl-purple-text);
+    box-shadow: 0 0 0 1.5px var(--cl-purple-text);
+}
+
+.cl-cpsat-opt-pill.is-chosen.is-rule-reused {
+    box-shadow: 0 0 0 2px var(--cl-purple-text);
+}
+
+.cl-cpsat-finish-row {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
+}
+
+.cl-cpsat-swatch-reused {
+    background: var(--cl-purple-bg);
+    border-color: var(--cl-purple-text);
+}
+
+/* Learned Rules Shelf */
+.cl-cpsat-rules-shelf {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+    min-width: 0;
+}
+
+.cl-cpsat-shelf-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cl-cpsat-shelf-head .cl-h3 {
+    margin: 0;
+}
+
+.cl-cpsat-shelf-empty {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.48;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-rule-cards {
+    display: grid;
+    gap: 8px;
+}
+
+.cl-cpsat-rule-card {
+    display: grid;
+    gap: 6px;
+    padding: 10px 11px;
+    border-radius: 8px;
+    border: 1.5px solid var(--border-color);
+    background: var(--cl-canvas-bg);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.cl-cpsat-rule-card.is-just-learned {
+    border-color: var(--cl-warn-text);
+    background: var(--cl-warn-bg);
+}
+
+.cl-cpsat-rule-card.is-asserting-now {
+    border-color: var(--cl-info-text);
+    background: var(--cl-info-bg);
+}
+
+.cl-cpsat-rule-card.is-reused-now {
+    border-color: var(--cl-purple-text);
+    background: var(--cl-purple-bg);
+    box-shadow: 0 0 0 2px var(--cl-purple-text);
+}
+
+.cl-cpsat-rule-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.cl-cpsat-rule-num {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-rule-state {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    padding: 1px 6px;
+    border-radius: 999px;
+}
+
+.cl-cpsat-rule-state.is-reused {
+    background: var(--cl-purple-text);
+    color: var(--cl-canvas-bg);
+}
+
+.cl-cpsat-rule-state.is-learned {
+    background: var(--cl-warn-text);
+    color: var(--cl-canvas-bg);
+}
+
+.cl-cpsat-rule-state.is-asserting {
+    background: var(--cl-info-text);
+    color: var(--cl-canvas-bg);
+}
+
+.cl-cpsat-rule-reuse-meta {
+    margin-left: auto;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-rule-card.is-reused-now .cl-cpsat-rule-reuse-meta,
+.cl-cpsat-rule-card.is-just-learned .cl-cpsat-rule-reuse-meta,
+.cl-cpsat-rule-card.is-asserting-now .cl-cpsat-rule-reuse-meta {
+    color: var(--text-primary);
+}
+
+.cl-cpsat-rule-sentence {
+    margin: 0;
+    font-size: 0.84rem;
+    font-weight: 600;
+    line-height: 1.42;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-rule-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cl-cpsat-rule-sym {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.cl-cpsat-rule-card.is-reused-now .cl-cpsat-rule-sym,
+.cl-cpsat-rule-card.is-just-learned .cl-cpsat-rule-sym {
+    color: var(--text-primary);
+}
+
+/* Conflict Resolution Trace Card */
+.cl-cpsat-resolution-card {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1.5px solid var(--cl-bad-text);
+    background: var(--cl-bad-bg);
+}
+
+.cl-cpsat-resolution-card .cl-h3 {
+    margin: 0;
+    color: var(--cl-bad-text);
+}
+
+.cl-cpsat-res-intro,
+.cl-cpsat-res-result {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.48;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-res-steps {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 4px;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-res-step code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.73rem;
+}
+
+/* Custom Ovens Editor */
+.cl-custom-ovens-panel {
+    display: grid;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+}
+
+.cl-cpsat-limit-note {
+    margin: 0;
+}
+
+.cl-cpsat-job-list {
+    display: grid;
+    gap: 8px;
+}
+
+.cl-cpsat-job-row {
+    display: grid;
+    grid-template-columns: minmax(110px, 1.4fr) 72px minmax(88px, 1fr) minmax(88px, 1fr) minmax(96px, 1fr) auto;
+    gap: 8px;
+    align-items: end;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+}
+
+.cl-cpsat-job-row.is-invalid {
+    border-color: var(--cl-bad-text);
+    background: var(--cl-bad-bg);
+}
+
+.cl-cpsat-field {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.cl-cpsat-field-lbl {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-in-name,
+.cl-cpsat-in-num {
+    width: 100%;
+    min-width: 0;
+}
+
+.cl-cpsat-prec-section {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-surface-alt);
+}
+
+.cl-cpsat-prec-section .cl-h3 {
+    margin: 0;
+}
+
+.cl-cpsat-prec-add-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.cl-cpsat-prec-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+}
+
+.cl-cpsat-prec-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--cl-canvas-bg);
+    font-size: 0.8rem;
+    color: var(--text-primary);
+}
+
+.cl-cpsat-prec-empty {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.cl-cpsat-errors {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--cl-bad-text);
+    background: var(--cl-bad-bg);
+    color: var(--cl-bad-text);
+    font-size: 0.82rem;
+}
+
+.cl-cpsat-error-list {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
+.cl-cpsat-editor-actions {
+    margin-top: 2px;
+}
+
+@media (max-width: 860px) {
+    .cl-cpsat-body.has-rules {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cl-cpsat-compare-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cl-cpsat-job-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .cl-cpsat-field-name {
+        grid-column: 1 / -1;
+    }
+
+    .cl-cpsat-field-remove {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 480px) {
+    .cl-cpsat-row {
+        grid-template-columns: 96px minmax(0, 1fr);
+        gap: 6px;
+    }
+
+    .cl-cpsat-timeline {
+        min-width: 340px;
     }
 }
