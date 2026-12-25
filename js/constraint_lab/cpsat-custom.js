@@ -534,7 +534,7 @@ export function createCustomOvensController({ container, onSolve }) {
             });
 
             const rowEl = el('div', {
-                className: 'cl-cpsat-job-row',
+                className: 'cl-cpsat-editor-row',
                 dataset: { jobRow: rowId }
             }, [
                 el('label', { className: 'cl-cpsat-field cl-cpsat-field-name' }, [
@@ -558,7 +558,7 @@ export function createCustomOvensController({ container, onSolve }) {
                     ovenSelect
                 ]),
                 el('div', { className: 'cl-cpsat-field cl-cpsat-field-remove' }, [
-                    el('span', { className: 'cl-cpsat-field-lbl cl-sr-only', text: 'Action' }),
+                    el('span', { className: 'cl-cpsat-field-lbl cl-cpsat-field-lbl-spacer', 'aria-hidden': 'true', text: 'Action' }),
                     removeBtn
                 ])
             ]);

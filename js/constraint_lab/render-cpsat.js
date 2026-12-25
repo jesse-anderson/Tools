@@ -221,27 +221,16 @@ function renderResolutionTraceCard(trace) {
 
     card.appendChild(el('h3', {
         className: 'cl-h3',
-        text: `How Dead End Became Rule #${trace.learnedRuleNumber}`
+        text: `New Rule #${trace.learnedRuleNumber} Learned from This Dead End`
     }));
 
     card.appendChild(el('p', { className: 'cl-cpsat-res-intro' }, [
-        el('strong', { text: 'Dead end: ' }),
-        `${trace.conflictSource} hit a contradiction (${trace.conflictClauseSymbols}).`
+        el('strong', { text: 'What collided: ' }),
+        trace.collisionSummary || `${trace.conflictSource} hit a contradiction.`
     ]));
 
-    if (trace.steps.length > 0) {
-        const ol = el('ol', { className: 'cl-cpsat-res-steps' });
-        for (const st of trace.steps) {
-            ol.appendChild(el('li', { className: 'cl-cpsat-res-step' }, [
-                el('span', { text: `Trace back "${st.pivotText}" via ${st.sourceLabel} -> ` }),
-                el('code', { text: st.resolventSymbols })
-            ]));
-        }
-        card.appendChild(ol);
-    }
-
     const skipPart = trace.levelsSkipped > 0
-        ? ` (skips ${trace.levelsSkipped} ${trace.levelsSkipped === 1 ? 'level' : 'levels'}!)`
+        ? ` (skipping ${trace.levelsSkipped} intermediate ${trace.levelsSkipped === 1 ? 'level' : 'levels'})`
         : '';
     card.appendChild(el('p', { className: 'cl-cpsat-res-result' }, [
         el('strong', { text: `New Rule #${trace.learnedRuleNumber}: ` }),
@@ -251,6 +240,32 @@ function renderResolutionTraceCard(trace) {
             text: `Jump back from level ${trace.fromLevel} to level ${trace.backjumpLevel}${skipPart}.`
         })
     ]));
+
+    if (trace.steps.length > 0) {
+        const foldBody = el('div', { className: 'cl-cpsat-derivation-body' }, [
+            el('p', {
+                className: 'cl-cpsat-derivation-intro',
+                text: 'Tracing back means walking backward from the collision, replacing each forced time bound with the earlier reason that caused it until only the root causes remain.'
+            })
+        ]);
+        const ol = el('ol', { className: 'cl-cpsat-res-steps' });
+        for (const st of trace.steps) {
+            ol.appendChild(el('li', { className: 'cl-cpsat-res-step' }, [
+                el('span', { text: `Replace "${st.pivotText}" using ${st.sourceLabel} -> ` }),
+                el('code', { text: st.resolventSymbols })
+            ]));
+        }
+        foldBody.appendChild(ol);
+
+        const fold = el('details', { className: 'cl-cpsat-derivation-fold' }, [
+            el('summary', {
+                className: 'cl-cpsat-derivation-summary',
+                text: `Show the ${trace.steps.length}-step logical derivation`
+            }),
+            foldBody
+        ]);
+        card.appendChild(fold);
+    }
 
     return card;
 }
@@ -272,8 +287,11 @@ function buildJobMeta(job, geom) {
 function renderOvenTimeline(geom, lessonStep) {
     const clockBase = geom.clockBase ?? CPSAT_CLOCK_BASE;
     const totalHours = Math.max(1, geom.hours.length);
-    const colsClass = `cl-cpsat-cols-${Math.min(15, totalHours)}`;
-    const finColsClass = `cl-cpsat-cols-${Math.min(15, totalHours + 1)}`;
+    // Include horizonMax as the closing clock column so every row (Clock, Oven tracks,
+    // Job start rows, and Day finish) shares one identical N + 1 column grid.
+    const clockHours = [];
+    for (let h = geom.horizonMin; h <= geom.horizonMax; h++) clockHours.push(h);
+    const colsClass = `cl-cpsat-cols-${Math.min(16, clockHours.length)}`;
     const restoredSet = new Set(lessonStep.restoredVars || []);
     const isRuleReuse = Boolean(lessonStep.isRuleReuse);
 
@@ -283,8 +301,8 @@ function renderOvenTimeline(geom, lessonStep) {
         'aria-label': `Oven schedule timeline from ${formatClockOffset(geom.horizonMin, clockBase)} to ${formatClockOffset(geom.horizonMax, clockBase)}`
     });
 
-    // Clock ruler header (one cell per hour slot from horizonMin to horizonMax - 1).
-    const rulerCells = geom.hours.map((h) => el('div', {
+    // Clock ruler header (one cell per hour tick from horizonMin through horizonMax).
+    const rulerCells = clockHours.map((h) => el('div', {
         className: 'cl-cpsat-hour-head',
         dataset: { hourHead: String(h) },
         text: formatClockOffset(h, clockBase)
@@ -320,6 +338,10 @@ function renderOvenTimeline(geom, lessonStep) {
 
         const trackBg = geom.hours.map((h, idx) => el('div', {
             className: `cl-cpsat-track-slot cl-cpsat-start-${idx} cl-cpsat-span-1 cl-cpsat-row-1`,
+            'aria-hidden': 'true'
+        }));
+        trackBg.push(el('div', {
+            className: `cl-cpsat-track-end cl-cpsat-start-${totalHours} cl-cpsat-span-1 cl-cpsat-row-1`,
             'aria-hidden': 'true'
         }));
 
@@ -366,7 +388,7 @@ function renderOvenTimeline(geom, lessonStep) {
             el('div', { className: `cl-cpsat-grid cl-cpsat-track-grid ${colsClass}` }, [...trackBg, ...solidBars])
         ]));
 
-        // Per-job start-time rows under this oven.
+        // Per-job start-time rows under this oven (shares clockHours so every start aligns under its clock hour).
         for (const job of oven.jobs) {
             const varName = `start_${job.id}`;
             const dom = lessonStep.domains.get(varName) || new Set();
@@ -375,8 +397,8 @@ function renderOvenTimeline(geom, lessonStep) {
             const isEmpty = dom.size === 0;
             const maxStart = job.doneBy - job.duration;
 
-            const cells = geom.hours.map((h) => {
-                if (h < job.earliest || h > maxStart) {
+            const cells = clockHours.map((h) => {
+                if (h >= geom.horizonMax || h < job.earliest || h > maxStart) {
                     return el('div', {
                         className: 'cl-cpsat-opt-cell is-unavailable',
                         dataset: { var: varName, job: job.id, offset: String(h), state: 'unavailable' },
@@ -447,14 +469,12 @@ function renderOvenTimeline(geom, lessonStep) {
         }
     }
 
-    // Day finish row: shows the exact remaining domain of `finish` (from horizonMin to horizonMax inclusive).
+    // Day finish row: shares clockHours so finish at 12:00 lines up under 12:00 where a bar ending at 12:00 ends.
     const finDom = lessonStep.domains.get('finish') || new Set();
     const finPruned = new Set(lessonStep.prunedByVar?.get('finish') || []);
     const finRestored = restoredSet.has('finish');
-    const finishHours = [];
-    for (let h = geom.horizonMin; h <= geom.horizonMax; h++) finishHours.push(h);
 
-    const finCells = finishHours.map((h) => {
+    const finCells = clockHours.map((h) => {
         if (finDom.has(h)) {
             const chosen = finDom.size === 1;
             const cls = ['cl-cpsat-opt-pill', chosen ? 'is-chosen is-job-ok' : 'is-open is-finish-open'];
@@ -495,7 +515,7 @@ function renderOvenTimeline(geom, lessonStep) {
             el('span', { className: 'cl-cpsat-job-name', text: 'Day finish' }),
             el('span', { className: 'cl-cpsat-job-meta', text: 'Minimize latest end' })
         ]),
-        el('div', { className: `cl-cpsat-grid ${finColsClass}` }, finCells)
+        el('div', { className: `cl-cpsat-grid ${colsClass}` }, finCells)
     ]));
 
     return timeline;
@@ -525,11 +545,11 @@ export function renderCpSatStage({
     const leftCol = el('div', { className: 'cl-cpsat-timeline-col' });
     leftCol.appendChild(el('div', { className: 'cl-table-wrap' }, [renderOvenTimeline(geom, lessonStep)]));
 
-    leftCol.appendChild(el('div', { className: 'cl-board-legend', 'aria-label': 'Timeline legend' }, [
-        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-legend-swatch is-forced' }), 'Solid = placed in oven']),
-        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-legend-swatch cl-oven-swatch-open' }), 'Dashed = open start hour']),
-        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-legend-swatch is-pruned' }), 'Crossed = removed this step']),
-        el('span', { className: 'cl-legend-item' }, [el('span', { className: 'cl-legend-swatch cl-cpsat-swatch-reused' }), 'Violet = reused learned rule'])
+    leftCol.appendChild(el('div', { className: 'cl-cpsat-legend', 'aria-label': 'Timeline legend' }, [
+        el('span', { className: 'cl-cpsat-legend-item' }, [el('span', { className: 'cl-cpsat-legend-swatch is-solid', dataset: { legendSwatch: 'solid' }, 'aria-hidden': 'true' }), 'Solid = placed in oven']),
+        el('span', { className: 'cl-cpsat-legend-item' }, [el('span', { className: 'cl-cpsat-legend-swatch is-open', dataset: { legendSwatch: 'open' }, 'aria-hidden': 'true' }), 'Dashed = open start hour']),
+        el('span', { className: 'cl-cpsat-legend-item' }, [el('span', { className: 'cl-cpsat-legend-swatch is-pruned', dataset: { legendSwatch: 'pruned' }, 'aria-hidden': 'true' }), 'Crossed = removed this step']),
+        el('span', { className: 'cl-cpsat-legend-item' }, [el('span', { className: 'cl-cpsat-legend-swatch is-reused', dataset: { legendSwatch: 'reused' }, 'aria-hidden': 'true' }), 'Violet = reused learned rule'])
     ]));
 
     if (lessonStep.resolutionTrace) {
@@ -544,10 +564,10 @@ export function renderCpSatStage({
 
     frame.appendChild(body);
 
-    // Honest teaching-solver scope note.
+    // Honest teaching-solver scope note separating LP relaxation + cuts from LNS in plain words.
     frame.appendChild(el('p', {
         className: 'cl-cpsat-scope-note',
-        text: 'This is a small teaching Lazy Clause Generation solver built for readable traces. Production Google OR-Tools CP-SAT also adds presolve, multi-threaded portfolio search, Large Neighborhood Search (LNS) with LP relaxations and cutting planes, restarts, and learned-clause database management.'
+        text: 'This is a small teaching solver built for readable traces. Production Google OR-Tools CP-SAT adds several layers on top of this core: simplifying the model before search (presolve), running multiple search strategies in parallel across threads, solving a continuous linear relaxation with extra cutting planes to tighten bounds, searching neighborhoods around the best schedule found so far (Large Neighborhood Search), periodic search restarts, and trimming older learned rules.'
     }));
 
     return frame;
