@@ -1440,6 +1440,16 @@ function edgeKey(u, v) {
     return `${Math.min(u, v)}:${Math.max(u, v)}`;
 }
 
+// Engine notes name nodes by position from 0. Swap in the labels on the drawing.
+// Counts such as "34 nodes" and "super-node of 6 nodes" do not match.
+function labelNoteNodes(note, graph) {
+    return String(note ?? '').replace(/\bedge \((\d+), (\d+)\)|\bnode (\d+)\b/g, (_, u, v, id) => (
+        id === undefined
+            ? `edge ${formatEdgeLabel(graph, Number(u), Number(v))}`
+            : `node ${graph?.labels?.[id] ?? id}`
+    ));
+}
+
 function formatEdgeLabel(graph, u, v) {
     const lu = graph?.labels?.[u] ?? String(u);
     const lv = graph?.labels?.[v] ?? String(v);
@@ -1655,11 +1665,7 @@ function renderFrame(opts = {}) {
         dom.phaseExplain.textContent = getPhaseInfo(frame.phase, state.algorithm, state.trace);
     }
     if (dom.frameNote) {
-        let noteText = frame.note || `Q = ${Number(frame.modularity).toFixed(4)}`;
-        if (state.algorithm === 'girvan_newman') {
-            // Name the edge by the labels on the drawing, not by node id.
-            noteText = noteText.replace(/edge \((\d+), (\d+)\)/, (_, u, v) => `edge ${formatEdgeLabel(state.graph, Number(u), Number(v))}`);
-        }
+        let noteText = labelNoteNodes(frame.note, state.graph) || `Q = ${Number(frame.modularity).toFixed(4)}`;
         if (state.algorithm === 'spectral' && frame.phase === 'iterate') {
             if (noteText.includes('inertia=')) {
                 noteText = noteText.replace('inertia=', 'inertia before move=');

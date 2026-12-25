@@ -507,3 +507,56 @@ test('scope notice, teaching copy, theme switch, and 768px responsive layout hol
   expect(layout.overflow).toBeLessThanOrEqual(1);
   expect(layout.stacked).toBe(true);
 });
+
+test('step notes name nodes by the labels on the drawing, for every method', async ({ page, baseURL }) => {
+  await openReady(page, baseURL);
+  const result = await page.evaluate(async () => {
+    const api = window.GraphClustering;
+    const seen = {};
+    const wrong = [];
+    const walk = async (method, params) => {
+      await api.setParams({ algorithm: method, granularity: 1, ...params });
+      const { graph, frameCount } = api.getState();
+      for (let i = 0; i < frameCount; i++) {
+        api.stepTo(i);
+        const frame = api.getState().trace.frames[i];
+        const shown = document.getElementById('frameNote').textContent;
+        const names = frame.focus_nodes.map((n) => graph.labels[n]);
+        let want = null;
+        if (/^(split|remove_edge)$/.test(frame.phase)) {
+          const [u, v] = frame.removed_edges.at(-1);
+          want = `edge ${graph.labels[u]} - ${graph.labels[v]} [`;
+        } else if (/\bnode \d/.test(frame.note)) want = `node ${names[0]}`;
+        if (!want) continue;
+        const key = `${method} ${frame.phase}`;
+        seen[key] = (seen[key] ?? 0) + 1;
+        if (!`${shown} `.includes(want.endsWith('[') ? want : `${want} `)) wrong.push([key, frame.note, shown, want]);
+      }
+    };
+    api.loadSample('karate', { applyRecommended: false });
+    await walk('louvain', { seed: 1 });
+    await walk('leiden', { seed: 1 });
+    await walk('spectral', { seed: 1, k: 4 });
+    await walk('label_propagation', { seed: 1 });
+    return { seen, wrong, labels: api.getState().graph.labels.slice(0, 3) };
+  });
+  expect(result.labels).toEqual(['1', '2', '3']);
+  expect(result.wrong).toEqual([]);
+  expect(Object.keys(result.seen).sort()).toEqual(['leiden move', 'leiden refine_merge', 'louvain move', 'spectral init_centroid']);
+
+  // Girvan-Newman runs in the worker, so wait for its trace.
+  await page.click('#algoGirvanNewman');
+  await expect.poll(() => page.evaluate(() => window.GraphClustering.getState().trace?.algorithm)).toBe('girvan_newman');
+  const notes = await page.evaluate(() => {
+    const api = window.GraphClustering;
+    const { graph, trace } = api.getState();
+    return trace.frames.flatMap((f, i) => {
+      if (!/^(split|remove_edge)$/.test(f.phase)) return [];
+      api.stepTo(i);
+      const [u, v] = f.removed_edges.at(-1);
+      return [[document.getElementById('frameNote').textContent.includes(`edge ${graph.labels[u]} - ${graph.labels[v]} [`), i]];
+    });
+  });
+  expect(notes.length).toBeGreaterThan(70);
+  expect(notes.filter(([ok]) => !ok)).toEqual([]);
+});
