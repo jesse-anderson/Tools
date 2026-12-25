@@ -295,6 +295,19 @@ function capitalizeSentence(s) {
     return s[0].toUpperCase() + s.slice(1);
 }
 
+// "at 9:00 or earlier" together with "at 9:00 or later" reads as "at 9:00".
+function describeConditions(lits, geom) {
+    const isPair = (a, b) => a.var === b.var && a.value === b.value && a.op !== b.op
+        && ['ge', 'le'].includes(a.op) && ['ge', 'le'].includes(b.op);
+    const out = [];
+    lits.forEach((lit, i) => {
+        if (lits.slice(0, i).some((prev) => isPair(prev, lit))) return;
+        const text = formatBoundLiteral(lit, geom, 'condition');
+        out.push(lits.slice(i + 1).some((next) => isPair(lit, next)) ? text.replace(/ or (?:earlier|later)$/, '') : text);
+    });
+    return out;
+}
+
 // Translate a disjunction of bound literals [L0, L1, ...] into a logically equivalent English sentence:
 // [L0] -> "L0 (requirement)."
 // [L0, L1, ...] -> "If !L1 and !L2 ..., L0 (requirement)."
@@ -306,7 +319,7 @@ export function formatLearnedRuleSentence(clause, geom) {
         return `${capitalizeSentence(formatBoundLiteral(clause[0], geom, 'requirement'))}.`;
     }
     const consequent = formatBoundLiteral(clause[0], geom, 'requirement');
-    const conditions = clause.slice(1).map((lit) => formatBoundLiteral(negateBoundLiteral(lit), geom, 'condition'));
+    const conditions = describeConditions(clause.slice(1).map(negateBoundLiteral), geom);
     return `If ${conditions.join(' and ')}, ${consequent}.`;
 }
 

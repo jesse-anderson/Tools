@@ -648,3 +648,20 @@ test('timeline cells do not overlap, fit their text, align under clock hours, an
     await assertTimelineGeometry(`6-job 8:00-22:00 @ ${width}px`);
   }
 });
+
+test('a rule condition that pins one time reads as that time', async ({ page, baseURL }) => {
+  await openCpSatTab(page, baseURL);
+  const { pinned, open } = await page.evaluate(() => {
+    const { formatLearnedRuleSentence, getState } = window.ConstraintLab;
+    const { geom } = getState().cpsatBundle;
+    const [a, b] = geom.jobs;
+    const then = { var: `start_${b.id}`, op: 'ge', value: 4 };
+    const early = { var: `start_${a.id}`, op: 'ge', value: 3 };
+    return {
+      pinned: formatLearnedRuleSentence([then, early, { var: `start_${a.id}`, op: 'le', value: 1 }], geom),
+      open: formatLearnedRuleSentence([then, early, { var: `start_${a.id}`, op: 'le', value: 0 }], geom)
+    };
+  });
+  expect(pinned).toBe('If Bread starts at 10:00, Cookies must start at 12:00 or later.');
+  expect(open).toBe('If Bread starts at 10:00 or earlier and Bread starts at 9:00 or later, Cookies must start at 12:00 or later.');
+});
