@@ -13,6 +13,7 @@
     --gp-wait: #60a5fa;
     --gp-ret: #c084fc;
     --gp-keep: #94a3b8;
+    --gp-undo: #fb923c;
     --gp-edge: #71717a;
     --gp-r0: #1e293b;
     --gp-r1: #164e63;
@@ -35,6 +36,7 @@
     --gp-wait: #1d4ed8;
     --gp-ret: #7e22ce;
     --gp-keep: #64748b;
+    --gp-undo: #c2410c;
     --gp-edge: #7c8aa0;
     --gp-r0: #e0f2fe;
     --gp-r1: #bae6fd;
@@ -179,6 +181,8 @@
 .gp-arrow-wait { fill: var(--gp-wait); }
 .gp-arrow-ret { fill: var(--gp-ret); }
 .gp-arrow-keep { fill: var(--gp-keep); }
+.gp-arrow-undo,
+.gp-arrow-undo-mix { fill: var(--gp-undo); }
 .gp-arrow-g0 { fill: var(--gp-c0); }
 .gp-arrow-g1 { fill: var(--gp-c1); }
 .gp-arrow-g2 { fill: var(--gp-c2); }
@@ -210,6 +214,10 @@
 [data-state="ret"] .gp-line { stroke: var(--gp-ret); stroke-width: 3.5; stroke-dasharray: 7 3 2 3; marker-end: url(#gp-arrow-ret); }
 .gp-node[data-state="keep"] .gp-shape { fill: color-mix(in srgb, var(--gp-keep) 20%, var(--bg-card)); stroke: var(--gp-keep); stroke-width: 3; stroke-dasharray: 3 5; }
 [data-state="keep"] .gp-line { stroke: var(--gp-keep); stroke-width: 2.5; stroke-dasharray: 3 5; marker-end: url(#gp-arrow-keep); }
+
+/* Flow undoing uses distinct dash patterns (dashed for full undo, dash-dot for partial) plus orange. */
+[data-state="undo"] .gp-line { stroke: var(--gp-undo); stroke-width: 4; stroke-dasharray: 8 4; marker-end: url(#gp-arrow-undo); }
+[data-state="undo-mix"] .gp-line { stroke: var(--gp-undo); stroke-width: 4; stroke-dasharray: 10 3 2 3; marker-end: url(#gp-arrow-undo-mix); }
 
 .gp-node[data-state="g0"] .gp-shape { fill: color-mix(in srgb, var(--gp-c0) 28%, var(--bg-card)); stroke: var(--gp-c0); stroke-width: 3.5; }
 .gp-node[data-state="g1"] .gp-shape { fill: color-mix(in srgb, var(--gp-c1) 28%, var(--bg-card)); stroke: var(--gp-c1); stroke-width: 3.5; }
@@ -263,6 +271,9 @@
 .gp-swatch-pill { display: inline-block; padding: 1px 6px; border: 1px solid var(--gp-edge); border-radius: 999px; background: var(--bg-card); color: var(--text-primary); font: 700 0.75rem/1.3 'Space Grotesk', system-ui, sans-serif; flex: 0 0 auto; }
 .gp-swatch-line { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--gp-edge); flex: 0 0 auto; position: relative; }
 .gp-swatch-line[data-line="reverse"]::before { content: ''; position: absolute; left: -1px; top: -5px; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-right: 6px solid var(--gp-edge); }
+.gp-swatch-line[data-line="flow"] { width: 22px; border-top: 3px solid var(--gp-path); }
+.gp-swatch-line[data-line="undo"] { width: 22px; height: 3px; border-top: 0; background: repeating-linear-gradient(90deg, var(--gp-undo) 0 6px, transparent 6px 10px); }
+.gp-swatch-line[data-line="undo-mix"] { width: 24px; height: 3px; border-top: 0; background: repeating-linear-gradient(90deg, var(--gp-undo) 0 7px, transparent 7px 10px, var(--gp-undo) 10px 12px, transparent 12px 15px); }
 .gp-pr-scale { display: inline-flex; align-items: center; gap: 4px; }
 
 /* ---------- Algorithms panel and result metadata ---------- */

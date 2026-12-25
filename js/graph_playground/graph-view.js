@@ -7,7 +7,7 @@ const MAX_EDGE_LABELS = 60;
 // Arrowhead length in user units, per state. The line stops at the arrow's base,
 // so a thicker highlighted line never runs over the head; a bigger head grows
 // with it. The line is trimmed to leave room for the longest.
-const ARROW = { plain: 9, path: 13, try: 12, no: 12, wait: 9, ret: 11, keep: 10, g0: 10, g1: 10, g2: 10, g3: 10, g4: 10, g5: 10 };
+const ARROW = { plain: 9, path: 13, try: 12, no: 12, wait: 9, ret: 11, keep: 10, undo: 12, 'undo-mix': 12, g0: 10, g1: 10, g2: 10, g3: 10, g4: 10, g5: 10 };
 const ARROW_ROOM = Math.max(...Object.values(ARROW));
 // How far a node follows the neighbor being dragged.
 const PULL = 0.75;
@@ -303,7 +303,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
 
     /**
      * nodes and edges map an id to a visual state ('path', 'try', 'no', 'wait',
-     * 'ret', 'keep', 'g0'..'g5', 'r0'..'r4'). badges map a node to text inside it.
+     * 'ret', 'keep', 'undo', 'undo-mix', 'g0'..'g5', 'r0'..'r4'). badges map a node to text inside it.
      * rings is a Set of node ids outlined with an outer cut-node ring. scales map
      * a node to a relative size factor. orientation sets edge arrow display for
      * algorithm runs ('NATURAL', 'REVERSE', 'UNDIRECTED', or null outside runs).
