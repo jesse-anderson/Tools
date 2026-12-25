@@ -191,6 +191,8 @@
 .gc-seg-btn:focus-visible,
 .gc-range:focus-visible,
 .gc-dendro-canvas:focus-visible,
+.gc-rounds-canvas:focus-visible,
+.gc-rounds-summary:focus-visible,
 .gc-howto-link:focus-visible,
 .gc-step-guide-summary:focus-visible,
 .gc-step-section-summary:focus-visible,
@@ -633,6 +635,114 @@
     height: 118px;
     cursor: pointer;
     touch-action: none;
+}
+
+/* Watch the rounds fold inside Line view */
+.gc-rounds-fold {
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+    padding: 8px 12px;
+    min-width: 0;
+}
+
+.gc-rounds-fold[open] {
+    border-color: var(--border-hover);
+}
+
+.gc-rounds-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    cursor: pointer;
+    list-style: none;
+    padding: 2px 0;
+    border-radius: 4px;
+}
+
+.gc-rounds-summary::-webkit-details-marker {
+    display: none;
+}
+
+.gc-rounds-summary::after {
+    content: '+';
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.gc-rounds-fold[open] > .gc-rounds-summary::after {
+    content: '-';
+}
+
+.gc-rounds-body {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color);
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.gc-rounds-disclaimer {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+.gc-visual-grid.has-embedding .gc-canvas.gc-rounds-canvas,
+.gc-rounds-canvas {
+    height: 220px;
+    cursor: crosshair;
+}
+
+.gc-rounds-move {
+    margin-top: 0;
+    overflow-wrap: anywhere;
+}
+
+.gc-rounds-sentence {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.gc-rounds-controls {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.gc-rounds-counter {
+    margin-left: auto;
+}
+
+.gc-rounds-options {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.gc-rounds-check {
+    white-space: normal;
+}
+
+.gc-rounds-start-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .gc-canvas.is-dragging {
@@ -1313,6 +1423,15 @@
 
     .gc-visual-grid.has-embedding .gc-canvas.gc-line-canvas {
         height: 215px;
+    }
+
+    .gc-visual-grid.has-embedding .gc-canvas.gc-rounds-canvas,
+    .gc-rounds-canvas {
+        height: 200px;
+    }
+
+    .gc-rounds-counter {
+        margin-left: 0;
     }
 
     .gc-dendro-canvas {

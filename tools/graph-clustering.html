@@ -26,14 +26,16 @@ License: GPL-3.0 - https://github.com/jesse-anderson/Tools/blob/main/LICENSE
 (this page and its JavaScript; the WASM engine above is licensed separately)
 
 Features:
-- Built-in samples: Zachary's Karate Club, Ring of 30 Cliques (resolution limit),
-  Badly-Connected Bridge demo, and a Planted Partition generator with mixing slider
+- Built-in samples: Zachary's Karate Club, Toy graph (7 nodes), Office (16 people),
+  Ring of 30 Cliques (resolution limit), Badly-Connected Bridge demo, and a Planted
+  Partition generator with mixing slider
 - Paste-your-own undirected edge list ("a,b" or "a b" per line)
 - Step-through trace playback (fine and coarse granularity) with modularity curve
 - Spectral plot switch ("What k-means used" with engine centroids and unit
   circle at k = 2, raw eigenvectors 2 and 3, and the 1D Fiedler "Line" view
-  with single-pass normalized cut sweep, interactive slider, and sweep chart)
-  plus normalized Laplacian eigenvalue readout
+  with single-pass normalized cut sweep, interactive slider, sweep chart, and
+  on-demand "Watch the rounds" neighbor-averaging view) plus normalized
+  Laplacian eigenvalue readout
 - Two-group normalized cut score in Partition Summary (links cut, both volumes,
   and formula) following the active partition and dendrogram cut across all methods
 - Girvan-Newman per-edge betweenness widths, non-overlapping score labels,
@@ -374,6 +376,46 @@ Last Updated: December 25, 2026
                                             <canvas class="gc-cut-chart" id="cutSweepChart" aria-label="Normalized cut score across every cut along the line"></canvas>
                                         </div>
                                     </div>
+
+                                    <details class="gc-rounds-fold" id="roundsFold">
+                                        <summary class="gc-rounds-summary">Watch the rounds</summary>
+                                        <div class="gc-rounds-body">
+                                            <p class="gc-rounds-disclaimer">This tool does not cluster this way: it solves for the line directly, and these rounds are here to show why the line looks the way it does.</p>
+                                            <div class="gc-canvas-wrap">
+                                                <canvas class="gc-canvas gc-rounds-canvas" id="roundsLineCanvas" tabindex="0" aria-label="Watch the rounds 1D line from -1 to 1"></canvas>
+                                            </div>
+                                            <div class="gc-hover-bar gc-rounds-move" id="roundsMoveReadout" aria-live="polite">Hover a node or focus the line and press Left/Right arrows to inspect its move for the next round.</div>
+                                            <p class="gc-rounds-sentence" id="roundsSentence" role="status" aria-live="polite"></p>
+                                            <p class="gc-step-notice" id="roundsMotionNote" role="status" hidden></p>
+                                            <div class="gc-rounds-controls">
+                                                <div class="gc-row">
+                                                    <button type="button" class="gc-btn gc-btn-small" id="roundsBackBtn">Back</button>
+                                                    <button type="button" class="gc-btn gc-btn-small gc-btn-primary" id="roundsPlayBtn" aria-pressed="false">Play</button>
+                                                    <button type="button" class="gc-btn gc-btn-small" id="roundsStepBtn">Step</button>
+                                                    <button type="button" class="gc-btn gc-btn-small" id="roundsRestartBtn">Start again</button>
+                                                    <span class="gc-meta gc-rounds-counter" id="roundsCounter">Round 0 / 0</span>
+                                                </div>
+                                                <div class="gc-cut-slider-row">
+                                                    <label class="gc-cut-slider-label" for="roundsSlider">Round</label>
+                                                    <input class="gc-range" type="range" id="roundsSlider" min="0" max="0" step="1" value="0" aria-label="Round slider">
+                                                </div>
+                                                <div class="gc-rounds-options">
+                                                    <label class="gc-check gc-rounds-check" for="roundsNormalizeCheck">
+                                                        <input type="checkbox" id="roundsNormalizeCheck" checked>
+                                                        Slide and stretch each round
+                                                    </label>
+                                                    <div class="gc-rounds-start-group">
+                                                        <button type="button" class="gc-btn gc-btn-small" id="roundsNewStartBtn">New start</button>
+                                                        <label class="gc-seed-inline" for="roundsSeedInput">
+                                                            Seed
+                                                            <input class="gc-input gc-input-mono" type="number" id="roundsSeedInput" min="1" max="999999" step="1" value="1">
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                                <span class="gc-meta" id="roundsStartMeta"></span>
+                                            </div>
+                                        </div>
+                                    </details>
                                 </div>
                             </div>
                         </div>
@@ -698,6 +740,7 @@ Last Updated: December 25, 2026
                             </ol>
                             <p>It is the only method here that needs k up front; if you leave k unset, the engine tries every k from 1 to 8 and keeps the one with the highest Q. Finding the eigenvectors takes time that grows with the cube of the node count, which is why the tool offers spectral only on graphs of up to 200 nodes. By default the spectral plot shows the row-normalized coordinates and centroids that k-means actually used (exact on the unit circle at k = 2, or a 2D projection of two chosen columns when k &gt; 2). You can also switch to raw eigenvectors 2 and 3 (or 1 and 2 when n = 2), a picture k-means did not use where the diamonds mark each cluster's average position rather than k-means centroids.</p>
                             <p>The Line view places each node at its value in the second eigenvector divided by the square root of its degree. Cutting that line at 0 splits the graph in two. The slider tries every other place to cut the line and scores each one with the normalized cut: for each side, the links cut divided by the sum of that side's degrees, added together. A low score means few links cut and neither side tiny.</p>
+                            <p>Watch the rounds shows where the line comes from. Every node moves halfway to the average of its neighbors, over and over, while the line is kept balanced at 0 and stretched back to full width. Differences inside a tight group die out quickly and the difference between the two loosely joined sides dies out last, so that is the pattern left on the line.</p>
                         </div>
                     </details>
                 </div>

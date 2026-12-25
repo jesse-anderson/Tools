@@ -80,6 +80,27 @@ import {
     hitTestCutLineNode,
     hitTestSweepChartJ
 } from './cut-line-view.js';
+import {
+    DEFAULT_MAX_ROUNDS,
+    SETTLE_GAP_TOL,
+    ZERO_SIDE_TOL,
+    mulberry32,
+    generateSeededStart,
+    buildAdjacency,
+    computeWeightedAverage,
+    stretchToUnit,
+    stepNeighborHalfway,
+    maxAbsDiff,
+    countSidesOfZero,
+    computeNodeNextMove,
+    computeRoundsTrace,
+    formatRoundSentence,
+    formatNextMoveReadout
+} from './cut-rounds.js';
+import {
+    drawRoundsLineCanvas,
+    createCutRoundsController
+} from './cut-rounds-view.js';
 
 const PHASE_INFO = {
     init: 'Every node starts in its own singleton community.',
@@ -240,6 +261,7 @@ const state = {
 const dom = {};
 let dendroCtrl = null;
 let cutLineCtrl = null;
+let cutRoundsCtrl = null;
 let gnWorker = null;
 let gnRunToken = 0;
 let idleWaiters = [];
@@ -334,6 +356,10 @@ function collectDom() {
         'lineActiveBody', 'lineDegenerateNote', 'lineZeroNote', 'cutLineCanvas', 'cutLineReadout',
         'cutSweepControls', 'cutSweepReadout', 'cutTieNotice',
         'cutSlider', 'cutAtZeroBtn', 'cutLowestBtn', 'cutSweepChart',
+        'roundsFold', 'roundsLineCanvas', 'roundsMoveReadout', 'roundsSentence',
+        'roundsMotionNote', 'roundsBackBtn', 'roundsPlayBtn', 'roundsStepBtn',
+        'roundsRestartBtn', 'roundsCounter', 'roundsSlider', 'roundsNormalizeCheck',
+        'roundsNewStartBtn', 'roundsSeedInput', 'roundsStartMeta',
         'eigenvaluesPanel', 'eigenvaluesMeta', 'eigenvaluesExplain',
         'eigenvaluesZeroNote', 'eigenvaluesTieNote', 'eigenvaluesList',
         'eigenvaluesAllFold', 'eigenvaluesAllSummary', 'eigenvaluesAllList',
@@ -1007,6 +1033,7 @@ function handleGnWorkerMessage(event) {
             if (dendroCtrl) dendroCtrl.setTree(null);
             if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
             cutLineCtrl?.resetForNewTrace();
+            cutRoundsCtrl?.resetForNewTrace();
 
             const stepState = extractSpectralStepState(rawTrace, state.frameIndex);
             state.spectralPickedK = stepState.pickedK || state.directCommunities;
@@ -1131,6 +1158,7 @@ function runClustering() {
     state.dendroHover = null;
     state.spectralPickedK = null;
     cutLineCtrl?.resetForNewTrace();
+    cutRoundsCtrl?.resetForNewTrace();
     if (dendroCtrl) dendroCtrl.setTree(null);
     if (dom.dendrogramPanel) dom.dendrogramPanel.hidden = true;
     if (dom.embeddingColumn) dom.embeddingColumn.hidden = true;
@@ -1763,7 +1791,7 @@ function renderFrame(opts = {}) {
         syncSpectralAxisControls(0);
         syncSpectralViewUi(null);
         state.lastSpectralPlot = null;
-        cutLineCtrl?.render({
+        const lineRes = cutLineCtrl?.render({
             active: true,
             graph: g,
             trace: state.trace,
@@ -1772,9 +1800,18 @@ function renderFrame(opts = {}) {
             hoverNode: state.hoverNode,
             showLabels: state.showLabels
         });
+        cutRoundsCtrl?.render({
+            active: true,
+            graph: g,
+            lineModel: lineRes?.model || null,
+            kmeansMembership: state.directMembership || frame.membership,
+            hoverNode: state.hoverNode,
+            showLabels: state.showLabels
+        });
         renderEigenvaluesPanel();
     } else if (state.algorithm === 'spectral' && dom.embeddingCanvas) {
         cutLineCtrl?.render({ active: false });
+        cutRoundsCtrl?.render({ active: false });
         const preStep = extractSpectralStepState(state.trace, idx);
         syncSpectralAxisControls(preStep.kmeansDims);
         const resolved = resolveSpectralPlotData(
@@ -1799,6 +1836,7 @@ function renderFrame(opts = {}) {
         renderEigenvaluesPanel();
     } else {
         cutLineCtrl?.render({ active: false });
+        cutRoundsCtrl?.render({ active: false });
         state.lastSpectralPlot = null;
         if (dom.eigenvaluesPanel) dom.eigenvaluesPanel.hidden = true;
     }
@@ -2415,6 +2453,22 @@ const publicApi = {
     formatZeroNodesNote,
     hitTestCutLineNode,
     hitTestSweepChartJ,
+    DEFAULT_MAX_ROUNDS,
+    SETTLE_GAP_TOL,
+    ZERO_SIDE_TOL,
+    mulberry32,
+    generateSeededStart,
+    buildAdjacency,
+    computeWeightedAverage,
+    stretchToUnit,
+    stepNeighborHalfway,
+    maxAbsDiff,
+    countSidesOfZero,
+    computeNodeNextMove,
+    computeRoundsTrace,
+    formatRoundSentence,
+    formatNextMoveReadout,
+    drawRoundsLineCanvas,
     formatConvergenceNotice,
     defaultNullDraws,
     defaultSpectralStabilitySeeds,
@@ -2502,6 +2556,36 @@ const publicApi = {
     setCutJ(j) {
         return cutLineCtrl ? cutLineCtrl.setCutJ(j) : null;
     },
+    openRounds(shouldOpen = true) {
+        return cutRoundsCtrl ? cutRoundsCtrl.openFold(shouldOpen) : null;
+    },
+    setRound(r) {
+        return cutRoundsCtrl ? cutRoundsCtrl.setRound(r) : null;
+    },
+    stepRoundForward() {
+        return cutRoundsCtrl ? cutRoundsCtrl.stepForward() : null;
+    },
+    stepRoundBack() {
+        return cutRoundsCtrl ? cutRoundsCtrl.stepBack() : null;
+    },
+    restartRounds() {
+        return cutRoundsCtrl ? cutRoundsCtrl.restart() : null;
+    },
+    newRoundsStart(seed = null) {
+        return cutRoundsCtrl ? cutRoundsCtrl.newStart(seed) : null;
+    },
+    setRoundsNormalize(enabled) {
+        return cutRoundsCtrl ? cutRoundsCtrl.setNormalize(enabled) : null;
+    },
+    selectRoundsNode(nodeIndex) {
+        return cutRoundsCtrl ? cutRoundsCtrl.selectNode(nodeIndex) : null;
+    },
+    playRounds() {
+        return cutRoundsCtrl ? cutRoundsCtrl.play() : false;
+    },
+    pauseRounds() {
+        if (cutRoundsCtrl) cutRoundsCtrl.pause();
+    },
     setHoverNode(nodeIndex) {
         const n = state.graph ? state.graph.n : 0;
         const next = Number.isInteger(nodeIndex) && nodeIndex >= 0 && nodeIndex < n ? nodeIndex : -1;
@@ -2555,6 +2639,7 @@ const publicApi = {
             graphRender: state.lastGraphRender,
             partitionCut: state.lastPartitionCut,
             cutLine: cutLineCtrl ? cutLineCtrl.getState() : null,
+            cutRounds: cutRoundsCtrl ? cutRoundsCtrl.getState() : null,
             converged: state.trace ? state.trace.converged !== false : true,
             hoverNode: state.hoverNode,
             graph: state.graph,
@@ -2617,6 +2702,14 @@ async function bootstrap() {
             });
             updateHoverReadout();
         },
+        onHoverChange: (hit) => {
+            if (hit === state.hoverNode) return;
+            state.hoverNode = hit;
+            renderFrame({ syncDendrogram: false });
+        }
+    });
+    cutRoundsCtrl = createCutRoundsController({
+        dom,
         onHoverChange: (hit) => {
             if (hit === state.hoverNode) return;
             state.hoverNode = hit;
