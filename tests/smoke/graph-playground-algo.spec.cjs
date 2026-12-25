@@ -1202,6 +1202,600 @@ test('edge arrows match run orientation: none on UNDIRECTED, reversed on REVERSE
   expect(problems).toEqual([]);
 });
 
+test('Stoer-Wagner additions and merges match independent graph replay, toggle compact mode, and handle orderOmitted', async ({ page }) => {
+  const problems = await open(page);
+
+  // Independently replay Stoer-Wagner phases from sample.graph (not from page helpers)
+  // on both transit (unit weight 1) and water (capacity weight).
+  const replay = await page.evaluate(async () => {
+    const { engine, SAMPLES, readAlgoSteps, nodeName } = window.GraphPlayground;
+    const failures = [];
+    const stats = {};
+
+    const runs = [
+      { id: 'transit', prop: null, query: "CALL gds.minCut.stoerWagner.stream({orientation: 'UNDIRECTED', assumeUnitWeight: true})" },
+      { id: 'water', prop: 'capacity', query: "CALL gds.minCut.stoerWagner.stream({orientation: 'UNDIRECTED', relationshipWeightProperty: 'capacity'})" }
+    ];
+
+    for (const cfg of runs) {
+      const sample = SAMPLES.find((s) => s.id === cfg.id);
+      const g = sample.graph;
+      const who = (i) => nodeName(g.nodes[i]);
+      const edgeW = (e) => (cfg.prop ? Number(e.props[cfg.prop]) : 1);
+
+      await engine.load(g);
+      const res = await engine.query(cfg.query);
+      if (res.error) { failures.push(`${cfg.id}: ${res.error.message}`); continue; }
+
+      const detailed = readAlgoSteps(res, g, nodeName, { showAdditions: true });
+      const compact = readAlgoSteps(res, g, nodeName, { showAdditions: false });
+
+      // Independently track active groups (rep -> array of member node ids).
+      const groups = new Map(g.nodes.map((_, i) => [i, [i]]));
+      let dIdx = 0;
+      let cIdx = 0;
+      let phase = 0;
+      let sawMergedGroupName = false;
+
+      const sumBetween = (setA, setB) => {
+        let total = 0;
+        const edgeIds = [];
+        g.edges.forEach((e, idx) => {
+          if ((setA.has(e.from) && setB.has(e.to)) || (setA.has(e.to) && setB.has(e.from))) {
+            total += edgeW(e);
+            edgeIds.push(idx);
+          }
+        });
+        return { total, edgeIds };
+      };
+
+      for (const s of res.trace.steps) {
+        if (s.kind === 'contract') {
+          phase++;
+          const n = s.order.length;
+          if (n !== groups.size) failures.push(`${cfg.id} p${phase}: order length ${n} vs ${groups.size}`);
+          if (s.weights[0] !== null) failures.push(`${cfg.id} p${phase}: first weight not null`);
+          if (s.order[n - 2] !== s.into || s.order[n - 1] !== s.merged) {
+            failures.push(`${cfg.id} p${phase}: last two ${s.order.slice(-2)} vs [${s.into}, ${s.merged}]`);
+          }
+
+          const inSet = new Set();
+          const expectedBadges = new Map();
+          const remaining = new Set(groups.keys());
+
+          for (let k = 0; k < n; k++) {
+            const rep = s.order[k];
+            const members = groups.get(rep);
+            const memberSet = new Set(members);
+            const step = detailed.steps[dIdx++];
+            if (!step) { failures.push(`${cfg.id} p${phase} add ${k}: missing step`); break; }
+            for (const m of members) expectedBadges.set(m, String(k + 1));
+
+            // Merged groups must show more than just a single representative name.
+            if (members.length >= 2) {
+              sawMergedGroupName = true;
+              if (!step.text.includes(who(members[0])) || !step.text.includes(who(members[1]))) {
+                failures.push(`${cfg.id} p${phase} add ${k}: merged group not named by members in "${step.text}"`);
+              }
+            } else if (!step.text.includes(who(members[0]))) {
+              failures.push(`${cfg.id} p${phase} add ${k}: missing node name in "${step.text}"`);
+            }
+
+            if (k === 0) {
+              if (!step.text.includes('start the set with')) {
+                failures.push(`${cfg.id} p${phase} add 0: missing start wording in "${step.text}"`);
+              }
+              if (step.mark.edges.size !== 0) failures.push(`${cfg.id} p${phase} add 0: unexpected edges`);
+            } else {
+              const { total, edgeIds } = sumBetween(memberSet, inSet);
+              if (Math.abs(s.weights[k] - total) > 1e-9) {
+                failures.push(`${cfg.id} p${phase} add ${k}: weight ${s.weights[k]} vs rebuilt ${total}`);
+              }
+              for (const otherRep of remaining) {
+                const otherW = sumBetween(new Set(groups.get(otherRep)), inSet).total;
+                if (otherW > total + 1e-9) {
+                  failures.push(`${cfg.id} p${phase} add ${k}: remaining ${otherRep} has ${otherW} > ${total}`);
+                }
+              }
+              if (!step.text.includes('no remaining group has more') || !step.text.includes(String(total))) {
+                failures.push(`${cfg.id} p${phase} add ${k}: text missing weight/maximality in "${step.text}"`);
+              }
+              const actualEdges = [...step.mark.edges.entries()].filter(([, st]) => st === 'try').map(([id]) => id).sort((a, b) => a - b);
+              if (JSON.stringify(actualEdges) !== JSON.stringify(edgeIds.sort((a, b) => a - b))) {
+                failures.push(`${cfg.id} p${phase} add ${k}: edge marks ${actualEdges} vs ${edgeIds}`);
+              }
+            }
+
+            for (const m of inSet) {
+              if (step.mark.nodes.get(m) !== 'wait') failures.push(`${cfg.id} p${phase} add ${k}: inSet node ${m} not wait`);
+            }
+            for (const m of members) {
+              if (step.mark.nodes.get(m) !== 'try') failures.push(`${cfg.id} p${phase} add ${k}: added node ${m} not try`);
+            }
+            if (step.mark.badges.size !== expectedBadges.size) {
+              failures.push(`${cfg.id} p${phase} add ${k}: badge count ${step.mark.badges.size} vs ${expectedBadges.size}`);
+            } else {
+              for (const [nodeId, badge] of expectedBadges) {
+                if (step.mark.badges.get(nodeId) !== badge) {
+                  failures.push(`${cfg.id} p${phase} add ${k}: badge on ${nodeId} is ${step.mark.badges.get(nodeId)} vs ${badge}`);
+                  break;
+                }
+              }
+            }
+
+            remaining.delete(rep);
+            for (const m of members) inSet.add(m);
+          }
+
+          // Check contraction step in both detailed and compact modes.
+          const mergedMembers = groups.get(s.merged);
+          const intoMembers = groups.get(s.into);
+          const mergedSet = new Set(mergedMembers);
+          const otherSet = new Set(g.nodes.map((_, i) => i).filter((i) => !mergedSet.has(i)));
+          const rebuiltCut = sumBetween(mergedSet, otherSet);
+          if (Math.abs(s.cutWeight - rebuiltCut.total) > 1e-9) {
+            failures.push(`${cfg.id} p${phase} contract: cutWeight ${s.cutWeight} vs rebuilt ${rebuiltCut.total}`);
+          }
+
+          const dContract = detailed.steps[dIdx++];
+          const cContract = compact.steps[cIdx++];
+          for (const [modeLabel, st] of [['detailed', dContract], ['compact', cContract]]) {
+            if (!st) { failures.push(`${cfg.id} p${phase} ${modeLabel}: missing contract step`); continue; }
+            if (/contract into/i.test(st.text)) failures.push(`${cfg.id} p${phase} ${modeLabel}: old "contract into" wording`);
+            if (!st.text.includes('last group added') || !st.text.includes('last two added, so they merge')) {
+              failures.push(`${cfg.id} p${phase} ${modeLabel}: missing plain-words merge reason in "${st.text}"`);
+            }
+            if (!st.text.includes(String(rebuiltCut.total))) {
+              failures.push(`${cfg.id} p${phase} ${modeLabel}: missing cut weight in "${st.text}"`);
+            }
+            if (mergedMembers.length >= 2 && (!st.text.includes(who(mergedMembers[0])) || !st.text.includes(who(mergedMembers[1])))) {
+              failures.push(`${cfg.id} p${phase} ${modeLabel}: merged X not named by members`);
+            }
+            if (intoMembers.length >= 2 && (!st.text.includes(who(intoMembers[0])) || !st.text.includes(who(intoMembers[1])))) {
+              failures.push(`${cfg.id} p${phase} ${modeLabel}: merged Y not named by members`);
+            }
+            const cutEdgesMarked = [...st.mark.edges.entries()].filter(([, v]) => v === 'no').map(([id]) => id).sort((a, b) => a - b);
+            if (JSON.stringify(cutEdgesMarked) !== JSON.stringify(rebuiltCut.edgeIds.sort((a, b) => a - b))) {
+              failures.push(`${cfg.id} p${phase} ${modeLabel}: cut edges ${cutEdgesMarked} vs ${rebuiltCut.edgeIds}`);
+            }
+            if (/[\u2013\u2014]|undefined|NaN/.test(st.text)) {
+              failures.push(`${cfg.id} p${phase} ${modeLabel}: bad chars in "${st.text}"`);
+            }
+          }
+          if (cContract && (!cContract.text.includes('order ') || !cContract.text.includes('(start)'))) {
+            failures.push(`${cfg.id} p${phase} compact: missing order summary in "${cContract.text}"`);
+          }
+
+          groups.set(s.into, [...intoMembers, ...mergedMembers]);
+          groups.delete(s.merged);
+        } else if (s.kind === 'cut') {
+          dIdx++;
+          cIdx++;
+        }
+      }
+
+      if (dIdx !== detailed.steps.length) failures.push(`${cfg.id}: detailed step count ${dIdx} vs ${detailed.steps.length}`);
+      if (cIdx !== compact.steps.length) failures.push(`${cfg.id}: compact step count ${cIdx} vs ${compact.steps.length}`);
+      if (!sawMergedGroupName) failures.push(`${cfg.id}: never checked a multi-member group`);
+      stats[cfg.id] = { detailed: detailed.steps.length, compact: compact.steps.length, phases: phase };
+    }
+
+    // Crafted trace with orderOmitted: true on phase 2 after a merge in phase 1.
+    const mini = {
+      nodes: ['Alpha', 'Beta', 'Gamma'].map((name) => ({ label: 'N', props: { name } })),
+      edges: [
+        { from: 0, to: 1, type: 'E', props: {} },
+        { from: 1, to: 2, type: 'E', props: {} },
+        { from: 0, to: 2, type: 'E', props: {} }
+      ]
+    };
+    const crafted = readAlgoSteps({
+      columns: [],
+      rows: [],
+      trace: {
+        meta: { algorithm: 'stoer_wagner', orientation: 'UNDIRECTED', summary: 'test', nodesInScope: 3, edgesInScope: 3 },
+        steps: [
+          { kind: 'contract', merged: 1, into: 0, cutWeight: 2, best: true, order: [2, 0, 1], weights: [null, 1, 2] },
+          { kind: 'contract', merged: 2, into: 0, cutWeight: 2, best: false, orderOmitted: true },
+          { kind: 'cut', cutValue: 2, sideA: [1], sideB: [0, 2], cutEdges: [0, 1] }
+        ]
+      }
+    }, mini, nodeName, { showAdditions: true });
+
+    return {
+      failures,
+      stats,
+      omittedStep: crafted.steps[4]?.text ?? '',
+      omittedBadgeCount: crafted.steps[4]?.mark?.badges?.size ?? -1
+    };
+  });
+
+  expect(replay.failures).toEqual([]);
+  expect(replay.stats.transit.detailed).toBe(118);
+  expect(replay.stats.transit.compact).toBe(14);
+  expect(replay.stats.water.detailed).toBe(43);
+  expect(replay.stats.water.compact).toBe(8);
+  expect(replay.omittedStep).toContain('addition order was left out');
+  expect(replay.omittedStep).toContain('{Alpha, Beta}');
+  expect(replay.omittedStep).toContain('Gamma');
+  expect(replay.omittedBadgeCount).toBe(0);
+
+  // Live UI check on transit: checkbox defaults on (~118 steps), toggling off gives 14 steps.
+  await page.selectOption('#sample', 'transit');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await page.selectOption('#algoPick', 'gds.minCut.stoerWagner.stream');
+  await expect(page.locator('#algoShowAdditions')).toBeChecked();
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#algoSwRow')).toBeVisible();
+  await expect(page.locator('#seek')).toHaveAttribute('max', '118');
+
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toContainText('Phase 1 (1 of 14): start the set with');
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toContainText('no remaining group has more');
+  await expect(page.locator('#graph .gp-edge[data-state="try"]')).toHaveCount(1);
+  await expect(page.locator('#legend')).toContainText('Order added');
+
+  // Uncheck "Show each addition" -> compact 14 steps (13 phases + 1 cut), still stating order and weights.
+  await page.uncheck('#algoShowAdditions');
+  await expect(page.locator('#seek')).toHaveAttribute('max', '14');
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toContainText('Phase 1: order ');
+  await expect(page.locator('#sentence')).toContainText('last two added, so they merge');
+  await expect(page.locator('#graph .gp-edge[data-state="no"]')).toHaveCount(2);
+
+  // Re-check restores 118 steps.
+  await page.check('#algoShowAdditions');
+  await expect(page.locator('#seek')).toHaveAttribute('max', '118');
+
+  // AA contrast in both themes and 390 px layout for the new toggle and captions.
+  await expectContrastAA(page, '#algoSwRow label, #sentence, #counts, #legend span');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.click(`[data-theme-toggle="${theme}"]`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sw 390px ${theme}`).toBeLessThanOrEqual(0);
+  }
+
+  expect(problems).toEqual([]);
+});
+
+test('Water network has no crossings, preselects S and T, really undoes flow, and matches independent net-flow replay', async ({ page }) => {
+  const problems = await open(page);
+
+  // Check Water network geometry (zero crossings) and replay net flow independently from the graph.
+  const flowCheck = await page.evaluate(async () => {
+    const { engine, SAMPLES, layout, readAlgoSteps, nodeName } = window.GraphPlayground;
+    const water = SAMPLES.find((s) => s.id === 'water');
+    const g = water.graph;
+    const pts = layout(g, water.places);
+    const ccw = (a, b, c) => (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let crossings = 0;
+    for (let i = 0; i < g.edges.length; i++) {
+      for (let j = i + 1; j < g.edges.length; j++) {
+        const e1 = g.edges[i], e2 = g.edges[j];
+        if (e1.from === e2.from || e1.from === e2.to || e1.to === e2.from || e1.to === e2.to) continue;
+        const p1 = pts[e1.from], p2 = pts[e1.to], p3 = pts[e2.from], p4 = pts[e2.to];
+        if (ccw(p1, p3, p4) * ccw(p2, p3, p4) < 0 && ccw(p1, p2, p3) * ccw(p1, p2, p4) < 0) crossings++;
+      }
+    }
+
+    const replayFlow = (graph, res, src, dst, undirected = false) => {
+      const fails = [];
+      const built = readAlgoSteps(res, graph, nodeName);
+      // Track net directed flow along ordered pairs u -> v.
+      const net = new Map();
+      const key = (u, v) => `${u}->${v}`;
+      const cap = new Map();
+      for (const e of graph.edges) {
+        const w = Number(e.props.capacity ?? 1);
+        cap.set(key(e.from, e.to), (cap.get(key(e.from, e.to)) ?? 0) + w);
+        if (undirected) cap.set(key(e.to, e.from), (cap.get(key(e.to, e.from)) ?? 0) + w);
+      }
+      let sawFullUndo = false;
+      let sawPartUndo = false;
+      let sawPlainPush = false;
+      let lastTotal = 0;
+
+      res.trace.steps.forEach((s, idx) => {
+        const step = built.steps[idx];
+        if (!step) { fails.push(`step ${idx}: missing`); return; }
+        if (s.kind === 'augment') {
+          const eps = Math.abs(s.flow) * 1e-9;
+          let stepHasUndo = false;
+          for (let k = 0; k < s.edges.length; k++) {
+            const u = s.nodes[k];
+            const v = s.nodes[k + 1];
+            const rev = Math.max(0, net.get(key(v, u)) ?? 0);
+            const expUndone = Math.min(s.flow, rev);
+            if (Math.abs((s.undone[k] ?? 0) - expUndone) > eps) {
+              fails.push(`step ${idx} link ${k}: undone ${s.undone[k]} vs rebuilt ${expUndone}`);
+            }
+            // Update net flow: first cancel reverse flow, then add forward flow.
+            const cancel = Math.min(s.flow, rev);
+            const forward = s.flow - cancel;
+            if (cancel > 0) net.set(key(v, u), rev - cancel);
+            if (forward > 0) net.set(key(u, v), (net.get(key(u, v)) ?? 0) + forward);
+            if ((net.get(key(u, v)) ?? 0) > (cap.get(key(u, v)) ?? 0) + eps) {
+              fails.push(`step ${idx} link ${k}: exceeded capacity on ${u}->${v}`);
+            }
+
+            const edgeState = step.mark.edges.get(s.edges[k]);
+            if (expUndone <= eps) {
+              if (edgeState !== 'path') fails.push(`step ${idx} link ${k}: new-flow edge state ${edgeState}`);
+            } else if (s.flow - expUndone <= eps) {
+              stepHasUndo = true;
+              sawFullUndo = true;
+              if (edgeState !== 'undo') fails.push(`step ${idx} link ${k}: full-undo edge state ${edgeState}`);
+              const phrase = `sends ${s.flow} back along ${nodeName(graph.nodes[u])} to ${nodeName(graph.nodes[v])}, undoing earlier flow`;
+              if (!step.text.includes(phrase)) fails.push(`step ${idx} link ${k}: missing "${phrase}" in "${step.text}"`);
+            } else {
+              stepHasUndo = true;
+              sawPartUndo = true;
+              if (edgeState !== 'undo-mix') fails.push(`step ${idx} link ${k}: part-undo edge state ${edgeState}`);
+              if (!step.text.includes(`sends ${expUndone} back along ${nodeName(graph.nodes[u])} to ${nodeName(graph.nodes[v])}, undoing earlier flow, and sends ${s.flow - expUndone} new flow`)) {
+                fails.push(`step ${idx} link ${k}: missing partial undo text in "${step.text}"`);
+              }
+            }
+          }
+          if (!stepHasUndo) {
+            sawPlainPush = true;
+            if (step.text.includes('Takes flow back')) fails.push(`step ${idx}: plain push should not mention taking flow back`);
+          }
+          // Flow conservation across all nodes and total flow at source/target.
+          const bal = new Array(graph.nodes.length).fill(0);
+          for (const [kStr, val] of net) {
+            const [u, v] = kStr.split('->').map(Number);
+            bal[u] += val;
+            bal[v] -= val;
+          }
+          if (Math.abs(bal[src] - s.totalFlow) > 1e-9 || Math.abs(bal[dst] + s.totalFlow) > 1e-9) {
+            fails.push(`step ${idx}: source/sink net ${bal[src]}/${bal[dst]} vs totalFlow ${s.totalFlow}`);
+          }
+          for (let i = 0; i < graph.nodes.length; i++) {
+            if (i !== src && i !== dst && Math.abs(bal[i]) > 1e-9) {
+              fails.push(`step ${idx}: conservation violated at node ${i} (${bal[i]})`);
+            }
+          }
+          lastTotal = s.totalFlow;
+        } else if (s.kind === 'cut') {
+          const cutCap = (s.cutEdges ?? []).reduce((acc, eId) => acc + Number(graph.edges[eId].props.capacity ?? 1), 0);
+          if (Math.abs(cutCap - s.cutValue) > 1e-9 || Math.abs(s.cutValue - lastTotal) > 1e-9) {
+            fails.push(`cut: cutCap=${cutCap}, cutValue=${s.cutValue}, lastTotal=${lastTotal}`);
+          }
+        }
+      });
+      return { fails, sawFullUndo, sawPartUndo, sawPlainPush, lastTotal, steps: built.steps.length };
+    };
+
+    await engine.load(g);
+    const waterRes = await engine.query("CALL gds.minCut.st.stream({orientation: 'NATURAL', relationshipWeightProperty: 'capacity', sourceNode: 0, targetNode: 7})");
+    const waterReplay = replayFlow(g, waterRes, 0, 7);
+
+    // Undirected graph that triggers partly-both (undone = 3, new = 5, flow = 8) in the real engine.
+    const mixedGraph = {
+      nodes: ['S', 'A', 'B', 'C', 'D', 'E', 'T'].map((name) => ({ label: 'Junction', props: { name } })),
+      edges: [
+        { from: 0, to: 1, type: 'PIPE', props: { capacity: 3 } },
+        { from: 1, to: 2, type: 'PIPE', props: { capacity: 5 } },
+        { from: 2, to: 6, type: 'PIPE', props: { capacity: 3 } },
+        { from: 0, to: 3, type: 'PIPE', props: { capacity: 8 } },
+        { from: 3, to: 2, type: 'PIPE', props: { capacity: 8 } },
+        { from: 1, to: 4, type: 'PIPE', props: { capacity: 8 } },
+        { from: 4, to: 5, type: 'PIPE', props: { capacity: 8 } },
+        { from: 5, to: 6, type: 'PIPE', props: { capacity: 8 } }
+      ]
+    };
+    await engine.load(mixedGraph);
+    const mixedRes = await engine.query("CALL gds.minCut.st.stream({orientation: 'UNDIRECTED', relationshipWeightProperty: 'capacity', sourceNode: 0, targetNode: 6})");
+    const mixedReplay = replayFlow(mixedGraph, mixedRes, 0, 6, true);
+
+    // 1e-9 tolerance check: dust below 1e-9 of flow is treated as none (either all new or all undoing).
+    const tolBuilt = readAlgoSteps({
+      columns: [],
+      rows: [],
+      trace: {
+        meta: { algorithm: 'st_min_cut', orientation: 'NATURAL', summary: 'tol', nodesInScope: 3, edgesInScope: 2 },
+        steps: [
+          { kind: 'augment', nodes: [0, 1, 2], edges: [0, 1], undone: [1e-10, 0], flow: 10, totalFlow: 10 },
+          { kind: 'augment', nodes: [0, 1, 2], edges: [0, 1], undone: [10 - 1e-10, 0], flow: 10, totalFlow: 20 }
+        ]
+      }
+    }, mixedGraph, nodeName);
+
+    return {
+      nodeCount: g.nodes.length,
+      crossings,
+      waterReplay,
+      mixedReplay,
+      tolNewText: tolBuilt.steps[0].text,
+      tolNewState: tolBuilt.steps[0].mark.edges.get(0),
+      tolUndoText: tolBuilt.steps[1].text,
+      tolUndoState: tolBuilt.steps[1].mark.edges.get(0)
+    };
+  });
+
+  expect(flowCheck.nodeCount).toBeGreaterThanOrEqual(7);
+  expect(flowCheck.nodeCount).toBeLessThanOrEqual(9);
+  expect(flowCheck.crossings).toBe(0);
+  expect(flowCheck.waterReplay.fails).toEqual([]);
+  expect(flowCheck.waterReplay.sawPlainPush).toBe(true);
+  expect(flowCheck.waterReplay.sawFullUndo).toBe(true);
+  expect(flowCheck.waterReplay.lastTotal).toBe(12);
+  expect(flowCheck.mixedReplay.fails).toEqual([]);
+  expect(flowCheck.mixedReplay.sawPartUndo).toBe(true);
+  expect(flowCheck.tolNewState).toBe('path');
+  expect(flowCheck.tolNewText).not.toContain('Takes flow back');
+  expect(flowCheck.tolUndoState).toBe('undo');
+  expect(flowCheck.tolUndoText).toContain('sends 10 back along S to A, undoing earlier flow');
+  expect(flowCheck.tolUndoText).not.toContain('and sends');
+
+  // Live UI check on Water network: preselects Intake (0) and Town (7), uses capacity, undoes flow on step 3.
+  await page.selectOption('#sample', 'water');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+
+  await expect(page.locator('#algoSource')).toHaveValue('0');
+  await expect(page.locator('#algoTarget')).toHaveValue('7');
+  await expect(page.locator('#algoOrient')).toHaveValue('NATURAL');
+  await expect(page.locator('#algoUnitWeight')).not.toBeChecked();
+  await expect(page.locator('#algoWeightProp')).toHaveValue('capacity');
+
+  // ALGO_GUIDE explains that undoing lets the search repair an earlier choice.
+  await page.locator('#algoHowFold summary').click();
+  await expect(page.locator('#algoHowText')).toContainText('repair an earlier choice');
+
+  await page.click('#algoRun');
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator('#queryError')).toBeHidden();
+
+  // Step 1: plain push without undoing.
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toHaveText('Push flow 6 along Intake -> North -> Mill -> Valve -> Town (total flow now 6).');
+
+  // Step 3: undoing push along Mill to North (edge 1) drawn in distinct dashed style + legend entry.
+  await page.click('#stepOn');
+  await page.click('#stepOn');
+  await expect(page.locator('#sentence')).toContainText('Takes flow back: sends 4 back along Mill to North, undoing earlier flow');
+  await expect(page.locator('#graph .gp-edge[data-edge="1"]')).toHaveAttribute('data-state', 'undo');
+  await expect(page.locator('#graph .gp-edge[data-edge="4"]')).toHaveAttribute('data-state', 'path');
+  await expect(page.locator('#legend')).toContainText('Undoing earlier flow');
+  await expect(page.locator('#legend .gp-swatch-line[data-line="undo"]')).toHaveCount(1);
+
+  const styleCheck = await page.evaluate(async () => {
+    const parseColor = (raw) => {
+      const rgb = raw.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      return rgb ? [Number(rgb[1]) / 255, Number(rgb[2]) / 255, Number(rgb[3]) / 255] : [0, 0, 0];
+    };
+    const lum = ([r, g, b]) => {
+      const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const ratio = (a, b) => {
+      const [la, lb] = [lum(a), lum(b)].sort((x, y) => y - x);
+      return (la + 0.05) / (lb + 0.05);
+    };
+    const undoLine = document.querySelector('#graph .gp-edge[data-edge="1"] .gp-line');
+    const newLine = document.querySelector('#graph .gp-edge[data-edge="4"] .gp-line');
+    const undoDash = getComputedStyle(undoLine).strokeDasharray;
+    const newDash = getComputedStyle(newLine).strokeDasharray;
+    const contrast = {};
+    for (const theme of ['light', 'dark']) {
+      document.documentElement.setAttribute('data-theme', theme);
+      await new Promise((r) => setTimeout(r, 350));
+      const bg = parseColor(getComputedStyle(document.querySelector('#graph')).backgroundColor);
+      const stroke = parseColor(getComputedStyle(undoLine).stroke);
+      contrast[theme] = ratio(stroke, bg);
+    }
+    return { undoDash, newDash, contrast };
+  });
+  expect(styleCheck.undoDash).not.toBe('none');
+  expect(styleCheck.newDash).toBe('none');
+  expect(styleCheck.contrast.light).toBeGreaterThanOrEqual(3);
+  expect(styleCheck.contrast.dark).toBeGreaterThanOrEqual(3);
+
+  await expectContrastAA(page, '#sentence, #counts, #legend span, #algoHowText');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.click(`[data-theme-toggle="${theme}"]`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `st undo 390px ${theme}`).toBeLessThanOrEqual(0);
+  }
+
+  expect(problems).toEqual([]);
+});
+
+test('weight defaults match algorithm semantics on transit and water, preserve manual edits, and explain weight meaning', async ({ page }) => {
+  const problems = await open(page);
+
+  await page.selectOption('#sample', 'transit');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  await page.click('#modeAlgo');
+  await expect(page.locator('#algoBody')).toBeVisible();
+
+  // On transit (numeric 'minutes'), cuts and PageRank default to unit weight 1; shortest paths keep 'minutes'.
+  for (const [proc, unit, meaning] of [
+    ['gds.minCut.stoerWagner.stream', true, 'harder to cut'],
+    ['gds.minCut.st.stream', true, 'harder to cut'],
+    ['gds.pageRank.stream', true, 'stronger pull'],
+    ['gds.shortestPath.dijkstra.stream', false, 'longer trip'],
+    ['gds.allShortestPaths.dijkstra.stream', false, 'longer trip'],
+    ['gds.minCut.stoerWagner.stream', true, 'harder to cut']
+  ]) {
+    await page.selectOption('#algoPick', proc);
+    if (unit) {
+      await expect(page.locator('#algoUnitWeight'), `${proc} unit`).toBeChecked();
+      await expect(page.locator('#algoCypher'), `${proc} cypher`).toContainText('assumeUnitWeight: true');
+    } else {
+      await expect(page.locator('#algoUnitWeight'), `${proc} prop`).not.toBeChecked();
+      await expect(page.locator('#algoWeightProp'), `${proc} prop val`).toHaveValue('minutes');
+      await expect(page.locator('#algoCypher'), `${proc} cypher`).toContainText("relationshipWeightProperty: 'minutes'");
+    }
+    await expect(page.locator('#algoWeightMeaning'), `${proc} meaning`).toContainText(meaning);
+  }
+
+  // Changing the weight by hand sticks across algorithm switches on the same graph.
+  await page.selectOption('#algoPick', 'gds.minCut.stoerWagner.stream');
+  await page.uncheck('#algoUnitWeight');
+  await page.fill('#algoWeightProp', 'minutes');
+  await page.selectOption('#algoPick', 'gds.pageRank.stream');
+  await expect(page.locator('#algoUnitWeight')).not.toBeChecked();
+  await expect(page.locator('#algoWeightProp')).toHaveValue('minutes');
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await expect(page.locator('#algoUnitWeight')).not.toBeChecked();
+  await expect(page.locator('#algoWeightProp')).toHaveValue('minutes');
+
+  // Switching to Water network resets the manual pin; cuts default to 'capacity', PageRank defaults to unit weight 1.
+  await page.selectOption('#sample', 'water');
+  await expect(page.locator('#resultSummary')).toContainText('rows');
+  for (const [proc, unit, prop, meaning] of [
+    ['gds.minCut.stoerWagner.stream', false, 'capacity', 'harder to cut'],
+    ['gds.minCut.st.stream', false, 'capacity', 'harder to cut'],
+    ['gds.pageRank.stream', true, null, 'stronger pull'],
+    ['gds.shortestPath.dijkstra.stream', false, 'capacity', 'longer trip'],
+    ['gds.allShortestPaths.dijkstra.stream', false, 'capacity', 'longer trip']
+  ]) {
+    await page.selectOption('#algoPick', proc);
+    if (unit) {
+      await expect(page.locator('#algoUnitWeight'), `water ${proc}`).toBeChecked();
+    } else {
+      await expect(page.locator('#algoUnitWeight'), `water ${proc}`).not.toBeChecked();
+      await expect(page.locator('#algoWeightProp'), `water ${proc}`).toHaveValue(prop);
+    }
+    await expect(page.locator('#algoWeightMeaning'), `water ${proc}`).toContainText(meaning);
+  }
+
+  // Manual toggle to unit weight on Water persists across algorithm switches until the graph changes.
+  await page.check('#algoUnitWeight');
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await expect(page.locator('#algoUnitWeight')).toBeChecked();
+
+  // Partial capacity on a graph causes min cut to fall back to unit weight 1.
+  await page.evaluate(async () => {
+    const partial = {
+      nodes: ['A', 'B', 'C'].map((name) => ({ label: 'N', props: { name } })),
+      edges: [
+        { from: 0, to: 1, type: 'PIPE', props: { capacity: 5 } },
+        { from: 1, to: 2, type: 'PIPE', props: {} }
+      ]
+    };
+    await window.GraphPlayground.take('Partial cap', { graph: partial, at: null });
+  });
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await expect(page.locator('#algoUnitWeight')).toBeChecked();
+
+  // AA contrast and 390 px layout for #algoWeightMeaning and weight controls in both themes.
+  await expectContrastAA(page, '#algoWeightBox .gp-label, #algoWeightMeaning, #algoWeightInfo, #algoWeightBox .gp-check');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['light', 'dark']) {
+    await page.click(`[data-theme-toggle="${theme}"]`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `weight 390px ${theme}`).toBeLessThanOrEqual(0);
+  }
+
+  expect(problems).toEqual([]);
+});
+
 test('away from the site the Algorithms panel and op 6 refuse cleanly', async ({ page, baseURL }) => {
   await expectPageToLoadCleanly(page, baseURL, PAGE);
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
