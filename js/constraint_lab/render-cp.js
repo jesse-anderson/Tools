@@ -312,10 +312,13 @@ function renderLessonSearchTree(lesson, currentLessonIdx, onSeek) {
 
     if (nodes.length === 1) {
         const isInfeasible = steps.some((s) => s.kind === 'infeasible');
+        const noun = lesson.lessonKind === 'nurse'
+            ? 'roster'
+            : (lesson.lessonKind === 'oven' ? 'schedule' : 'solution');
         return el('p', {
             className: 'cl-tree-empty',
             text: isInfeasible
-                ? 'No guesses needed: narrowing rules alone proved no valid roster exists.'
+                ? `No guesses needed: narrowing rules alone proved no valid ${noun} exists.`
                 : 'No guesses needed on this puzzle: narrowing rules alone solved every step.'
         });
     }
@@ -1029,7 +1032,15 @@ function renderCpSearchTree(steps, currentIdx, onSeek) {
 
 export function renderCpStage(container, { presetKey, model, result, lesson, traceSteps, stepIdx, onSeek }) {
     clear(container);
-    if (!model) return;
+    if (!model) {
+        if (presetKey === 'sudoku_custom') {
+            container.appendChild(el('p', {
+                className: 'cl-hint',
+                text: 'Enter clues in your 9x9 grid above (or paste an 81-character puzzle) and press Solve puzzle to step through the lesson.'
+            }));
+        }
+        return;
+    }
 
     if (lesson && lesson.isLesson) {
         const clamped = Math.max(0, Math.min(lesson.steps.length - 1, stepIdx));

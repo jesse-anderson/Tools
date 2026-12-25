@@ -563,7 +563,7 @@ function buildConflictSentence(frame) {
     };
 }
 
-export function buildSudokuLesson(model, result) {
+export function buildSudokuLesson(model, result, options = {}) {
     const geom = getSudokuGeometry(model);
     if (!geom) return null;
 
@@ -588,9 +588,12 @@ export function buildSudokuLesson(model, result) {
 
     const clueCount = countGivens(model);
     const emptyCount = (model.variables || []).length - clueCount;
+    const startSentence = emptyCount === 0
+        ? `Start: all ${clueCount} cells are already filled on this ${geom.gridSize}x${geom.gridSize} board.`
+        : `Start: ${clueCount} clues are placed on this ${geom.gridSize}x${geom.gridSize} board. Each of the ${emptyCount} empty cells starts with digits 1 through ${geom.gridSize} as candidates.`;
     pushLessonStep({
         kind: 'start',
-        sentence: `Start: ${clueCount} clues are placed on this ${geom.gridSize}x${geom.gridSize} board. Each of the ${emptyCount} empty cells starts with digits 1 through ${geom.gridSize} as candidates.`,
+        sentence: startSentence,
         rawRange: [-1, -1],
         domains: cloneDomainMap(initDomains),
         guesses: new Map(),
@@ -727,9 +730,15 @@ export function buildSudokuLesson(model, result) {
         }
 
         if (f.kind === 'solution') {
+            let solSentence = `Solved! Every row, column, and box contains digits 1 through ${geom.gridSize} once, with no contradictions.`;
+            if (options?.uniqueness?.state === 'multiple') {
+                solSentence += ' This puzzle has more than one solution; this lesson found one of them.';
+            } else if (options?.uniqueness?.state === 'unchecked') {
+                solSentence += ' Uniqueness was not checked because the search limit was reached.';
+            }
             pushLessonStep({
                 kind: 'solution',
-                sentence: `Solved! Every row, column, and box contains digits 1 through ${geom.gridSize} once, with no contradictions.`,
+                sentence: solSentence,
                 rawRange: [f.rawIndex, f.rawIndex],
                 domains: f.domains,
                 guesses: f.guesses,
@@ -755,9 +764,13 @@ export function buildSudokuLesson(model, result) {
             const truncRaw = lastFrame.kind === 'conflict'
                 ? Math.max(-1, lastFrame.rawIndex - 1)
                 : lastFrame.rawIndex;
+            const usedRegin = frames.some((f) => String(f.rawStep?.note || '').includes('Regin'));
+            const tail = usedRegin
+                ? 'earlier steps show only the recorded portion of the search.'
+                : 'switch to Regin\'s stronger rule in "Under the hood" to finish in far fewer steps.';
             pushLessonStep({
                 kind: 'truncated',
-                sentence: `Trace budget reached after ${result.trace.recordedSteps} of ${result.trace.totalSteps} engine steps. The solver finished with status ${result.status}; switch to Regin's stronger rule in "Under the hood" to finish in far fewer steps.`,
+                sentence: `Trace budget reached after ${result.trace.recordedSteps} of ${result.trace.totalSteps} engine steps. The solver finished with status ${result.status}; ${tail}`,
                 rawRange: [truncRaw, truncRaw],
                 counterRawIndex: lastFrame.rawIndex,
                 domains: lastFrame.domains,
@@ -774,6 +787,55 @@ export function buildSudokuLesson(model, result) {
                 depth: lastFrame.depth
             });
         }
+    } else if (result?.status === 'INFEASIBLE') {
+        const lastFrame = frames[frames.length - 1];
+        const hasBranch = frames.some((f) => f.kind === 'branch');
+        const finalRaw = lastFrame
+            ? (lastFrame.kind === 'conflict' ? Math.max(-1, lastFrame.rawIndex - 1) : lastFrame.rawIndex)
+            : -1;
+        pushLessonStep({
+            kind: 'infeasible',
+            sentence: hasBranch
+                ? 'No solution: every branch led to a dead end, proving this puzzle has no valid solution.'
+                : 'No solution: narrowing rules reached a dead end without guessing, proving this puzzle has no valid solution.',
+            rawRange: [finalRaw, finalRaw],
+            counterRawIndex: lastFrame ? lastFrame.rawIndex : -1,
+            domains: lastFrame ? lastFrame.domains : cloneDomainMap(initDomains),
+            guesses: lastFrame ? lastFrame.guesses : new Map(),
+            prunedByCell: new Map(),
+            newlyForced: [],
+            causeCells: [],
+            regionCells: [],
+            focusCells: lastFrame ? lastFrame.emptyCells : [],
+            emptyCells: lastFrame ? lastFrame.emptyCells : [],
+            restoredByCell: new Map(),
+            untracedCounts: new Map(),
+            activeVar: lastFrame?.emptyCells?.[0] || null,
+            depth: lastFrame ? lastFrame.depth : 0
+        });
+    } else if (result?.status === 'UNKNOWN') {
+        const lastFrame = frames[frames.length - 1];
+        const finalRaw = lastFrame
+            ? (lastFrame.kind === 'conflict' ? Math.max(-1, lastFrame.rawIndex - 1) : lastFrame.rawIndex)
+            : -1;
+        pushLessonStep({
+            kind: 'truncated',
+            sentence: 'Search limit reached before finding a solution (status UNKNOWN). Earlier steps show only the recorded portion of the search.',
+            rawRange: [finalRaw, finalRaw],
+            counterRawIndex: lastFrame ? lastFrame.rawIndex : -1,
+            domains: lastFrame ? lastFrame.domains : cloneDomainMap(initDomains),
+            guesses: lastFrame ? lastFrame.guesses : new Map(),
+            prunedByCell: new Map(),
+            newlyForced: [],
+            causeCells: [],
+            regionCells: [],
+            focusCells: [],
+            emptyCells: lastFrame ? lastFrame.emptyCells : [],
+            restoredByCell: new Map(),
+            untracedCounts: new Map(),
+            activeVar: null,
+            depth: lastFrame ? lastFrame.depth : 0
+        });
     }
 
     const timeline = createLessonTimeline({
@@ -2427,5 +2489,5 @@ export function buildCpLesson(presetKey, model, result, options = {}) {
     if (presetKey === 'worker_assignment') return buildWorkerLesson(model, result);
     if (presetKey === 'nurse_scheduling') return buildNurseLesson(model, result, options);
     if (presetKey === 'oven_scheduling') return buildOvenLesson(model, result, options);
-    return buildSudokuLesson(model, result);
+    return buildSudokuLesson(model, result, options);
 }
