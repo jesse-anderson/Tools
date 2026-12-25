@@ -112,6 +112,11 @@ export const engine = {
         return { model: data, json: raw };
     },
 
+    async buildBakeryScheduleCp() {
+        const { data, raw } = await callJson('buildBakeryScheduleCpJson', []);
+        return { model: data, json: raw };
+    },
+
     async buildWyndorLp() {
         const { data, raw } = await callJson('buildWyndorLpJson', []);
         return { model: data, json: raw };
@@ -154,6 +159,11 @@ export const engine = {
 
     async solveCp(model, options = {}) {
         const { data, elapsedMs } = await callJson('solveCpJson', [stringifyArg(model), stringifyArg(options)]);
+        return { ...data, elapsedMs };
+    },
+
+    async solveLcg(model, options = {}) {
+        const { data, elapsedMs } = await callJson('solveLcgJson', [stringifyArg(model), stringifyArg(options)]);
         return { ...data, elapsedMs };
     },
 
