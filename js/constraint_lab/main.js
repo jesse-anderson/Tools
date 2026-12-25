@@ -37,6 +37,28 @@ import { renderColoringStage, renderColoringComparison } from './render-coloring
 import { renderLpMipStage, renderKnapsackComparison } from './render-lpmip.js';
 import { renderFlowStage } from './render-flows.js';
 import {
+    CPSAT_PRESETS,
+    CPSAT_CLOCK_BASE,
+    CPSAT_DEFAULT_TRACE_BUDGET,
+    CPSAT_CUSTOM_MAX_NODES,
+    CPSAT_CUSTOM_MAX_CONFLICTS,
+    buildCpSatScheduleModel,
+    buildCpSatLcgLesson,
+    buildCpSatPlainCpLesson,
+    summarizeCpSatComparison,
+    formatLearnedRuleSentence,
+    replayLcgScheduleTrace,
+    replayCpScheduleTrace
+} from './lesson-cpsat.js';
+import { renderCpSatStage } from './render-cpsat.js';
+import {
+    CPSAT_MAX_JOBS,
+    validateCustomJobs,
+    findPrecedenceCycle,
+    serializeCustomJobs,
+    createCustomOvensController
+} from './cpsat-custom.js';
+import {
     UNIQUENESS_NODE_LIMIT,
     CUSTOM_SOLVE_MAX_NODES,
     parseSudokuString,
@@ -75,10 +97,13 @@ const state = {
     currentExports: [],
     activeExportIdx: 0,
     secondaryData: null,
-    customSudokuUniqueness: null
+    customSudokuUniqueness: null,
+    cpsatActiveSolver: 'lcg',
+    cpsatBundle: null
 };
 
 let customSudoku = null;
+let customOvens = null;
 
 const player = new TracePlayer(handlePlayerUpdate);
 
@@ -336,6 +361,25 @@ function computeLiveCounters(result, stepIdx) {
         return cards;
     }
 
+    if (result.mode === 'lcg') {
+        const conflicts = atEnd ? stats.conflicts : slice.filter((s) => s.kind === 'conflict').length;
+        const rules = atEnd ? stats.learnedRules : slice.filter((s) => s.kind === 'conflict' && typeof s.payload?.learnedRuleId === 'number').length;
+        const reuses = atEnd ? stats.learnedRuleReuses : 0;
+        const backjumps = atEnd ? stats.backjumps : slice.filter((s) => s.kind === 'backjump').length;
+        const cards = [
+            { label: 'Status', val: result.status },
+            { label: 'Decisions', val: String(atEnd ? (stats.decisions ?? 0) : slice.filter((s) => s.kind === 'decide').length) },
+            { label: 'Conflicts', val: String(conflicts ?? 0) },
+            { label: 'Rules Learned', val: String(rules ?? 0) },
+            { label: 'Rules Reused', val: String(reuses ?? 0) },
+            { label: 'Jump-backs', val: String(backjumps ?? 0) }
+        ];
+        if (result.solution?.objective !== undefined && result.solution?.objective !== null) {
+            cards.push({ label: 'Finish', val: `${CPSAT_CLOCK_BASE + result.solution.objective}:00` });
+        }
+        return cards;
+    }
+
     if (result.mode === 'sat') {
         const decisions = atEnd ? stats.decisions : slice.filter((s) => s.kind === 'branch').length;
         const props = atEnd ? stats.propagations : slice.filter((s) => s.kind === 'propagate').length;
@@ -436,18 +480,22 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
     const guessBtn = $('btnJumpGuess');
     const conflictBtn = $('btnJumpConflict');
     const backtrackBtn = $('btnJumpBacktrack');
+    const ruleReuseBtn = $('btnJumpRuleReuse');
 
     if (lesson.lessonKind === 'nqueens') forcedBtn.textContent = 'Jump to next forced queen';
     else if (lesson.lessonKind === 'worker') forcedBtn.textContent = 'Jump to next forced pick';
     else if (lesson.lessonKind === 'nurse') forcedBtn.textContent = 'Jump to next forced shift';
     else if (lesson.lessonKind === 'oven') forcedBtn.textContent = 'Jump to next forced job';
+    else if (lesson.lessonKind === 'cpsat') forcedBtn.textContent = 'Jump to next forced bound';
     else if (lesson.lessonKind === 'sat') forcedBtn.textContent = 'Jump to next forced literal';
     else if (lesson.lessonKind === 'coloring') forcedBtn.textContent = 'Jump to next new color';
     else if (lesson.lessonKind === 'lp') forcedBtn.textContent = 'Jump to next pivot';
     else if (lesson.lessonKind === 'flows') forcedBtn.textContent = 'Jump to next path';
     else forcedBtn.textContent = 'Jump to next forced cell';
 
-    $('btnJumpIncumbent').textContent = lesson.lessonKind === 'nurse' ? 'Jump to next best roster' : 'Jump to next best plan';
+    $('btnJumpIncumbent').textContent = lesson.lessonKind === 'nurse'
+        ? 'Jump to next best roster'
+        : (lesson.lessonKind === 'cpsat' ? 'Jump to best finish' : 'Jump to next best plan');
     $('btnJumpBound').textContent = lesson.lessonKind === 'mip'
         ? 'Jump to next cut branch'
         : (lesson.lessonKind === 'nurse' ? 'Jump to request bound' : 'Jump to cost bound');
@@ -458,8 +506,12 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
             : (lesson.lessonKind === 'flows' ? 'Jump to min cut' : 'Jump to guess'));
     conflictBtn.textContent = lesson.lessonKind === 'sat'
         ? 'Jump to conflict'
-        : (lesson.lessonKind === 'coloring' ? 'Jump to failed k' : 'Jump to dead end');
-    backtrackBtn.textContent = lesson.lessonKind === 'sat' ? 'Jump to learn & backjump' : 'Jump to undo';
+        : (lesson.lessonKind === 'coloring'
+            ? 'Jump to failed k'
+            : (lesson.lessonKind === 'cpsat' && lesson.solverKind === 'lcg' ? 'Jump to learn rule' : 'Jump to dead end'));
+    backtrackBtn.textContent = lesson.lessonKind === 'sat'
+        ? 'Jump to learn & backjump'
+        : (lesson.lessonKind === 'cpsat' && lesson.solverKind === 'lcg' ? 'Jump to jump-back' : 'Jump to undo');
 
     const forcedMatch = lesson.lessonKind === 'coloring'
         ? (s) => Boolean(s.opensNewColor)
@@ -501,8 +553,9 @@ function updateLessonJumpButtons(lesson, currentIdx = 0) {
 
     const targets = [
         { btn: guessBtn, idx: lesson.steps.findIndex((s) => s.kind === 'guess' || s.kind === 'try_k' || s.kind === 'min_cut') },
-        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict' || ((lesson.lessonKind === 'nurse' || lesson.lessonKind === 'oven' || lesson.lessonKind === 'sudoku') && s.kind === 'infeasible')) },
-        { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn') }
+        { btn: conflictBtn, idx: lesson.steps.findIndex((s) => s.kind === 'conflict' || ((lesson.lessonKind === 'nurse' || lesson.lessonKind === 'oven' || lesson.lessonKind === 'sudoku' || lesson.lessonKind === 'cpsat') && s.kind === 'infeasible')) },
+        { btn: backtrackBtn, idx: lesson.steps.findIndex((s) => s.kind === 'backtrack' || s.kind === 'learn' || s.kind === 'backjump') },
+        { btn: ruleReuseBtn, idx: lesson.steps.findIndex((s) => s.kind === 'rule_reuse' || s.isRuleReuse) }
     ];
     for (const t of targets) {
         if (t.idx >= 0) {
@@ -860,6 +913,16 @@ function renderActiveStage(stepIdx) {
         visualTitle = state.flowViewMode === 'residual' && $('flowPresetSelect').value !== 'linear_assignment'
             ? 'Residual Network & Augmenting Paths'
             : 'Flow Network, Bottlenecks & Cut';
+    } else if (state.mode === 'cpsat' && state.currentLesson?.isLesson) {
+        visualTitle = state.cpsatActiveSolver === 'lcg'
+            ? 'CP-SAT Oven Timeline & Learned Rules'
+            : 'Plain CP Oven Timeline (Guess & Undo)';
+        const cmp = state.cpsatBundle?.comparison;
+        if (cmp) {
+            $('visualSubMeta').textContent = state.cpsatActiveSolver === 'lcg'
+                ? `Learning: ${cmp.lcg.conflicts} conflicts, ${cmp.lcg.learnedRules} rules, ${cmp.lcg.learnedRuleReuses} reused`
+                : `Plain CP: ${cmp.cp.nodes} nodes, ${cmp.cp.backtracks} undone`;
+        }
     }
     $('visualHeading').textContent = visualTitle;
 
@@ -925,6 +988,20 @@ function renderActiveStage(stepIdx) {
                 renderActiveStage(player.index);
             }
         });
+    } else if (state.mode === 'cpsat' && state.currentLesson?.isLesson) {
+        clear(stage);
+        const lessonStep = state.currentLesson.steps[Math.max(0, Math.min(stepIdx, state.currentLesson.steps.length - 1))];
+        stage.appendChild(renderCpSatStage({
+            lesson: state.currentLesson,
+            lessonStep,
+            comparison: state.cpsatBundle?.comparison || null,
+            activeSolver: state.cpsatActiveSolver,
+            onSwitchSolver: (solverKind) => switchCpSatSolver(solverKind),
+            onSeekStep: (idx) => {
+                player.pause();
+                player.seek(idx);
+            }
+        }));
     }
 }
 
@@ -1818,6 +1895,156 @@ async function solveFlowsMode() {
     loadFlowsResultIntoPlayer(model, res, preset);
 }
 
+// ---------- CP-SAT (LEARNING VS PLAIN CP) MODE ----------
+
+function syncCpSatLessonPicker(presetKey) {
+    document.querySelectorAll('#cpsatLessonPicker .cl-pick-btn').forEach((btn) => {
+        const active = btn.dataset.cpsatPreset === presetKey;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const isCpSat = state.mode === 'cpsat';
+    const isCustom = presetKey === 'custom';
+    $('cpsatCopyBar').hidden = !(isCpSat && !isCustom);
+    $('customOvensPanel').hidden = !(isCpSat && isCustom);
+
+    if (isCpSat) {
+        if (isCustom) {
+            $('lessonHeading').textContent = 'Schedule Your Own Ovens (Plain CP vs CP-SAT Learning)';
+            $('lessonLead').textContent = 'Type your own jobs, windows, ovens, and "before" rules, then watch both solvers run on them. See when clause learning pays off and when no rule is used again.';
+        } else {
+            const preset = CPSAT_PRESETS[presetKey] || CPSAT_PRESETS.three_jobs;
+            $('lessonHeading').textContent = `How CP-SAT Thinks: ${preset.label}`;
+            $('lessonLead').textContent = preset.lead;
+        }
+    }
+}
+
+function showCustomOvensWaitingState() {
+    player.pause();
+    player.load({ steps: [], totalSteps: 0, recordedSteps: 0, budget: 0, truncated: false });
+    state.currentModel = null;
+    state.currentResult = null;
+    state.currentLesson = null;
+    state.cpsatBundle = null;
+    setStatusBadge($('solveStatusBadge'), 'READY');
+    $('visualHeading').textContent = 'CP-SAT Oven Timeline & Learned Rules';
+    $('visualSubMeta').textContent = 'Enter jobs and press Solve both';
+    $('traceStepMeta').textContent = 'Ready to solve';
+    $('traceStepKind').textContent = 'ready';
+    $('traceStepKind').className = 'cl-step-kind';
+    $('traceCaptionText').textContent = 'Set up your jobs above and press Solve both (Plain CP & Learning).';
+    clear($('visualStage'));
+    $('visualStage').appendChild(el('p', {
+        className: 'cl-hint',
+        text: 'Add up to 6 jobs with their lengths, time windows, ovens, and optional "before" rules, then press Solve both.'
+    }));
+}
+
+function switchCpSatSolver(solverKind) {
+    if (solverKind !== 'lcg' && solverKind !== 'cp') return;
+    state.cpsatActiveSolver = solverKind;
+    const sel = $('cpsatSolverSelect');
+    if (sel) sel.value = solverKind;
+    const bundle = state.cpsatBundle;
+    if (!bundle) return;
+    const activeResult = solverKind === 'lcg' ? bundle.lcgResult : bundle.cpResult;
+    const activeLesson = solverKind === 'lcg' ? bundle.lcgLesson : bundle.cpLesson;
+    state.currentResult = activeResult;
+    state.currentLesson = activeLesson;
+    setStatusBadge($('solveStatusBadge'), activeResult.status, statusTone(activeResult.status));
+    renderCertificate(activeResult.certificate);
+    player.load(activeLesson);
+}
+
+async function solveCpSatMode({ traceBudget } = {}) {
+    const seq = ++state.solveSeq;
+    const presetKey = $('cpsatPresetSelect').value;
+    syncCpSatLessonPicker(presetKey);
+
+    let spec;
+    let customSpecKey = null;
+    if (presetKey === 'custom') {
+        if (!customOvens) return;
+        const v = customOvens.getValidation();
+        if (!v.ok) {
+            customOvens.setEditorOpen(true);
+            setStatusBadge($('solveStatusBadge'), 'INVALID', 'is-bad');
+            return;
+        }
+        spec = customOvens.getSpec();
+        customSpecKey = customOvens.getSpecKey();
+        // Fold editor before starting the async solve so a finishing solve never closes one the reader reopened.
+        customOvens.setResultNotice(null);
+        customOvens.setEditorOpen(false);
+    } else {
+        spec = CPSAT_PRESETS[presetKey] || CPSAT_PRESETS.three_jobs;
+    }
+
+    const budget = Number.isInteger(traceBudget)
+        ? traceBudget
+        : Number($('cpsatTraceBudgetSelect')?.value || CPSAT_DEFAULT_TRACE_BUDGET);
+
+    setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
+    const built = buildCpSatScheduleModel(spec);
+    const m = built.model;
+    state.currentModel = m;
+
+    const conTypes = {};
+    for (const c of m.constraints || []) conTypes[c.type] = (conTypes[c.type] || 0) + 1;
+    renderModelSummary({
+        english: `Schedule ${built.geom.jobs.length} jobs across ${built.geom.ovens.length} ${built.geom.ovens.length === 1 ? 'oven' : 'ovens'} without overlap to finish as early as possible.`,
+        variables: `${m.variables.length} integer vars (${built.geom.jobs.length} start/end pairs + finish)`,
+        constraints: `${m.constraints.length} constraints (${Object.entries(conTypes).map(([k, v]) => `${v} ${k}`).join(', ')})`,
+        objective: 'Minimize day finish time'
+    });
+
+    const cpOpts = {
+        traceBudget: budget,
+        ...(presetKey === 'custom' ? { maxNodes: CPSAT_CUSTOM_MAX_NODES } : {})
+    };
+    const lcgOpts = {
+        traceBudget: budget,
+        ...(presetKey === 'custom' ? { maxConflicts: CPSAT_CUSTOM_MAX_CONFLICTS } : {})
+    };
+
+    const [cpResult, lcgResult, pyCode] = await Promise.all([
+        engine.solveCp(built.json, cpOpts),
+        engine.solveLcg(built.json, lcgOpts),
+        engine.exportCpOrtools(built.json)
+    ]);
+    if (seq !== state.solveSeq) return;
+
+    const cpLesson = buildCpSatPlainCpLesson(m, cpResult, built.geom);
+    const lcgLesson = buildCpSatLcgLesson(m, lcgResult, built.geom);
+    const comparison = summarizeCpSatComparison(cpResult, lcgResult, built.geom);
+
+    state.cpsatBundle = {
+        spec,
+        model: m,
+        json: built.json,
+        geom: built.geom,
+        cpResult,
+        lcgResult,
+        cpLesson,
+        lcgLesson,
+        comparison,
+        pyCode
+    };
+
+    if (presetKey === 'custom' && customOvens && customSpecKey !== null) {
+        const noticeInfo = comparison.status === 'INFEASIBLE'
+            ? { tone: 'is-bad', title: 'No valid schedule', message: comparison.takeaway }
+            : (comparison.status === 'UNKNOWN'
+                ? { tone: 'is-warn', title: 'Search limit reached', message: comparison.takeaway }
+                : { tone: 'is-ok', title: `Earliest finish: ${comparison.bestFinishClock}`, message: comparison.takeaway });
+        customOvens.markSolved(customSpecKey, noticeInfo);
+    }
+
+    renderExports([{ label: 'OR-Tools Python (CP-SAT)', ext: 'py', code: pyCode }]);
+    switchCpSatSolver(state.cpsatActiveSolver);
+}
+
 // ---------- MODE SWITCHING & UI SYNC ----------
 
 function syncModeControlVisibility() {
@@ -1855,6 +2082,7 @@ async function solveCurrentMode() {
         else if (state.mode === 'coloring') await solveColoringMode(false);
         else if (state.mode === 'lpmip') await solveLpMipMode();
         else if (state.mode === 'flows') await solveFlowsMode();
+        else if (state.mode === 'cpsat') await solveCpSatMode();
     } catch (err) {
         showBanner(err instanceof Error ? err.message : String(err), true);
         setStatusBadge($('solveStatusBadge'), 'ERROR', 'is-bad');
@@ -1862,7 +2090,7 @@ async function solveCurrentMode() {
 }
 
 async function switchMode(mode, autoSolve = true) {
-    if (!['cp', 'sat', 'coloring', 'lpmip', 'flows'].includes(mode)) return;
+    if (!['cp', 'sat', 'coloring', 'lpmip', 'flows', 'cpsat'].includes(mode)) return;
     player.pause();
     state.mode = mode;
 
@@ -1883,6 +2111,11 @@ async function switchMode(mode, autoSolve = true) {
     $('coloringLessonPicker').hidden = mode !== 'coloring';
     $('lpmipLessonPicker').hidden = mode !== 'lpmip';
     $('flowsLessonPicker').hidden = mode !== 'flows';
+    $('cpsatLessonPicker').hidden = mode !== 'cpsat';
+    if (mode !== 'cpsat') {
+        $('cpsatCopyBar').hidden = true;
+        $('customOvensPanel').hidden = true;
+    }
     if (mode === 'cp') syncCpLessonCopy($('cpPresetSelect').value);
     else if (mode === 'sat') {
         $('cpDemoNote').hidden = true;
@@ -1920,6 +2153,15 @@ async function switchMode(mode, autoSolve = true) {
         $('nursePresetBar').hidden = true;
         $('ovenPresetBar').hidden = true;
         syncFlowsLessonPicker($('flowPresetSelect').value);
+    } else if (mode === 'cpsat') {
+        $('cpDemoNote').hidden = true;
+        $('cpReginCallout').hidden = true;
+        $('sudokuCopyBar').hidden = true;
+        $('customSudokuPanel').hidden = true;
+        $('nqueensSizeBar').hidden = true;
+        $('nursePresetBar').hidden = true;
+        $('ovenPresetBar').hidden = true;
+        syncCpSatLessonPicker($('cpsatPresetSelect').value);
     }
     $('modeHowToLink').setAttribute('href', `#guide-${mode}`);
     $('foldUnderHood').open = false;
@@ -1977,6 +2219,12 @@ async function runExercise(exerciseId) {
         $('flowPresetSelect').value = act.preset;
         syncModeControlVisibility();
         await solveFlowsMode();
+    } else if (act.mode === 'cpsat') {
+        $('cpsatPresetSelect').value = act.preset;
+        state.cpsatActiveSolver = 'lcg';
+        $('cpsatSolverSelect').value = 'lcg';
+        syncCpSatLessonPicker(act.preset);
+        await solveCpSatMode();
     }
 }
 
@@ -2125,7 +2373,52 @@ function wireEvents() {
         });
     });
 
-    for (const id of ['btnJumpForced', 'btnJumpIncumbent', 'btnJumpBound', 'btnJumpGuess', 'btnJumpConflict', 'btnJumpBacktrack']) {
+    // CP-SAT lesson picker & copy-to-custom & SAT bridge launch
+    document.querySelectorAll('#cpsatLessonPicker .cl-pick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const preset = btn.dataset.cpsatPreset;
+            $('cpsatPresetSelect').value = preset;
+            syncCpSatLessonPicker(preset);
+            setSecondary(null);
+            if (preset === 'custom' && customOvens && !customOvens.hasSolved()) {
+                customOvens.setEditorOpen(true);
+                showCustomOvensWaitingState();
+                return;
+            }
+            solveCpSatMode();
+        });
+    });
+    $('btnEditCpSatCopy').addEventListener('click', () => {
+        if (!customOvens) return;
+        const curKey = $('cpsatPresetSelect').value;
+        const tpl = CPSAT_PRESETS[curKey] || CPSAT_PRESETS.three_jobs;
+        customOvens.loadSpec(tpl, { openEditor: true, clearSolved: true });
+        $('cpsatPresetSelect').value = 'custom';
+        syncCpSatLessonPicker('custom');
+        setSecondary(null);
+        showCustomOvensWaitingState();
+    });
+    $('btnOpenCpSatFromSat').addEventListener('click', () => {
+        switchMode('cpsat');
+    });
+    $('cpsatPresetSelect').addEventListener('change', () => {
+        const preset = $('cpsatPresetSelect').value;
+        syncCpSatLessonPicker(preset);
+        setSecondary(null);
+        if (preset === 'custom' && customOvens && !customOvens.hasSolved()) {
+            customOvens.setEditorOpen(true);
+            showCustomOvensWaitingState();
+            return;
+        }
+        solveCpSatMode();
+    });
+    $('cpsatSolverSelect').addEventListener('change', () => {
+        switchCpSatSolver($('cpsatSolverSelect').value);
+    });
+    $('cpsatTraceBudgetSelect').addEventListener('change', () => solveCpSatMode());
+    $('cpsatSolveBtn').addEventListener('click', () => solveCpSatMode());
+
+    for (const id of ['btnJumpForced', 'btnJumpIncumbent', 'btnJumpBound', 'btnJumpGuess', 'btnJumpConflict', 'btnJumpBacktrack', 'btnJumpRuleReuse']) {
         $(id).addEventListener('click', () => {
             const idx = Number($(id).dataset.targetStep);
             if (Number.isInteger(idx) && idx >= 0) {
@@ -2385,6 +2678,15 @@ async function boot() {
             await switchMode('sat', true);
         }
     });
+    customOvens = createCustomOvensController({
+        container: $('customOvensPanel'),
+        onSolve: () => {
+            $('cpsatPresetSelect').value = 'custom';
+            syncCpSatLessonPicker('custom');
+            setSecondary(null);
+            solveCpSatMode();
+        }
+    });
     renderProblemMap();
     renderExercises();
     renderGlossary();
@@ -2444,6 +2746,22 @@ window.ConstraintLab = {
     classifyUniquenessResult,
     checkSudokuUniqueness,
     getCustomSudoku: () => customSudoku,
+    CPSAT_PRESETS,
+    CPSAT_CLOCK_BASE,
+    CPSAT_MAX_JOBS,
+    buildCpSatScheduleModel,
+    buildCpSatLcgLesson,
+    buildCpSatPlainCpLesson,
+    summarizeCpSatComparison,
+    formatLearnedRuleSentence,
+    replayLcgScheduleTrace,
+    replayCpScheduleTrace,
+    validateCustomJobs,
+    findPrecedenceCycle,
+    serializeCustomJobs,
+    getCustomOvens: () => customOvens,
+    solveCpSatMode,
+    switchCpSatSolver,
     getState() {
         return {
             ready: state.ready,
@@ -2455,6 +2773,8 @@ window.ConstraintLab = {
             model: state.currentModel,
             secondaryData: state.secondaryData,
             customSudokuUniqueness: state.customSudokuUniqueness,
+            cpsatActiveSolver: state.cpsatActiveSolver,
+            cpsatBundle: state.cpsatBundle,
             exportCount: state.currentExports.length,
             activeExport: state.currentExports[state.activeExportIdx]?.code ?? ''
         };

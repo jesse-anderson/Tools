@@ -641,7 +641,7 @@ export function buildCpSatLcgLesson(model, result, geom) {
     const { initDomains, frames, exactnessIssues } = replayLcgScheduleTrace(model, rawSteps);
     const clockBase = geom.clockBase ?? CPSAT_CLOCK_BASE;
     const steps = [];
-    const rawToLessonIndex = new Array(rawSteps.length).fill(0);
+    const rawToLessonIndex = new Map();
 
     // Pre-index learned rules and track when each rule is learned, asserted, and reused.
     const rulesById = new Map();
@@ -698,7 +698,7 @@ export function buildCpSatLcgLesson(model, result, geom) {
     for (const frame of frames) {
         const p = frame.payload || {};
         const lessonIdx = steps.length;
-        rawToLessonIndex[frame.rawIndex] = lessonIdx;
+        rawToLessonIndex.set(frame.rawIndex, lessonIdx);
         const domSummary = summarizeDomains(frame.domains, geom);
         const incObj = p.incumbentObjective ?? null;
         const objCut = p.objectiveCutoff ?? null;
@@ -1122,7 +1122,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
     const { initDomains, frames, exactnessIssues } = replayCpScheduleTrace(model, rawSteps);
     const clockBase = geom.clockBase ?? CPSAT_CLOCK_BASE;
     const steps = [];
-    const rawToLessonIndex = new Array(rawSteps.length).fill(0);
+    const rawToLessonIndex = new Map();
 
     const startSummary = summarizeDomains(initDomains, geom);
     steps.push({
@@ -1150,7 +1150,7 @@ export function buildCpSatPlainCpLesson(model, result, geom) {
     for (const frame of frames) {
         const p = frame.payload || {};
         const lessonIdx = steps.length;
-        rawToLessonIndex[frame.rawIndex] = lessonIdx;
+        rawToLessonIndex.set(frame.rawIndex, lessonIdx);
         const domSummary = summarizeDomains(frame.domains, geom);
         const incObj = p.incumbentObjective ?? null;
 

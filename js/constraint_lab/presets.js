@@ -895,6 +895,29 @@ export const MODE_EXERCISES = {
             watch: 'Watch total cost reach 150 while node potentials satisfy reduced-cost complementary slackness on every arc.',
             action: { mode: 'flows', preset: 'min_cost_flow' }
         }
+    ],
+    cpsat: [
+        {
+            id: 'cpsat-three-jobs-reuse',
+            title: 'Learn one rule and watch it fire again (3 jobs, 1 oven)',
+            change: 'Open Three jobs, one oven in CP-SAT Learning and jump to the dead end, then jump to rule reused.',
+            watch: 'Watch the dead end derive "If Bread starts at 9:00 or earlier, the day cannot finish before 13:00" and then fire again under the 12:00 cutoff.',
+            action: { mode: 'cpsat', preset: 'three_jobs' }
+        },
+        {
+            id: 'cpsat-five-jobs-payoff',
+            title: 'Multi-level jump-backs on two ovens (5 jobs)',
+            change: 'Switch to Five jobs, two ovens and compare 6 conflicts / 86 steps in Learning vs 152 nodes / 415 steps in Plain CP.',
+            watch: 'Watch 5 learned rules, 3 multi-level jump-backs, and Rule #2 firing again on Oven B.',
+            action: { mode: 'cpsat', preset: 'five_jobs' }
+        },
+        {
+            id: 'cpsat-ordered-chain-honesty',
+            title: 'When learning does not pay off (Ordered chain)',
+            change: 'Load Ordered chain (Dough -> Bread -> Pie) and compare both solvers.',
+            watch: 'Watch plain CP finish in 1 node and 0 undos (12 steps) with no learned rules reused.',
+            action: { mode: 'cpsat', preset: 'ordered_chain' }
+        }
     ]
 };
 
@@ -912,7 +935,9 @@ export const GLOSSARY = [
     { term: 'Optimal', def: 'A feasible solution accompanied by a proof that no other feasible solution can achieve a better objective value.' },
     { term: 'Bound', def: 'A proved limit on the best possible objective value (an upper bound when maximizing, or a lower bound when minimizing), used to prune search branches.' },
     { term: 'Dual', def: 'In linear programming, a multiplier (shadow price) on each constraint. Any dual-feasible assignment bounds the primal objective, and at optimum primal equals dual.' },
-    { term: 'Certificate', def: 'Machine-checkable evidence that a solver result is right: an assignment checked against constraints, primal-dual equality, an equal-capacity min cut, or a RUP refutation for UNSAT.' }
+    { term: 'Certificate', def: 'Machine-checkable evidence that a solver result is right: an assignment checked against constraints, primal-dual equality, an equal-capacity min cut, or a RUP refutation for UNSAT.' },
+    { term: 'Lazy Clause Generation', def: 'A CP-SAT technique where integer constraint propagators explain each bound pruning as a clause on demand, letting a SAT conflict engine learn new rules and backjump.' },
+    { term: 'Backjump', def: 'Undoing straight back to the decision level that actually caused a conflict, skipping intermediate guesses that played no part in the dead end.' }
 ];
 
 // Deterministic 2D layouts in a [0..1] x [0..1] normalized box for coloring presets.

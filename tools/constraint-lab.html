@@ -1,13 +1,15 @@
 <!DOCTYPE html>
 <!--
 ============================================
-CONSTRAINT LAB (CP, SAT, COLORING, LP/MIP & FLOWS) v0.1.0
+CONSTRAINT LAB (CP, SAT, COLORING, LP/MIP, FLOWS & CP-SAT) v0.1.0
 ============================================
 Description: Interactive browser teaching lab for Constraint Programming (CP),
 Boolean Satisfiability (SAT with CDCL/DPLL), Graph Coloring (Greedy, DSATUR,
-CP, SAT), Linear and Mixed-Integer Programming (LP/MIP), and Network Flows
+CP, SAT), Linear and Mixed-Integer Programming (LP/MIP), Network Flows
 (Max Flow/Min Cut, Bipartite Matching, Min-Cost Flow, Linear Sum Assignment),
-with step-by-step traces, verifiable certificates, and Google OR-Tools exports.
+and CP-SAT (Lazy Clause Generation with conflict learning and custom oven
+scheduling), with step-by-step traces, verifiable certificates, and Google
+OR-Tools exports.
 
 Dependencies:
 - constraint_engine_bg.wasm (the constraint engine, vendored in js/constraint_lab/WASM/)
@@ -32,16 +34,16 @@ Last Updated: December 2026
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Watch CP, SAT, graph coloring, LP/MIP, and network flow solvers step by step in WebAssembly with certificates, traces, and OR-Tools Python exports.">
+    <meta name="description" content="Watch CP, SAT, CP-SAT clause learning for scheduling, graph coloring, LP/MIP, and flow solvers step by step in WebAssembly with OR-Tools exports.">
     <link rel="canonical" href="https://tools.jesse-anderson.net/tools/constraint-lab.html">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools Hub">
-    <meta property="og:title" content="Constraint Lab (CP, SAT, Coloring, LP/MIP &amp; Flows)">
-    <meta property="og:description" content="Watch CP, SAT, graph coloring, LP/MIP, and network flow solvers step by step in WebAssembly with certificates, traces, and OR-Tools Python exports.">
+    <meta property="og:title" content="Constraint Lab (CP, SAT, CP-SAT, Coloring, LP/MIP &amp; Flows)">
+    <meta property="og:description" content="Watch CP, SAT, CP-SAT clause learning for scheduling, graph coloring, LP/MIP, and flow solvers step by step in WebAssembly with OR-Tools exports.">
     <meta property="og:url" content="https://tools.jesse-anderson.net/tools/constraint-lab.html">
     <meta name="twitter:card" content="summary">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>Constraint Lab (CP, SAT, Coloring, LP/MIP &amp; Flows) | Tools Hub</title>
+    <title>Constraint Lab (CP, SAT, CP-SAT, Coloring, LP/MIP &amp; Flows) | Tools Hub</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -105,6 +107,7 @@ Last Updated: December 2026
                 <button type="button" class="cl-tab" role="tab" id="tab-coloring" data-mode="coloring" aria-selected="false" aria-controls="workspaceRegion">3. Coloring Three Ways</button>
                 <button type="button" class="cl-tab" role="tab" id="tab-lpmip" data-mode="lpmip" aria-selected="false" aria-controls="workspaceRegion">4. LP &amp; MIP</button>
                 <button type="button" class="cl-tab" role="tab" id="tab-flows" data-mode="flows" aria-selected="false" aria-controls="workspaceRegion">5. Flows &amp; Cuts</button>
+                <button type="button" class="cl-tab" role="tab" id="tab-cpsat" data-mode="cpsat" aria-selected="false" aria-controls="workspaceRegion">6. CP-SAT (Learning)</button>
             </nav>
 
             <!-- Main Workspace: Lesson First -->
@@ -201,6 +204,19 @@ Last Updated: December 2026
                         <button type="button" class="cl-pick-btn" data-flow-preset="min_cost_flow" aria-pressed="false">Min-Cost Flow (5-node, cost = 150)</button>
                         <button type="button" class="cl-pick-btn" data-flow-preset="linear_assignment" aria-pressed="false">Worker Assignment Flow (cost = 265)</button>
                     </div>
+
+                    <div class="cl-puzzle-picker" id="cpsatLessonPicker" role="group" aria-label="Choose a CP-SAT scheduling scenario" hidden>
+                        <button type="button" class="cl-pick-btn active" data-cpsat-preset="three_jobs" aria-pressed="true">3 jobs, 1 oven (learn &amp; reuse)</button>
+                        <button type="button" class="cl-pick-btn" data-cpsat-preset="five_jobs" aria-pressed="false">5 jobs, 2 ovens (big payoff)</button>
+                        <button type="button" class="cl-pick-btn" data-cpsat-preset="ordered_chain" aria-pressed="false">Ordered chain (no payoff)</button>
+                        <button type="button" class="cl-pick-btn" data-cpsat-preset="custom" aria-pressed="false">Your own ovens</button>
+                    </div>
+
+                    <div class="cl-custom-copy-bar" id="cpsatCopyBar" hidden>
+                        <button type="button" class="cl-btn cl-btn-small" id="btnEditCpSatCopy">Edit a copy of these jobs</button>
+                    </div>
+
+                    <div class="cl-custom-ovens-panel" id="customOvensPanel" hidden></div>
                 </section>
 
                 <!-- Step Player & Plain-English Deduction Bar -->
@@ -216,6 +232,7 @@ Last Updated: December 2026
                                 <button type="button" class="cl-btn cl-btn-small" id="btnJumpGuess">Jump to guess</button>
                                 <button type="button" class="cl-btn cl-btn-small" id="btnJumpConflict">Jump to dead end</button>
                                 <button type="button" class="cl-btn cl-btn-small" id="btnJumpBacktrack">Jump to undo</button>
+                                <button type="button" class="cl-btn cl-btn-small" id="btnJumpRuleReuse" hidden>Jump to rule reused</button>
                             </div>
                         </div>
                     </div>
@@ -273,7 +290,10 @@ Last Updated: December 2026
                 <!-- CP-SAT Bridge Callout (shown in SAT mode) -->
                 <section class="cl-panel cl-bridge-panel" id="cpSatBridgePanel" aria-labelledby="cpSatBridgeHeading" hidden>
                     <h2 class="cl-h2" id="cpSatBridgeHeading">Where CP and SAT Meet: CP-SAT</h2>
-                    <p class="cl-bridge-text">Modern solvers such as Google OR-Tools CP-SAT combine both worlds you just saw: you write a high-level CP model with integer variables, linear constraints, and global constraints like <code>AllDifferent</code>, and the solver runs it on top of a clause-learning SAT engine that learns conflict clauses as it searches. That is why the OR-Tools Python exports from CP, SAT, and Coloring modes all target <code>cp_model.CpModel()</code>.</p>
+                    <p class="cl-bridge-text">You have seen CP narrow integer domains and SAT learn clauses from dead ends. Watch both work together in the live CP-SAT lesson: see an oven schedule solved by plain guess-and-undo CP and by a clause-learning solver that traces a dead end into a new rule and reuses it later.</p>
+                    <div class="cl-bridge-actions">
+                        <button type="button" class="cl-btn cl-btn-primary cl-btn-small" id="btnOpenCpSatFromSat">Watch CP-SAT in action (Tab 6)</button>
+                    </div>
                 </section>
 
                 <!-- Fold 1: Under the Hood (Setup Controls, Counters, Model Spec, Raw Trace, Exercises) -->
@@ -541,6 +561,39 @@ Last Updated: December 2026
                                         <button type="button" class="cl-btn cl-btn-primary" id="flowSolveBtn">Solve</button>
                                     </div>
                                 </div>
+
+                                <!-- CP-SAT Controls -->
+                                <div class="cl-mode-controls" data-controls="cpsat" hidden>
+                                    <label class="cl-label" for="cpsatPresetSelect">Schedule</label>
+                                    <select class="cl-select" id="cpsatPresetSelect">
+                                        <option value="three_jobs" selected>Three jobs, one oven (learn &amp; reuse)</option>
+                                        <option value="five_jobs">Five jobs, two ovens (big payoff)</option>
+                                        <option value="ordered_chain">Ordered chain (no learning payoff)</option>
+                                        <option value="custom">Your own ovens</option>
+                                    </select>
+
+                                    <div class="cl-grid-2">
+                                        <div>
+                                            <label class="cl-label" for="cpsatSolverSelect">Active trace view</label>
+                                            <select class="cl-select" id="cpsatSolverSelect">
+                                                <option value="lcg" selected>CP-SAT Learning (LCG)</option>
+                                                <option value="cp">Plain CP (guess &amp; undo)</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label class="cl-label" for="cpsatTraceBudgetSelect">Trace step budget</label>
+                                            <select class="cl-select" id="cpsatTraceBudgetSelect">
+                                                <option value="600" selected>600 steps (default)</option>
+                                                <option value="12">12 steps (demo cut-off)</option>
+                                                <option value="40">40 steps</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div class="cl-btn-row">
+                                        <button type="button" class="cl-btn cl-btn-primary" id="cpsatSolveBtn">Solve both</button>
+                                    </div>
+                                </div>
                             </section>
 
                             <!-- Model Summary & Live Counters -->
@@ -678,6 +731,18 @@ Last Updated: December 2026
                                 <li>When no s-to-t path exists in the residual graph, the set of vertices still reachable from s forms the source side of a minimum s-t cut whose capacity equals the total flow (Max-Flow Min-Cut Theorem).</li>
                                 <li><strong>Bipartite Matching:</strong> adds unit-capacity arcs from a super-source to left nodes and from right nodes to a super-sink. By Konig's theorem, the maximum matching size equals the minimum vertex cover size.</li>
                                 <li><strong>Min-Cost Flow &amp; Assignment:</strong> maintains node potentials pi(v) so reduced costs c_pi(u, v) = c(u, v) + pi(u) - pi(v) stay non-negative on residual arcs, pushing flow along shortest residual paths until all supply meets demand.</li>
+                            </ol>
+                        </div>
+                    </details>
+
+                    <details class="cl-step-section" id="guide-cpsat">
+                        <summary class="cl-step-section-summary">CP-SAT (Lazy Clause Generation): Intervals, Reasons &amp; Learned Rules</summary>
+                        <div class="cl-step-section-body">
+                            <ol>
+                                <li><strong>Model with intervals and bounds:</strong> each job has a start variable, an end variable linked by <code>end = start + length</code>, a <code>NoOverlap</code> rule per oven, optional "before" rules, and a day finish variable to minimize.</li>
+                                <li><strong>Explain every deduction:</strong> whenever a rule removes start times (such as <code>NoOverlap</code> forcing cookies before bread), the propagator attaches a reason clause listing the exact earlier bounds that caused it.</li>
+                                <li><strong>Trace dead ends into new rules:</strong> when a rule hits a dead end, the solver resolves the conflict clause step by step against those recorded reasons until a single 1-UIP learned rule remains.</li>
+                                <li><strong>Jump back and reuse:</strong> the solver jumps back directly to the level where the new rule becomes asserting (sometimes skipping intermediate levels), keeps the rule in its library, and fires it again whenever its trigger holds later in the search.</li>
                             </ol>
                         </div>
                     </details>
