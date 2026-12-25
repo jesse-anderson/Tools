@@ -152,6 +152,46 @@ export function edgesInScope(graph, { nodeLabels = [], relationshipTypes = [] } 
     return out;
 }
 
+/**
+ * Flow over capacity for each link of an s-t cut run, added up from the trace's
+ * own pushes. Parallel relationships share one capacity, so the first carries
+ * the label. push(step) applies one step and labels() reads the state.
+ */
+function flowTracker(trace, graph) {
+    const { orientation, weightMode, weightProperty } = trace.meta;
+    const twoWay = orientation === 'UNDIRECTED';
+    const links = new Map();
+    const keyOf = (e) => (twoWay ? [Math.min(e.from, e.to), Math.max(e.from, e.to)] : [e.from, e.to]).join();
+    let shared = false;
+    for (const i of edgesInScope(graph, trace.meta)) {
+        const e = graph.edges[i];
+        if (e.from === e.to) continue;
+        const cap = weightMode === 'property' ? numericWeight(e.props?.[weightProperty]) ?? 0 : 1;
+        const link = links.get(keyOf(e));
+        if (link) { link.cap += cap; link.rest.push(i); shared = true; } else links.set(keyOf(e), { cap, net: 0, first: i, rest: [] });
+    }
+    return {
+        push(s) {
+            (s.edges ?? []).forEach((id, k) => {
+                const link = links.get(keyOf(graph.edges[id]));
+                if (!link) return;
+                const forward = twoWay ? s.nodes[k] < s.nodes[k + 1] : !(s.undone?.[k] > 0);
+                link.net += forward ? s.flow : -s.flow;
+                if (Math.abs(link.net) <= s.flow * 1e-9) link.net = 0;
+            });
+        },
+        labels() {
+            const out = new Map();
+            for (const { cap, net, first, rest } of links.values()) {
+                out.set(first, `${fmtNum(Math.abs(net))} / ${fmtNum(cap)}`);
+                for (const i of rest) out.set(i, '');
+            }
+            return out;
+        },
+        legend: { text: '4 / 6', label: shared ? 'Flow / capacity (parallel links share one label)' : 'Flow / capacity' }
+    };
+}
+
 /** List candidate relationship property names in scope, with counts of valid numeric values. */
 export function edgeWeightProps(graph, scope = {}) {
     const scopeEdges = edgesInScope(graph, scope);
@@ -561,14 +601,18 @@ function buildAlgoOverviewCore(result, graph, name) {
         for (const n of sideA ?? []) { nodeStates.set(n, 'g0'); badges.set(n, tagA); }
         for (const n of sideB ?? []) { nodeStates.set(n, 'g1'); badges.set(n, tagB); }
         const edgeStates = new Map((cutEdges ?? []).map((e) => [e, 'no']));
+        // A trace that stopped early does not hold the final flow.
+        const tracker = algo === 'st_min_cut' && cut ? flowTracker(trace, graph) : null;
+        if (tracker) for (const s of trace.steps) if (s.kind === 'augment') tracker.push(s);
         return {
-            mark: { nodes: nodeStates, edges: edgeStates, badges, dim: nodeStates.size < graph.nodes.length },
+            mark: { nodes: nodeStates, edges: edgeStates, badges, labels: tracker?.labels(), dim: nodeStates.size < graph.nodes.length },
             legend: {
                 kind: 'cut',
                 items: [
                     { state: 'g0', label: algo === 'st_min_cut' ? 'Source side (S)' : 'Side A' },
                     { state: 'g1', label: algo === 'st_min_cut' ? 'Target side (T)' : 'Side B' },
-                    { state: 'no', label: `Cut (${fmtNum(cutValue)})` }
+                    { state: 'no', label: `Cut (${fmtNum(cutValue)})` },
+                    ...(tracker ? [tracker.legend] : [])
                 ]
             }
         };
@@ -668,6 +712,7 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
     const overview = buildAlgoOverview(result, graph, name);
 
     const steps = [];
+    const tracker = algo === 'st_min_cut' ? flowTracker(trace, graph) : null;
     const groupIds = new Map();
     const fixedGroupOf = new Map();
     const activeNodes = new Map();
@@ -1211,13 +1256,15 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
                         { state: 'wait', label: 'Target' },
                         ...(hasNew || !undoClauses.length ? [{ line: 'flow', label: 'New flow' }] : []),
                         ...(hasFullUndo ? [{ line: 'undo', label: 'Undoing earlier flow (dashed)' }] : []),
-                        ...(hasPartUndo ? [{ line: 'undo-mix', label: 'Partly undoing, partly new (dash-dot)' }] : [])
+                        ...(hasPartUndo ? [{ line: 'undo-mix', label: 'Partly undoing, partly new (dash-dot)' }] : []),
+                        tracker.legend
                     ]
                 };
+                tracker.push(s);
                 steps.push({
                     text,
                     focus: pathNodes,
-                    mark: { nodes, edges, dim: true },
+                    mark: { nodes, edges, labels: tracker.labels(), dim: true },
                     legend: stepLegend
                 });
             } else if (s.kind === 'cut') {
@@ -1229,7 +1276,7 @@ export function readAlgoSteps(result, graph, name, opts = {}) {
                 steps.push({
                     text: `No augmenting path remains. Max flow equals minimum cut ${fmtNum(s.cutValue)} across ${plural((s.cutEdges ?? []).length, 'cut relationship')}.`,
                     focus: [...(s.sideA ?? []).slice(0, 6), ...(s.sideB ?? []).slice(0, 6)],
-                    mark: { nodes, edges, badges, dim: nodes.size < graph.nodes.length },
+                    mark: { nodes, edges, badges, labels: tracker.labels(), dim: nodes.size < graph.nodes.length },
                     legend: overview.legend
                 });
             }

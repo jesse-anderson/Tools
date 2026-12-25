@@ -1806,3 +1806,41 @@ test('away from the site the Algorithms panel and op 6 refuse cleanly', async ({
   const cat = await page.evaluate(() => window.GraphPlayground.engine.algorithms());
   expect(cat.error.message).toContain('licensed for one site');
 });
+
+test('s-t cut shows flow over capacity on every pipe, and the type names return afterward', async ({ page }) => {
+  const problems = await open(page);
+  await page.selectOption('#sample', 'water');
+  await page.click('#modeAlgo');
+  await page.selectOption('#algoPick', 'gds.minCut.st.stream');
+  await expect(page.locator('#algoRun')).toBeEnabled();
+  await page.click('#algoRun');
+  const pipes = () => page.evaluate(() => {
+    const { graph } = window.GraphPlayground.current();
+    return Object.fromEntries([...document.querySelectorAll('#drawing .gp-edge, svg .gp-edge')].map((g) => {
+      const e = graph.edges[Number(g.dataset.edge)];
+      const t = g.querySelector('.gp-edge-text');
+      return [`${graph.nodes[e.from].props.name}-${graph.nodes[e.to].props.name}`, t.style.visibility === 'hidden' ? 'hidden' : t.textContent];
+    }));
+  });
+  const flow = (a, b, c, d, e, f, g, h, i) => ({ 'Intake-North': `${a} / 8`, 'North-Mill': `${b} / 6`, 'Mill-Valve': `${c} / 6`, 'Valve-Town': `${d} / 15`, 'Intake-South': `${e} / 7`, 'South-Mill': `${f} / 5`, 'North-Hill': `${g} / 7`, 'Hill-Ridge': `${h} / 6`, 'Ridge-Valve': `${i} / 8` });
+  // Worked by hand: 6 along the short route, 2 along the hills, then 4 that push back from Mill to North.
+  const want = [flow(6, 6, 6, 6, 0, 0, 0, 0, 0), flow(8, 6, 6, 8, 0, 0, 2, 2, 2), flow(8, 2, 6, 12, 4, 4, 6, 6, 6)];
+  want.push(want[2]);
+  await expect.poll(pipes).toEqual(want[2]);
+  for (const step of want) {
+    await page.click('#stepOn');
+    expect(await pipes()).toEqual(step);
+    await expect(page.locator('#legend')).toContainText('Flow / capacity');
+  }
+  await expectContrastAA(page, '#legend .gp-swatch-text');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const compact = Object.fromEntries(Object.entries(want[3]).map(([k, v]) => [k, v.replaceAll(' ', '')]));
+  await expect.poll(pipes).toEqual(compact);
+  // On a phone the numbers stay a readable height on screen.
+  const height = await page.evaluate(() => Math.min(...[...document.querySelectorAll('.gp-edge[data-flow] .gp-edge-text')].map((t) => t.getBoundingClientRect().height)));
+  expect(height).toBeGreaterThan(8);
+  await page.selectOption('#algoPick', 'gds.minCut.stoerWagner.stream');
+  await page.click('#algoRun');
+  await expect.poll(async () => [...new Set(Object.values(await pipes()))].sort().at(-1)).toBe('PIPE');
+  expect(problems).toEqual([]);
+});

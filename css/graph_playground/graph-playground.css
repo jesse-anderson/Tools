@@ -245,7 +245,11 @@
 .gp-graph[data-orientation="UNDIRECTED"] [data-state] .gp-line { marker-end: none; }
 
 .gp-dim .gp-node:not([data-state]):not([data-ring]),
-.gp-dim .gp-edge:not([data-state]) { opacity: 0.35; }
+.gp-dim .gp-edge:not([data-state]):not([data-flow]),
+.gp-dim .gp-edge[data-flow]:not([data-state]) .gp-line { opacity: 0.35; }
+/* Flow over capacity stays readable while its link is faded. */
+.gp-edge[data-flow] .gp-edge-text { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; fill: var(--text-primary); stroke: var(--bg-card); stroke-width: 5px; stroke-linejoin: round; paint-order: stroke; }
+.gp-swatch-text { font: 600 0.75rem 'JetBrains Mono', monospace; color: var(--text-primary); }
 
 .gp-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.875rem; color: var(--text-secondary); }
 .gp-legend span { display: inline-flex; align-items: center; gap: 6px; }

@@ -62,6 +62,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
     let nodeW = [];   // Measured label widths, so collision tests need no reflow.
     let edgeW = [];
     let labeled = false;
+    let linkText = null;   // Flow over capacity by relationship, while a cut run is on show.
     let marked = new Set();
     let nodeScales = new Map();
     let edgeOrientation = null;
@@ -122,7 +123,22 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
         scale = next;
         drawnNodes.forEach(place);
         drawnEdges.forEach(route);
+        drawnEdges.forEach(sizeFlowText);
         placeLabels();
+    }
+
+    /** Flow labels grow with the nodes when zoomed out and lose their spaces to fit between them. */
+    function sizeFlowText(i) {
+        const { g, text } = edgeEls[i] ?? {};
+        if (!text) return;
+        const flow = linkText?.get(i);
+        g.toggleAttribute('data-flow', flow !== undefined);
+        const next = flow === undefined ? graph.edges[i].type : scale > 1.3 ? flow.replaceAll(' ', '') : flow;
+        const size = flow === undefined ? '' : `${(11 * scale).toFixed(1)}px`;
+        if (text.textContent === next && text.style.fontSize === size) return;
+        text.textContent = next;
+        text.style.fontSize = size;
+        edgeW[i] = text.getComputedTextLength();
     }
 
     function sizeBadgeBg(g) {
@@ -159,7 +175,12 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             }
         }
         const withText = drawnEdges.filter((i) => edgeEls[i]?.text);
-        const boxFor = (i) => { const t = edgeEls[i].text; return boxOf(Number(t.getAttribute('x')), Number(t.getAttribute('y')), edgeW[i] || 0, 9); };
+        // Flow numbers are short and outlined, so they may sit closer to a name.
+        const boxFor = (i) => {
+            const { g, text: t } = edgeEls[i];
+            const flow = g.hasAttribute('data-flow');
+            return boxOf(Number(t.getAttribute('x')), Number(t.getAttribute('y')), (edgeW[i] || 0) - (flow ? 4 * pad : 0), flow ? 8 * scale : 9);
+        };
         const lit = (i) => { const st = edgeEls[i].g.getAttribute('data-state'); return Boolean(st && st !== 'wait'); };
         for (const i of withText) if (lit(i)) { edgeEls[i].text.style.visibility = ''; boxes.push(boxFor(i)); }
         for (const i of withText) {
@@ -266,6 +287,7 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             nodeShapeIdx[i] = shapeIdx;
         }
         marked = new Set();
+        linkText = null;
         nodeScales = new Map();
         edgeOrientation = null;
         svg.removeAttribute('data-orientation');
@@ -307,9 +329,10 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
      * rings is a Set of node ids outlined with an outer cut-node ring. scales map
      * a node to a relative size factor. orientation sets edge arrow display for
      * algorithm runs ('NATURAL', 'REVERSE', 'UNDIRECTED', or null outside runs).
+     * labels maps a relationship to text shown in place of its type.
      * dim fades everything else.
      */
-    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), rings = null, scales = null, orientation = null, dim = false } = {}) {
+    function mark({ nodes = new Map(), edges = new Map(), badges = new Map(), rings = null, scales = null, labels = null, orientation = null, dim = false } = {}) {
         for (const e of marked) {
             e.removeAttribute('data-state');
             e.removeAttribute('data-ring');
@@ -355,6 +378,8 @@ export function createView(svg, { name, describe, onNode, onEdge, onGround, onMo
             }
             marked.add(g);
         }
+        linkText = labels;
+        drawnEdges.forEach(sizeFlowText);
         svg.classList.toggle('gp-dim', dim);
         if (scalesChanged) {
             drawnNodes.forEach(place);

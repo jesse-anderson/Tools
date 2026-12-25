@@ -114,6 +114,7 @@ function renderLegendItem(item) {
     if (item.badge) {
         return make('span', {}, make('span', { className: 'gp-swatch-pill', textContent: item.badge }), item.label);
     }
+    if (item.text) return make('span', {}, make('span', { className: 'gp-swatch-text', textContent: item.text }), item.label);
     if (item.line) {
         const line = make('span', { className: 'gp-swatch-line' });
         line.dataset.line = item.line;
@@ -141,7 +142,9 @@ function setLegend(spec) {
             make('span', { textContent: spec.max })
         );
     } else {
-        nodes.push(...spec.items.map(renderLegendItem));
+        // A drawing too dense for link labels gets no entry for them.
+        const labeled = document.querySelector('.gp-edge[data-flow]');
+        nodes.push(...spec.items.filter((item) => !item.text || labeled).map(renderLegendItem));
     }
     if (spec.orientationNote) nodes.push(renderLegendItem(spec.orientationNote));
     $('legend').replaceChildren(...nodes);
