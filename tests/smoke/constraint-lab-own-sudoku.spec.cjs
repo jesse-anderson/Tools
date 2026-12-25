@@ -544,3 +544,38 @@ test('passes WCAG AA contrast in both themes and fits 390 px with no horizontal 
     }
   }
 });
+
+test('a finishing solve leaves a reopened editor open and says when the grid no longer matches the lesson', async ({ page, baseURL }) => {
+  await openReady(page, baseURL);
+  await openCustomEditor(page);
+  await pasteAndSolveCustom(page, CUSTOM_UNIQUE);
+  const notice = page.locator('#customSudokuNotice');
+  await expect(notice).toContainText('Unique solution');
+
+  // Start another solve, then reopen the editor and change a cell in the same tick, before it can finish.
+  const blank = CUSTOM_UNIQUE.indexOf('.');
+  const before = await page.evaluate((i) => {
+    const lab = window.ConstraintLab;
+    const old = lab.getState().lesson;
+    document.querySelector('#cpLessonPicker [data-cp-preset="sudoku_custom"]').click();
+    if (!lab.getCustomSudoku().isEditorOpen()) document.querySelector('#customSudokuToggleBtn').click();
+    const cell = document.querySelectorAll('#customSudokuGrid input')[i];
+    for (let d = 1; d <= 9; d++) {
+      cell.value = String(d);
+      cell.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!lab.getCustomSudoku().getValidation().hasDuplicates) break;
+    }
+    window.__oldLesson = old;
+    return { givens: lab.getCustomSudoku().getGivens() };
+  }, blank);
+  expect(before.givens).not.toBe(CUSTOM_UNIQUE);
+  await expect.poll(() => page.evaluate(() => window.ConstraintLab.getState().lesson !== window.__oldLesson), { timeout: 20_000 }).toBe(true);
+
+  await expect(page.locator('#customSudokuEditorBody')).toBeVisible();
+  await expect(notice).toContainText('Puzzle changed');
+  await expect(notice).not.toContainText('Unique solution');
+
+  // Putting the cell back restores the verdict for the puzzle that was solved.
+  await page.locator('#customSudokuGrid input').nth(blank).press('Backspace');
+  await expect(notice).toContainText('Unique solution');
+});

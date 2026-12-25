@@ -1104,8 +1104,11 @@ async function solveCpMode() {
     const varOrdering = $('cpVarOrder').value;
     const valOrdering = $('cpValOrder').value;
 
-    if (preset === 'sudoku_custom' && customSudoku) {
+    // Fold the editor away now, so a finishing solve never closes one the reader has reopened.
+    const customGivens = preset === 'sudoku_custom' && customSudoku ? customSudoku.getGivens() : null;
+    if (customGivens !== null) {
         customSudoku.setResultNotice(null);
+        customSudoku.setEditorOpen(false);
     }
     setStatusBadge($('solveStatusBadge'), 'SOLVING', 'is-info');
     const { built, english, lessonOptions, extraExports } = await buildCpPreset(preset, n);
@@ -1143,11 +1146,7 @@ async function solveCpMode() {
         if (seq !== state.solveSeq) return;
         state.customSudokuUniqueness = uniqueness;
         finalLessonOptions = { ...finalLessonOptions, uniqueness };
-        if (customSudoku) {
-            customSudoku.setHasSolved(true);
-            customSudoku.setResultNotice(uniqueness);
-            customSudoku.setEditorOpen(false);
-        }
+        if (customSudoku) customSudoku.markSolved(customGivens, uniqueness);
         const satCustomBtn = document.querySelector('#satLessonPicker [data-sat-preset="sudoku_custom"]');
         if (satCustomBtn) satCustomBtn.hidden = false;
     } else {
@@ -2025,7 +2024,7 @@ function wireEvents() {
         const curPreset = $('cpPresetSelect').value;
         const givens = await getFixedSudokuGivens(curPreset);
         if (!givens || !customSudoku) return;
-        customSudoku.setHasSolved(false);
+        customSudoku.forgetSolved();
         customSudoku.setGivens(givens, {
             openEditor: true,
             clearNotice: true,

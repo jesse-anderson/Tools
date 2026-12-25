@@ -211,13 +211,19 @@ export async function checkSudokuUniqueness(engine, modelJson, primaryResult, { 
 }
 
 // Interactive 9x9 Sudoku entry controller mounted inside #customSudokuPanel.
+const CHANGED_NOTICE = {
+    tone: 'is-warn',
+    title: 'Puzzle changed',
+    message: 'The lesson below is still for the puzzle you solved last. Press Solve puzzle to update it.'
+};
+
 export function createCustomSudokuController({ container, getPresetGivens, onSolve, onTryInSat }) {
     const cells = new Array(81).fill('');
     const inputs = new Array(81);
     const cellEls = new Array(81);
     let activeIdx = 0;
     let editorOpen = true;
-    let solvedOnce = false;
+    let solved = null;
     let currentNotice = null;
     let validation = findSudokuDuplicates(cells);
 
@@ -476,9 +482,9 @@ export function createCustomSudokuController({ container, getPresetGivens, onSol
         const clean = VALID_DIGIT_RE.test(String(digit ?? '')) ? String(digit) : '';
         cells[idx] = clean;
         inputs[idx].value = clean;
-        setResultNotice(null);
         setPasteMessage('');
         syncValidationAndSummary();
+        refreshNotice();
     }
 
     function moveFocus(nextIdx) {
@@ -498,8 +504,8 @@ export function createCustomSudokuController({ container, getPresetGivens, onSol
             cells[i] = parsed.cells[i];
             inputs[i].value = parsed.cells[i];
         }
-        setResultNotice(null);
         syncValidationAndSummary();
+        refreshNotice();
         updatePeerHighlights();
         const dupNote = validation.hasDuplicates
             ? ' Duplicate clues are highlighted below.'
@@ -531,6 +537,18 @@ export function createCustomSudokuController({ container, getPresetGivens, onSol
         );
     }
 
+    // The lesson on screen belongs to the puzzle last solved. Say so once the grid differs from it.
+    function refreshNotice() {
+        if (!solved) setResultNotice(null);
+        else if (formatSudokuGivens(cells) === solved.givens) setResultNotice(solved.info);
+        else setResultNotice(CHANGED_NOTICE);
+    }
+
+    function markSolved(givens, info) {
+        solved = { givens, info };
+        refreshNotice();
+    }
+
     function setGivens(givensStr, { openEditor = true, clearNotice = true, statusMsg = '' } = {}) {
         const parsed = parseSudokuString(givensStr);
         if (!parsed.ok) return false;
@@ -538,7 +556,7 @@ export function createCustomSudokuController({ container, getPresetGivens, onSol
             cells[i] = parsed.cells[i];
             inputs[i].value = parsed.cells[i];
         }
-        if (clearNotice) setResultNotice(null);
+        if (clearNotice) refreshNotice();
         setEditorOpen(openEditor);
         syncValidationAndSummary();
         updatePeerHighlights();
@@ -692,8 +710,9 @@ export function createCustomSudokuController({ container, getPresetGivens, onSol
         getClueCount: countClues,
         getValidation() { return validation; },
         getNotice() { return currentNotice; },
-        hasSolved() { return solvedOnce; },
-        setHasSolved(flag) { solvedOnce = Boolean(flag); },
+        hasSolved() { return Boolean(solved); },
+        forgetSolved() { solved = null; refreshNotice(); },
+        markSolved,
         isEditorOpen() { return editorOpen; },
         setEditorOpen,
         setResultNotice,
