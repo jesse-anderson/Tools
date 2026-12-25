@@ -648,7 +648,10 @@ export function drawCutSweepChart(canvas, options) {
 
     ctx.textBaseline = 'bottom';
     ctx.textAlign = 'left';
-    ctx.fillText('Normalized cut along line (click to move)', plot.x, plot.y - 4);
+    const titleText = plot.w < 260
+        ? 'Normalized cut (click to move)'
+        : 'Normalized cut along line (click to move)';
+    ctx.fillText(titleText, plot.x, plot.y - 4);
 
     return {
         plot,
