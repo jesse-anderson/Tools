@@ -1,6 +1,7 @@
 // The sample graphs and their starter queries. A graph is
 // { nodes: [{ label, props }], edges: [{ from, to, type, props }] }.
 
+import { KARATE_EDGE_PAIRS, KARATE_PUBLISHED_SPLIT } from '../algo_viz_common/karate.js';
 import { DEPENDS_ON, PACKAGES, PACKAGES_DATE, PACKAGES_ROOT, PACKAGES_VERSION } from './sample-packages.js';
 import { CYCLE, CYCLE_COMPOUNDS, EATS, GAS, GAS_COMPOUNDS, MAMMALS } from './sample-sourced.js';
 
@@ -101,6 +102,13 @@ const foodWeb = build((node, edge) => {
     const animals = MAMMALS.map(([name, species, plants]) => node('Animal', { name, species, plants }));
     MAMMALS.forEach(([, , , family, order], i) => edge(animals[i], 'BELONGS_TO', group(family, 'family', () => group(order, 'order', () => group('Mammalia', 'class')))));
     for (const [eater, eaten] of EATS) edge(animals[eater], 'EATS', animals[eaten]);
+});
+
+const karate = build((node, edge) => {
+    for (let i = 0; i < KARATE_PUBLISHED_SPLIT.length; i++) {
+        node('Member', { name: String(i + 1), side: KARATE_PUBLISHED_SPLIT[i] === 0 ? 'Mr. Hi' : 'Officer' });
+    }
+    for (const [u, v] of KARATE_EDGE_PAIRS) edge(Math.min(u, v), 'TIE', Math.max(u, v));
 });
 
 export const SAMPLES = [
@@ -236,6 +244,29 @@ export const SAMPLES = [
                 notice: 'Up two levels and down two, which reaches everything in the same order outside its own family.' },
             { title: 'The widest plant diets', text: 'MATCH (a:Animal)\nWHERE a.plants > 25\nRETURN a.name, a.plants\nORDER BY a.plants DESC',
                 notice: 'The hyraxes eat more kinds of plant than the elephant does. Part of that may be how closely each animal was studied.' }
+        ]
+    },
+    {
+        id: 'karate', name: 'Karate club', ...karate,
+        about: "The 34 members and 78 friendships of Zachary's 1977 karate club, with the side each member joined (Mr. Hi or Officer) when the club split. TIE arrows point from the lower member number to the higher only for storage; the direction carries no meaning. Member 12 has a single tie, to member 1.",
+        algoDefaults: {
+            algorithm: 'st_min_cut',
+            sourceNode: 0,
+            targetNode: 33,
+            orientation: 'UNDIRECTED',
+            assumeUnitWeight: true
+        },
+        queries: [
+            { title: 'Most connected members', text: 'MATCH (m:Member)-[:TIE]-(other:Member)\nRETURN m.name, m.side, count(*) AS ties\nORDER BY ties DESC, m.name\nLIMIT 10',
+                notice: 'Member 34 (the club officer, 17 ties) and member 1 (Mr. Hi, 16 ties) sit at the center of the two sides. Patterns leave the arrow off because stored direction has no meaning here.' },
+            { title: 'Ties across the split', text: "MATCH (a:Member {side: 'Mr. Hi'})-[:TIE]-(b:Member {side: 'Officer'})\nRETURN a.name, b.name\nORDER BY a.name, b.name",
+                notice: 'Eleven ties crossed between the two sides when the club split. Compare that with the 10-link s-t minimum cut between members 1 and 34 in the Algorithms tab.' },
+            { title: 'Members tied to both leaders', text: "MATCH (:Member {name: '1'})-[:TIE]-(m:Member)-[:TIE]-(:Member {name: '34'})\nRETURN m.name, m.side\nORDER BY m.name",
+                notice: 'Four members (9, 14, 20 and 32) had direct ties to both leaders: three went with Mr. Hi and one went with the officer.' },
+            { title: "Member 9's ties", text: "MATCH (:Member {name: '9'})-[:TIE]-(other:Member)\nRETURN other.name, other.side\nORDER BY other.side, other.name",
+                notice: 'Member 9 had three ties to the officer side and only two to Mr. Hi, yet went with Mr. Hi when the club split.' },
+            { title: 'Least connected members', text: 'MATCH (m:Member)-[:TIE]-(other:Member)\nRETURN m.name, m.side, count(*) AS ties\nORDER BY ties, m.name\nLIMIT 10',
+                notice: 'Member 12 is the only member with a single tie (to member 1), which is why a global minimum cut separates member 12 alone.' }
         ]
     }
 ];

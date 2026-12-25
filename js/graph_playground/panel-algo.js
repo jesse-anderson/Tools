@@ -21,6 +21,8 @@ export function algoPanel(ctx) {
     let target = 1;
     let targetPinned = false;  // Keeps a reader-chosen target until the graph changes.
     let weightPinned = false;  // Keeps a reader-chosen weight until the graph changes.
+    let preferredOrient = null; // Keeps a preset or reader-chosen direction across algorithm switches.
+    let orientPreset = false;   // True when the open graph supplied a direction preset.
     let targetHint = '';
     let setTarget = false;     // Alternates source/target on node clicks.
     let active = false;
@@ -164,7 +166,9 @@ export function algoPanel(ctx) {
     function updateOrientationUi(spec, resetOrientation = false) {
         const prev = $('algoOrient').value;
         const options = spec.orientations.map((o) => [o, formatOrientation(o)]);
-        const chosen = !resetOrientation && spec.orientations.includes(prev) ? prev : spec.defaultOrientation;
+        const chosen = preferredOrient && spec.orientations.includes(preferredOrient)
+            ? preferredOrient
+            : (!resetOrientation && spec.orientations.includes(prev) ? prev : spec.defaultOrientation);
         fillSelect($('algoOrient'), options, chosen);
         $('algoOrient').disabled = spec.orientations.length <= 1;
         const list = spec.orientations.map(formatOrientation).join(', ');
@@ -306,7 +310,10 @@ export function algoPanel(ctx) {
         if (!weightPinned) refreshWeightDefaults(true);
         syncUi({ highlightMissing: true, resetOrientation: true, refreshTarget: true });
     });
-    $('algoOrient').addEventListener('change', () => syncUi({ refreshTarget: true }));
+    $('algoOrient').addEventListener('change', () => {
+        if (orientPreset) preferredOrient = $('algoOrient').value;
+        syncUi({ refreshTarget: true });
+    });
     $('algoSource').addEventListener('change', () => {
         source = Number($('algoSource').value);
         fillNodeSelects();
@@ -328,6 +335,55 @@ export function algoPanel(ctx) {
     $('algoRun').addEventListener('click', runCurrent);
     $('algoCopy').addEventListener('click', copyCurrent);
 
+    /** Reset panel choices for a newly opened graph, applying any sample algoDefaults. */
+    function resetForGraph() {
+        const preset = ctx.algoDefaults;
+        const n = ctx.graph.nodes.length;
+        lastGraphRef = ctx.graph;
+        farCache.clear();
+        source = 0;
+        target = 1;
+        targetPinned = false;
+        weightPinned = false;
+        preferredOrient = null;
+        orientPreset = false;
+        targetHint = '';
+        setTarget = false;
+
+        if (preset) {
+            if (preset.algorithm || preset.procedure) {
+                const match = catalog.find((a) => a.algorithm === preset.algorithm || a.procedure === preset.procedure);
+                if (match) $('algoPick').value = match.procedure;
+            }
+            if (Number.isInteger(preset.sourceNode) && preset.sourceNode >= 0 && preset.sourceNode < n) {
+                source = preset.sourceNode;
+            }
+            if (Number.isInteger(preset.targetNode) && preset.targetNode >= 0 && preset.targetNode < n) {
+                target = preset.targetNode;
+                targetPinned = true;
+            }
+            if (preset.orientation) {
+                preferredOrient = preset.orientation;
+                orientPreset = true;
+            }
+        }
+
+        fillScopeChecks();
+        fillNodeSelects();
+        refreshWeightDefaults(true);
+
+        if (preset) {
+            if (preset.weightProp !== undefined) {
+                $('algoWeightProp').value = preset.weightProp;
+                $('algoUnitWeight').checked = Boolean(preset.assumeUnitWeight);
+                weightPinned = true;
+            } else if (preset.assumeUnitWeight !== undefined) {
+                $('algoUnitWeight').checked = Boolean(preset.assumeUnitWeight);
+                weightPinned = true;
+            }
+        }
+    }
+
     return {
         setCatalog(list) {
             catalog = Array.isArray(list) ? list : [];
@@ -338,27 +394,15 @@ export function algoPanel(ctx) {
         enter() {
             active = true;
             const graphChanged = lastGraphRef !== ctx.graph;
-            if (graphChanged) {
-                lastGraphRef = ctx.graph;
-                farCache.clear();
-                source = 0;
-                target = 1;
-                targetPinned = false;
-                weightPinned = false;
-                targetHint = '';
-                setTarget = false;
-                fillScopeChecks();
-                fillNodeSelects();
-                refreshWeightDefaults(true);
-            }
+            if (graphChanged) resetForGraph();
             const needTarget = graphChanged || (!targetPinned && !targetHint);
             const cur = ctx.currentRun();
             if (cur?.algo) {
-                syncUi({ highlightMissing: false, refreshTarget: needTarget });
+                syncUi({ highlightMissing: false, resetOrientation: graphChanged, refreshTarget: needTarget });
                 ctx.showPlayer(cur.algo.steps.length);
                 if (!cur.algo.steps.length) ctx.stepAlgo(-1);
             } else {
-                syncUi({ highlightMissing: true, refreshTarget: needTarget });
+                syncUi({ highlightMissing: true, resetOrientation: graphChanged, refreshTarget: needTarget });
                 ctx.showPlayer(0);
             }
         },
@@ -370,20 +414,9 @@ export function algoPanel(ctx) {
         },
         changed() {
             const graphChanged = lastGraphRef !== ctx.graph;
-            if (graphChanged) {
-                lastGraphRef = ctx.graph;
-                farCache.clear();
-                source = 0;
-                target = 1;
-                targetPinned = false;
-                weightPinned = false;
-                targetHint = '';
-                setTarget = false;
-                fillScopeChecks();
-                refreshWeightDefaults(true);
-            }
-            fillNodeSelects();
-            syncUi({ highlightMissing: active, refreshTarget: active && graphLoadedRef === ctx.graph });
+            if (graphChanged) resetForGraph();
+            else fillNodeSelects();
+            syncUi({ highlightMissing: active, resetOrientation: graphChanged, refreshTarget: active && graphLoadedRef === ctx.graph });
             if (active) ctx.showPlayer(0);
         },
         loaded() {
