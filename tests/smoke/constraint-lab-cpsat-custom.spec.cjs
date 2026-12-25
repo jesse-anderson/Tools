@@ -28,7 +28,7 @@ test('valid custom jobs with a before rule solve on both solvers and export to O
 
   // Customize the 3 default jobs: Sourdough (2h, 8:00-14:00, Oven A),
   // Focaccia (2h, 8:00-14:00, Oven A), Tart (3h, 9:00-14:00, Oven B), Sourdough before Tart.
-  const rows = page.locator('#customOvensJobList .cl-cpsat-job-row');
+  const rows = page.locator('#customOvensJobList .cl-cpsat-editor-row');
   await expect(rows).toHaveCount(3);
 
   await rows.nth(0).locator('input[type="text"]').fill('Sourdough');
@@ -92,7 +92,7 @@ test('valid custom jobs with a before rule solve on both solvers and export to O
 test('impossible entries (longer than window, circular before rules, 6-job cap) show clear errors and block solve', async ({ page, baseURL }) => {
   await openCustomOvens(page, baseURL);
 
-  const row0 = page.locator('#customOvensJobList .cl-cpsat-job-row').nth(0);
+  const row0 = page.locator('#customOvensJobList .cl-cpsat-editor-row').nth(0);
   // Job longer than its window: Bread has window 9:00-13:00 (4 h); set length to 5 h.
   await row0.locator('input[type="number"]').fill('5');
   await expect(page.locator('#customOvensErrors')).toBeVisible();
@@ -124,10 +124,10 @@ test('impossible entries (longer than window, circular before rules, 6-job cap) 
   await page.locator('#customOvensPrecList button').first().click();
   await expect(page.locator('#customOvensErrors')).toBeHidden();
 
-  while (await page.locator('#customOvensJobList .cl-cpsat-job-row').count() < 6) {
+  while (await page.locator('#customOvensJobList .cl-cpsat-editor-row').count() < 6) {
     await page.locator('#customOvensAddJobBtn').click();
   }
-  await expect(page.locator('#customOvensJobList .cl-cpsat-job-row')).toHaveCount(6);
+  await expect(page.locator('#customOvensJobList .cl-cpsat-editor-row')).toHaveCount(6);
   await expect(page.locator('#customOvensAddJobBtn')).toBeDisabled();
   await expect(page.locator('#customOvensAddJobBtn')).toContainText('6 max');
 });
@@ -151,7 +151,7 @@ test('schedule without a solution ends by saying so, and editing after solve mar
   // Reopen editor and change Roast's done-by to 14:00 (offset 6) -> notice must say lesson is older.
   await page.locator('#customOvensToggleBtn').click();
   await expect(page.locator('#customOvensEditorBody')).toBeVisible();
-  const roastDone = page.locator('#customOvensJobList .cl-cpsat-job-row').nth(1).locator('select').nth(1);
+  const roastDone = page.locator('#customOvensJobList .cl-cpsat-editor-row').nth(1).locator('select').nth(1);
   await roastDone.selectOption('6');
   await expect(page.locator('#cpsatCustomNotice')).toContainText('Jobs changed');
   await expect(page.locator('#cpsatCustomNotice')).toContainText('still for the schedule you solved last');
@@ -160,7 +160,7 @@ test('schedule without a solution ends by saying so, and editing after solve mar
   // finishing solve must NOT close the reopened editor or overwrite Bread's edited name.
   await page.locator('#customOvensSolveBtn').click();
   await page.locator('#customOvensToggleBtn').click();
-  const breadName = page.locator('#customOvensJobList .cl-cpsat-job-row').nth(0).locator('input[type="text"]');
+  const breadName = page.locator('#customOvensJobList .cl-cpsat-editor-row').nth(0).locator('input[type="text"]');
   await breadName.fill('Rye Loaf');
   await expect.poll(
     () => page.evaluate(() => window.ConstraintLab.getState().cpsatBundle?.lcgResult?.status),
@@ -171,11 +171,38 @@ test('schedule without a solution ends by saying so, and editing after solve mar
   await expect(page.locator('#cpsatCustomNotice')).toContainText('Jobs changed');
 });
 
-test('custom ovens keyboard entry, WCAG AA contrast in both themes, and 390 px mobile layout', async ({ page, baseURL }) => {
+test('custom ovens keyboard entry, editor alignment, WCAG AA contrast in both themes, and 390 px mobile layout', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
   await openCustomOvens(page, baseURL);
 
+  // Verify editor controls share equal height and top-aligned labels at desktop width.
+  const alignIssues = await page.evaluate(() => {
+    const issues = [];
+    const row = document.querySelector('#customOvensJobList .cl-cpsat-editor-row');
+    const controls = [...row.querySelectorAll('input, select, button.cl-cpsat-remove-btn')];
+    const heights = controls.map((el) => el.getBoundingClientRect().height);
+    const tops = controls.map((el) => el.getBoundingClientRect().top);
+    for (let i = 1; i < controls.length; i++) {
+      if (Math.abs(heights[i] - heights[0]) > 2) {
+        issues.push(`control ${i} height ${heights[i].toFixed(1)} != ${heights[0].toFixed(1)}`);
+      }
+      if (Math.abs(tops[i] - tops[0]) > 2) {
+        issues.push(`control ${i} top ${tops[i].toFixed(1)} != ${tops[0].toFixed(1)}`);
+      }
+    }
+    const labels = [...row.querySelectorAll('.cl-cpsat-field-lbl:not(.cl-cpsat-field-lbl-spacer)')];
+    const lblTops = labels.map((el) => el.getBoundingClientRect().top);
+    for (let i = 1; i < lblTops.length; i++) {
+      if (Math.abs(lblTops[i] - lblTops[0]) > 2) {
+        issues.push(`label ${i} top ${lblTops[i].toFixed(1)} != ${lblTops[0].toFixed(1)}`);
+      }
+    }
+    return issues;
+  });
+  expect(alignIssues).toEqual([]);
+
   // Keyboard-only: focus first job name, type a new name, tab to hours, change value, then trigger validation alert.
-  const firstRow = page.locator('#customOvensJobList .cl-cpsat-job-row').nth(0);
+  const firstRow = page.locator('#customOvensJobList .cl-cpsat-editor-row').nth(0);
   const nameIn = firstRow.locator('input[type="text"]');
   await nameIn.focus();
   await page.keyboard.press('Control+a');

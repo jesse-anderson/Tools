@@ -919,9 +919,12 @@ function renderActiveStage(stepIdx) {
             : 'Plain CP Oven Timeline (Guess & Undo)';
         const cmp = state.cpsatBundle?.comparison;
         if (cmp) {
+            const c = cmp.lcg.conflicts;
+            const r = cmp.lcg.learnedRules;
+            const n = cmp.cp.nodes;
             $('visualSubMeta').textContent = state.cpsatActiveSolver === 'lcg'
-                ? `Learning: ${cmp.lcg.conflicts} conflicts, ${cmp.lcg.learnedRules} rules, ${cmp.lcg.learnedRuleReuses} reused`
-                : `Plain CP: ${cmp.cp.nodes} nodes, ${cmp.cp.backtracks} undone`;
+                ? `Learning: ${c} ${c === 1 ? 'conflict' : 'conflicts'}, ${r} ${r === 1 ? 'rule' : 'rules'}, ${cmp.lcg.learnedRuleReuses} reused`
+                : `Plain CP: ${n} ${n === 1 ? 'node' : 'nodes'}, ${cmp.cp.backtracks} undone`;
         }
     }
     $('visualHeading').textContent = visualTitle;

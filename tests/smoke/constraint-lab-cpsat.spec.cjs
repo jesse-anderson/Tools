@@ -293,12 +293,25 @@ test('learned rule sentences are semantically equivalent to their clauses and re
       { timeout: 20_000 }
     ).toBe(presetKey);
 
-    // Jump to conflict/learn step and verify conflict resolution trace is rendered.
+    // Jump to conflict/learn step and verify conflict resolution trace leads with words and folds derivation.
     await page.locator('#btnJumpConflict').click();
     await expect(page.locator('#cpsatResolutionCard')).toBeVisible();
+    await expect(page.locator('#cpsatResolutionCard .cl-cpsat-res-intro')).toContainText('What collided:');
+    const derivFold = page.locator('#cpsatResolutionCard details.cl-cpsat-derivation-fold');
+    if (await derivFold.count() > 0) {
+      await expect(derivFold).not.toHaveAttribute('open', '');
+      await derivFold.locator('summary').click();
+      await expect(derivFold).toHaveAttribute('open', '');
+      await expect(derivFold).toContainText('Tracing back means');
+    }
+
+    // Takeaway must never compare raw trace step counts across solvers.
+    await expect(page.locator('#cpsatComparisonTakeaway')).not.toContainText('trace steps vs');
 
     // Jump to rule-reuse step and verify exact rule is marked and lit.
     await page.locator('#btnJumpRuleReuse').click();
+    await expect(page.locator('#traceCaptionText')).toContainText('without trying');
+    await expect(page.locator('#traceCaptionText')).not.toContainText('No re-search needed');
     const reuseCheck = await page.evaluate(() => {
       const b = window.ConstraintLab.getState().cpsatBundle;
       const stepIdx = window.ConstraintLab.player.index;
@@ -480,5 +493,158 @@ test('keyboard navigation, WCAG AA contrast in both themes, and 390 px mobile la
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, `390px ${theme} overflow`).toBeLessThanOrEqual(2);
+  }
+});
+
+test('timeline cells do not overlap, fit their text, align under clock hours, and legend swatches are visible at 1280, 800, and 390 px', async ({ page, baseURL }) => {
+  await openCpSatTab(page, baseURL);
+
+  // Measure every visible timeline row at the current viewport:
+  // 1) adjacent cells in each row never overlap horizontally;
+  // 2) each pill's text fits inside its box (no horizontal clip/overflow);
+  // 3) each job start cell and Day finish cell aligns horizontally with its hour column in the clock row;
+  // 4) every legend swatch has visible width and height.
+  async function assertTimelineGeometry(label) {
+    const report = await page.evaluate(() => {
+      const issues = [];
+      const headBoxes = new Map();
+      for (const h of document.querySelectorAll('#visualStage .cl-cpsat-hour-head[data-hour-head]')) {
+        const r = h.getBoundingClientRect();
+        headBoxes.set(h.dataset.hourHead, { left: r.left, right: r.right, width: r.width });
+      }
+
+      // Check clock row cells do not overlap and fit their text.
+      const heads = [...document.querySelectorAll('#visualStage .cl-cpsat-hour-head')];
+      for (let i = 0; i < heads.length; i++) {
+        const cur = heads[i].getBoundingClientRect();
+        if (cur.width < 28) issues.push(`clock head ${i} too narrow: ${cur.width.toFixed(1)}px`);
+        if (heads[i].scrollWidth > heads[i].clientWidth + 2) {
+          issues.push(`clock head "${heads[i].textContent}" overflows (${heads[i].scrollWidth} > ${heads[i].clientWidth})`);
+        }
+        if (i > 0) {
+          const prev = heads[i - 1].getBoundingClientRect();
+          if (cur.left < prev.right - 1) {
+            issues.push(`clock head ${i} overlaps prev (${cur.left.toFixed(1)} < ${prev.right.toFixed(1)})`);
+          }
+        }
+      }
+
+      // Check each job row and Day finish row.
+      const rows = [
+        ...document.querySelectorAll('#visualStage .cl-cpsat-job-row'),
+        ...document.querySelectorAll('#visualStage .cl-cpsat-finish-row')
+      ];
+      for (const row of rows) {
+        const rowName = row.dataset.cpsatJobRow || 'finish';
+        const cells = [...row.querySelectorAll('.cl-cpsat-grid > .cl-cpsat-opt-cell')];
+        for (let i = 0; i < cells.length; i++) {
+          const cell = cells[i];
+          const r = cell.getBoundingClientRect();
+          if (i > 0) {
+            const prev = cells[i - 1].getBoundingClientRect();
+            if (r.left < prev.right - 1) {
+              issues.push(`row ${rowName} cell ${i} overlaps prev (${r.left.toFixed(1)} < ${prev.right.toFixed(1)})`);
+            }
+          }
+          const pill = cell.querySelector('.cl-cpsat-opt-pill');
+          if (pill) {
+            const pr = pill.getBoundingClientRect();
+            if (pr.width < 32) {
+              issues.push(`row ${rowName} pill "${pill.textContent}" too narrow (${pr.width.toFixed(1)}px)`);
+            }
+            if (pill.scrollWidth > pill.clientWidth + 2) {
+              issues.push(`row ${rowName} pill "${pill.textContent}" clips text (${pill.scrollWidth} > ${pill.clientWidth})`);
+            }
+            const off = pill.dataset.offset;
+            const head = headBoxes.get(off);
+            if (!head) {
+              issues.push(`row ${rowName} offset ${off} has no matching clock hour head`);
+            } else if (Math.abs(r.left - head.left) > 3 || Math.abs(r.right - head.right) > 3) {
+              issues.push(`row ${rowName} offset ${off} misaligned with clock head (cell ${r.left.toFixed(1)}..${r.right.toFixed(1)} vs head ${head.left.toFixed(1)}..${head.right.toFixed(1)})`);
+            }
+          }
+        }
+      }
+
+      // When solid bars are placed, verify each bar's right edge lines up with its end-hour Day finish cell.
+      const finishCellsByOffset = new Map();
+      for (const cell of document.querySelectorAll('#visualStage .cl-cpsat-finish-row .cl-cpsat-opt-cell')) {
+        const inner = cell.querySelector('[data-offset]') || cell;
+        const off = inner.dataset.offset;
+        if (off !== undefined) finishCellsByOffset.set(off, cell.getBoundingClientRect());
+      }
+      for (const bar of document.querySelectorAll('#visualStage .cl-cpsat-solid-bar')) {
+        const endOff = bar.dataset.endOffset;
+        const finBox = finishCellsByOffset.get(endOff);
+        if (finBox) {
+          const br = bar.getBoundingClientRect();
+          // Bar ends at the right edge of column (endOff - 1), separated by the 4 px grid gap from column endOff.
+          if (Math.abs(br.right - (finBox.left - 4)) > 4) {
+            issues.push(`solid bar ${bar.dataset.cpsatSolid} end ${endOff} right=${br.right.toFixed(1)} does not line up with Day finish col left=${finBox.left.toFixed(1)}`);
+          }
+        }
+      }
+
+      // Check legend swatches are visible.
+      const swatches = [...document.querySelectorAll('#visualStage [data-legend-swatch]')];
+      if (swatches.length < 4) {
+        issues.push(`expected >= 4 legend swatches, found ${swatches.length}`);
+      }
+      for (const sw of swatches) {
+        const sr = sw.getBoundingClientRect();
+        if (sr.width < 8 || sr.height < 8) {
+          issues.push(`legend swatch too small (${sr.width.toFixed(1)}x${sr.height.toFixed(1)})`);
+        }
+      }
+
+      return issues;
+    });
+    expect(report, `${label} geometry issues`).toEqual([]);
+  }
+
+  for (const width of [1280, 800, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+
+    // 3-job example (check both initial state and final solved bars)
+    await page.locator('#cpsatLessonPicker [data-cpsat-preset="three_jobs"]').click();
+    await expect.poll(
+      () => page.evaluate(() => window.ConstraintLab.getState().cpsatBundle?.spec?.key),
+      { timeout: 20_000 }
+    ).toBe('three_jobs');
+    await assertTimelineGeometry(`three_jobs start @ ${width}px`);
+    await page.locator('#btnStepEnd').click();
+    await assertTimelineGeometry(`three_jobs solved @ ${width}px`);
+
+    // 5-job example
+    await page.locator('#cpsatLessonPicker [data-cpsat-preset="five_jobs"]').click();
+    await expect.poll(
+      () => page.evaluate(() => window.ConstraintLab.getState().cpsatBundle?.spec?.key),
+      { timeout: 20_000 }
+    ).toBe('five_jobs');
+    await assertTimelineGeometry(`five_jobs @ ${width}px`);
+
+    // 6-job full-day schedule from 8:00 to 22:00 (offsets 0..14)
+    await page.locator('#cpsatLessonPicker [data-cpsat-preset="custom"]').click();
+    await page.evaluate(() => {
+      const ctrl = window.ConstraintLab.getCustomOvens();
+      ctrl.loadSpec({
+        label: 'Full-day 6-job schedule',
+        jobs: [
+          { id: 'bread', name: 'Bread', duration: 3, earliest: 0, doneBy: 14, oven: 'Oven A' },
+          { id: 'cookies', name: 'Cookies', duration: 2, earliest: 0, doneBy: 14, oven: 'Oven A' },
+          { id: 'pie', name: 'Pie', duration: 2, earliest: 1, doneBy: 14, oven: 'Oven B' },
+          { id: 'cake', name: 'Cake', duration: 3, earliest: 2, doneBy: 14, oven: 'Oven B' },
+          { id: 'roast', name: 'Roast', duration: 4, earliest: 3, doneBy: 14, oven: 'Oven C' },
+          { id: 'tart', name: 'Tart', duration: 2, earliest: 4, doneBy: 14, oven: 'Oven C' }
+        ],
+        precedences: []
+      }, { openEditor: false, clearSolved: true });
+    });
+    await page.evaluate(() => window.ConstraintLab.solveCpSatMode());
+    await expect.poll(
+      () => page.evaluate(() => window.ConstraintLab.getState().cpsatBundle?.geom?.horizonMax),
+      { timeout: 20_000 }
+    ).toBe(14);
+    await assertTimelineGeometry(`6-job 8:00-22:00 @ ${width}px`);
   }
 });
